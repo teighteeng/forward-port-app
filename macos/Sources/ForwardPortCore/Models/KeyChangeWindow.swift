@@ -72,6 +72,7 @@ extension PopoverModel {
     mutating func showKeyChange(_ host: HostId) -> [Effect] {
         guard let change = state?.host(host).flatMap(ShownKeyChange.init) else { return [] }
         if keyChange?.host != host { keyChange = change }
+        dropFailedLogins { login, _ in login.prompt.hostId == host }
         return [.bringToFront(.keyChange)]
     }
 

@@ -26,7 +26,8 @@ final class WindowTests: XCTestCase {
     private func asked(_ name: String) throws -> (PopoverModel, LoginWindow) {
         var model = try connected()
         model.sent(.connect("h1"), id: "a1")
-        XCTAssertEqual(model.handle(.prompt(try prompt(name))), [], "opens by itself")
+        XCTAssertEqual(model.handle(.prompt(try prompt(name))), [.startPause(1)])
+        model.pauseIsOver(1)
         let id = try XCTUnwrap(loginIds(model).first)
         return (model, try XCTUnwrap(model.loginWindow(id)))
     }
@@ -115,9 +116,14 @@ final class WindowTests: XCTestCase {
             var question = try prompt("prompt-code")
             question.question = .serverSays(lines)
             _ = model.handle(.prompt(question))
+            XCTAssertEqual(model.loginWindow(1)?.canSend(isEmpty: true), false)
+            XCTAssertEqual(model.loginWindow(1)?.canSend(isEmpty: false), true)
+            XCTAssertEqual(model.answer(1, Secret("")), [], "too soon")
+            model.pauseIsOver(1)
             let window = try XCTUnwrap(model.loginWindow(1))
             XCTAssertEqual(window.quote?.lines, lines.isEmpty ? ["(no text)"] : lines)
             XCTAssertEqual(window.quote?.isLong, lines.count == 40)
+            XCTAssertEqual(window.quote?.title, "The server says:")
             XCTAssertEqual(
                 window.warning,
                 "This question comes from atlas-staging, so never answer with the passphrase of a "
@@ -169,11 +175,11 @@ final class WindowTests: XCTestCase {
                 _ = model.handle(.reply(id, outcome))
                 if id == "a1" { seen.append("reply \(model.windows.count)") }
             case .prompt(let prompt):
-                XCTAssertEqual(model.handle(.prompt(prompt)), [])
+                XCTAssertEqual(model.handle(.prompt(prompt)), [.startPause(seen.count + 1)])
                 XCTAssertEqual(model.windows, [.login(1)], "the same window")
                 let window = try XCTUnwrap(model.loginWindow(1))
                 XCTAssertFalse(window.isWaiting)
-                seen.append("\(window.prompt.rawValue) \(window.problem ?? "-")")
+                seen.append("\(window.question) \(window.problem ?? "-")")
                 XCTAssertEqual(
                     model.answer(1, Secret("x")), [.answer(prompt.id, .text(Secret("x")))])
                 XCTAssertEqual(model.answer(1, Secret("x")), [], "one answer for each question")
@@ -183,7 +189,7 @@ final class WindowTests: XCTestCase {
             }
         }
         XCTAssertEqual(
-            seen, ["p1 -", "p2 The server did not accept that. Try again.", "reply 0"])
+            seen, ["1 -", "2 The server did not accept that. Try again.", "reply 0"])
         XCTAssertNil(model.notice)
     }
 
@@ -211,7 +217,7 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(model.windows, [])
         // Another login of the same host asks again.
         let other = try prompt("prompt-code", id: "p3", action: "a2")
-        XCTAssertEqual(model.handle(.prompt(other)), [])
+        XCTAssertEqual(model.handle(.prompt(other)), [.startPause(2)])
         XCTAssertEqual(model.windows, [.login(2)])
     }
 
@@ -222,9 +228,167 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(model.answer(2, Secret("x")), [.answer("p2", .text(Secret("x")))])
         _ = model.handle(.reply("a2", done))
         XCTAssertEqual(model.windows, [.login(1)])
-        XCTAssertFalse(AppWindow.login(2).takesKeyboard(from: .login(1)))
-        XCTAssertTrue(AppWindow.login(2).takesKeyboard(from: nil))
-        XCTAssertTrue(AppWindow.login(2).takesKeyboard(from: .keyChange))
+    }
+
+    func testAWindowWithAFieldKeepsTheKeyboard() throws {
+        for name in try Fixtures.names().filter({ $0.hasPrefix("prompt-") }) {
+            let (model, window) = try asked(name)
+            XCTAssertEqual(model.givesUpKeyboard(.login(1)), window.field == nil, name)
+        }
+        let model = try connected()
+        XCTAssertTrue(model.givesUpKeyboard(.keyChange))
+        XCTAssertTrue(model.givesUpKeyboard(.quit))
+    }
+
+    // MARK: a login that failed
+
+    private func failedWindow(
+        _ connection: Connection, _ error: ActionError, _ text: [String] = []
+    ) throws -> (PopoverModel, LoginWindow) {
+        var (model, _) = try asked("prompt-code")
+        let state = try Fixtures.state("state-main").changing("h1") { $0.connection = connection }
+        _ = model.handle(.state(state))
+        XCTAssertEqual(
+            model.handle(.reply("a1", .failed(error, sshText: text))), [.startPause(2)])
+        XCTAssertEqual(model.windows, [.login(1)], "the same window")
+        return (model, try XCTUnwrap(model.loginWindow(1)))
+    }
+
+    /// If it closed by itself, the rest of a password would go to the next window.
+    func testAFailedLoginKeepsItsWindowAndSaysWhy() throws {
+        let text = (1...9).map { "line \($0)" }
+        for reason in [
+            ConnectFailure.unreachable, .portClosed, .nameNotFound, .loginRefused, .other,
+        ] {
+            var (model, window) = try failedWindow(
+                .failed(reason, sshText: text), .notConnected(reason), text)
+            _ = model.perform(.showHost("h1"))
+            guard case .message(let message) = model.hostDetail?.body else {
+                return XCTFail("\(reason)")
+            }
+            XCTAssertEqual(window.title, message.title)
+            XCTAssertEqual(window.text, message.text)
+            XCTAssertEqual(window.quote?.title, "ssh says:")
+            XCTAssertEqual(window.quote?.lines, text)
+            XCTAssertEqual(window.quote?.isLong, true)
+            XCTAssertTrue(window.isFailed)
+            XCTAssertNil(window.field)
+            XCTAssertNil(window.send)
+            XCTAssertTrue(model.givesUpKeyboard(.login(1)))
+            XCTAssertEqual(model.answer(1, Secret("rest of a password")), [])
+            XCTAssertEqual(window.choices.map(\.title), ["Try Again", "Close"])
+            XCTAssertEqual(window.choices.map(\.isDefault), [false, true])
+            XCTAssertEqual(
+                window.choices.map(\.isEnabled), [false, false], "Return may still be on its way")
+            model.pauseIsOver(1)
+            XCTAssertEqual(
+                model.loginWindow(1)?.choices[1].isEnabled, false, "that was another question")
+            model.pauseIsOver(2)
+            window = try XCTUnwrap(model.loginWindow(1))
+            XCTAssertEqual(window.choices.map(\.isEnabled), [true, true])
+            XCTAssertEqual(model.perform(.close(.login(1))), [], "nothing left to cancel")
+            XCTAssertEqual(model.windows, [])
+            XCTAssertEqual(model.closedLogins, [])
+        }
+    }
+
+    func testTryAgainAfterAFailedLogin() throws {
+        var (model, _) = try failedWindow(
+            .failed(.loginRefused, sshText: []), .notConnected(.loginRefused))
+        XCTAssertNil(model.loginWindow(1)?.quote)
+        XCTAssertEqual(model.perform(.tryLoginAgain(1)), [.send(.connect("h1"))])
+        XCTAssertEqual(model.windows, [])
+        XCTAssertEqual(model.perform(.tryLoginAgain(1)), [], "a double click")
+
+        // What the user wanted was a tunnel, so that is what is tried again.
+        model = try connected()
+        model.sent(.start("t4"), id: "a1")
+        _ = model.handle(.prompt(try prompt("prompt-code")))
+        _ = model.handle(.reply("a1", .failed(.notConnected(.loginRefused), sshText: [])))
+        XCTAssertEqual(model.perform(.tryLoginAgain(1)), [.send(.start("t4"))])
+
+        // Tried again in the popover: one window for the host, and none when it works.
+        for ends in [true, false] {
+            (model, _) = try failedWindow(
+                .failed(.loginRefused, sshText: []), .notConnected(.loginRefused))
+            _ = model.perform(.showHost("h1"))
+            model.sent(.connect("h1"), id: "a2")
+            if ends {
+                _ = model.handle(.reply("a2", done))
+                XCTAssertEqual(model.windows, [])
+            } else {
+                _ = model.handle(.prompt(try prompt("prompt-code", id: "p2", action: "a2")))
+                XCTAssertEqual(model.windows, [.login(2)])
+            }
+        }
+    }
+
+    func testShowWindowIsNotForAFailedLogin() throws {
+        var (model, _) = try failedWindow(
+            .loggingIn(clientId: "c1", client: .menuBar), .notConnected(.loginRefused))
+        XCTAssertEqual(model.perform(.showLogin("h1")), [])
+        XCTAssertFalse(model.hasLogin("h1"))
+    }
+
+    func testALoginThatEndsWithAChangedKeyShowsTheDetails() throws {
+        let changed = try XCTUnwrap(Fixtures.state("state-host-key-changed").host("h1"))
+        var (model, window) = try failedWindow(
+            changed.connection, .notConnected(.hostKeyChanged), ["x"])
+        XCTAssertEqual(window.title, "The host key of atlas-staging changed")
+        XCTAssertEqual(window.choices.map(\.title), ["Show Details…", "Close"])
+        XCTAssertEqual(window.choices.map(\.isDefault), [false, true])
+        XCTAssertEqual(model.perform(window.choices[0].command), [.bringToFront(.keyChange)])
+        XCTAssertEqual(model.windows, [.keyChange], "one takes the place of the other")
+
+        // The state has no word of the change, so there are no details to show.
+        (_, window) = try failedWindow(.notConnected, .notConnected(.hostKeyChanged))
+        XCTAssertEqual(window.choices.map(\.title), ["Try Again", "Close"])
+    }
+
+    /// Everything else that can end an action: the window always has a reason.
+    func testEveryOtherErrorHasAReasonInTheWindow() throws {
+        for (error, title, words) in [
+            (ActionError.other, "Cannot connect to atlas-staging", "ssh ended before"),
+            (.needsLogin, "Cannot connect to atlas-staging", "ssh ended before"),
+            (.cannotSave, "That did not work", "cannot write to its folder"),
+            (.notFound, "That did not work", "no longer in the list"),
+            (.refused(.serverSaidNo, tunnelId: "t1"), "That did not work", "shows more about"),
+        ] as [(ActionError, String, String)] {
+            let (_, window) = try failedWindow(.notConnected, error)
+            XCTAssertEqual(window.title, title)
+            XCTAssertTrue(window.text.contains(words), window.text)
+        }
+        // The login has worked, so nothing may say that it has not.
+        let (_, window) = try failedWindow(.connected(responseMs: 1), .other, ["x"])
+        XCTAssertEqual(window.title, "That did not work")
+        XCTAssertEqual(window.text, "The menu bar window shows more about atlas-staging.")
+        // Nobody to ask again.
+        var (model, _) = try failedWindow(.notConnected, .other)
+        _ = model.handle(.link(.reconnecting(.lost)))
+        XCTAssertEqual(model.windows, [])
+    }
+
+    /// With a jump host two new keys can follow each other, and the buttons do not move.
+    func testADoubleClickNeverTrustsASecondKey() throws {
+        var (model, _) = try asked("prompt-new-host-key")
+        XCTAssertEqual(model.perform(.trustHostKey(1)), [.answer("p1", .trustHostKey)])
+        let second = try prompt("prompt-new-host-key", id: "p2")
+        XCTAssertEqual(model.handle(.prompt(second)), [.startPause(2)])
+        XCTAssertEqual(model.loginWindow(1)?.choices.map(\.isEnabled), [false, true])
+        XCTAssertEqual(model.perform(.trustHostKey(1)), [])
+        model.pauseIsOver(1)
+        XCTAssertEqual(model.perform(.trustHostKey(1)), [], "the timer of the first question")
+        model.pauseIsOver(2)
+        XCTAssertEqual(model.loginWindow(1)?.choices.map(\.isEnabled), [true, true])
+        XCTAssertEqual(model.perform(.trustHostKey(1)), [.answer("p2", .trustHostKey)])
+    }
+
+    func testADoubleReturnNeverSendsAnEmptyAnswer() throws {
+        var (model, _) = try asked("prompt-password-again")
+        XCTAssertEqual(model.answer(1, Secret("x")), [.answer("p1", .text(Secret("x")))])
+        _ = model.handle(.prompt(try prompt("prompt-code", id: "p2")))
+        XCTAssertEqual(model.answer(1, Secret("")), [])
+        XCTAssertEqual(model.answer(1, Secret("7")), [.answer("p2", .text(Secret("7")))])
     }
 
     /// Ids start again with a new daemon, windows do not: one never shows another login.
@@ -235,7 +399,7 @@ final class WindowTests: XCTestCase {
         _ = model.handle(.state(try Fixtures.state("state-main")))
         _ = model.handle(.prompt(try prompt("prompt-code")))
         XCTAssertEqual(model.windows, [.login(2)])
-        model.show(try Fixtures.state("state-main"), sample: "x", prompt: try prompt("prompt-code"))
+        _ = model.show(try Fixtures.state("state-main"), sample: "x", prompt: try prompt("prompt-code"))
         XCTAssertEqual(model.windows, [.login(3)])
     }
 
@@ -585,16 +749,26 @@ final class WindowTests: XCTestCase {
             data.logins.map(\.title),
             [
                 "Code", "Jump host password", "Key passphrase", "New host key", "Password again",
-                "Server imitates",
+                "Server imitates", "Login failed",
             ])
         let inMenuBar = try XCTUnwrap(data.samples.first { $0.title == "Login in menu bar" })
         for sample in data.logins + [inMenuBar] {
             let state = try XCTUnwrap(data.state(of: sample), sample.file)
             let prompt = try XCTUnwrap(data.prompt(of: sample), sample.file)
             var model = PopoverModel()
-            model.show(state, sample: sample.title, prompt: prompt)
+            _ = model.show(state, sample: sample.title, prompt: prompt)
             XCTAssertEqual(model.windows, [.login(1)])
             _ = model.perform(.showHost(prompt.hostId))
+            if sample.title == "Login failed" {
+                let window = try XCTUnwrap(model.loginWindow(1))
+                XCTAssertEqual(window.title, "atlas-staging refused the login")
+                XCTAssertEqual(window.quote?.lines.count, 1)
+                XCTAssertEqual(model.perform(.tryLoginAgain(1)), [])
+                XCTAssertEqual(model.notice, .sampleOnly)
+                XCTAssertEqual(model.windows, [])
+                continue
+            }
+            model.pauseIsOver(1)
             let isNewKey = model.loginWindow(1)?.field == nil
             let effects =
                 isNewKey ? model.perform(.trustHostKey(1)) : model.answer(1, Secret("x"))
@@ -603,14 +777,15 @@ final class WindowTests: XCTestCase {
             XCTAssertEqual(model.windows, [])
             // It can be shown again.
             XCTAssertEqual(
-                model.perform(.showLogin(prompt.hostId)), [.bringToFront(.login(2))])
+                model.perform(.showLogin(prompt.hostId)),
+                [.startPause(2), .bringToFront(.login(2))])
             XCTAssertEqual(model.close(.login(2)), [])
             XCTAssertNil(model.notice)
         }
         let main = try XCTUnwrap(data.samples.first)
         XCTAssertNil(data.prompt(of: main))
         var model = PopoverModel()
-        model.show(try Fixtures.state("state-host-key-changed"), sample: "x")
+        _ = model.show(try Fixtures.state("state-host-key-changed"), sample: "x")
         _ = model.perform(.showKeyChange("h1"))
         XCTAssertEqual(model.perform(.send(.connect("h1"))), [])
         XCTAssertEqual(model.windows, [])
@@ -619,16 +794,17 @@ final class WindowTests: XCTestCase {
     /// The real tunnels are out of sight then, so nothing may claim to stop them.
     func testQuitWithSampleData() throws {
         var model = PopoverModel()
-        model.show(try Fixtures.state("state-open-to-anyone"), sample: "x")
+        _ = model.show(try Fixtures.state("state-open-to-anyone"), sample: "x")
         XCTAssertEqual(model.quit(), [.bringToFront(.quit)])
         XCTAssertEqual(model.quitWindow?.warnings.count, 1)
+        XCTAssertTrue(model.quitWindow?.text.hasSuffix(QuitWindow.onlySamples) == true)
         XCTAssertEqual(model.perform(.stopAndQuit), [])
         XCTAssertEqual(model.windows, [])
         XCTAssertEqual(model.notice, .sampleOnly)
 
-        model.show(try Fixtures.state("state-no-tunnels"), sample: "x")
+        _ = model.show(try Fixtures.state("state-no-tunnels"), sample: "x")
         XCTAssertEqual(model.quit(), [.bringToFront(.quit)])
-        XCTAssertTrue(model.quitWindow?.text.contains("does not see your real tunnels") == true)
+        XCTAssertTrue(model.quitWindow?.text.contains(QuitWindow.onlySamples) == true)
         XCTAssertEqual(model.perform(.quitNow), [.quit])
     }
 }

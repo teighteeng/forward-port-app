@@ -77,6 +77,7 @@ public struct Changed: Leaf { nonisolated init() {} }
         public var projectedValue: Binding { self }
     }
     public init() where Value == Bool {}
+    public init<T: Hashable>() where Value == T? {}
     public var wrappedValue: Value {
         get { fatalError() }
         nonmutating set {}
@@ -407,6 +408,9 @@ extension View {
     public nonisolated func disabled(_ disabled: Bool) -> some View { Changed() }
     public nonisolated func focused(
         _ condition: FocusState<Bool>.Binding
+    ) -> some View { Changed() }
+    public nonisolated func focused<Value: Hashable>(
+        _ binding: FocusState<Value>.Binding, equals value: Value
     ) -> some View { Changed() }
     public nonisolated func layoutPriority(_ value: Double) -> some View { Changed() }
     public nonisolated func tag<V: Hashable>(

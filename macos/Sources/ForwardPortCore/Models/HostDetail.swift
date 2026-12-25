@@ -289,13 +289,12 @@ public struct HostDetail: Equatable, Sendable {
                 "Logging in from \(client.place)",
                 "Finish the login there. If \(closing) closes, the login is cancelled.")
         case .failed(let reason, let text):
-            return failed(reason, host, sshText: text,
+            return failed(
+                reason, host, sshText: text,
                 [hide, tryAgain(isDefault: reason != .hostKeyChanged)])
         case .hostKeyChanged:
-            return Message(
-                "The host key of \(name) changed",
-                "Forward Port did not connect. See what changed before you go on.",
-                [Choice("Show Details…", .showKeyChange(host.id), isDefault: true)])
+            return keyChanged(
+                host, [Choice("Show Details…", .showKeyChange(host.id), isDefault: true)])
         case .connected where host.scan == .noShell:
             return Message(
                 "\(name) has no shell",
@@ -306,8 +305,16 @@ public struct HostDetail: Equatable, Sendable {
         }
     }
 
-    private static func failed(
-        _ reason: ConnectFailure, _ host: RemoteHost, sshText: [String], _ choices: [Choice]
+    /// Also in the window of a login that ends this way.
+    static func keyChanged(_ host: RemoteHost, _ choices: [Choice] = []) -> Message {
+        Message(
+            "The host key of \(host.name) changed",
+            "Forward Port did not connect. See what changed before you go on.", choices)
+    }
+
+    /// Also in the window of a login that ends this way.
+    static func failed(
+        _ reason: ConnectFailure, _ host: RemoteHost, sshText: [String], _ choices: [Choice] = []
     ) -> Message {
         let name = host.name
         let address = host.target?.address ?? name

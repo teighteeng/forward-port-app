@@ -34,18 +34,26 @@ struct WarningSign: View {
 struct QuoteView: View {
     var title = Message.sshTextTitle
     let lines: [String]
-    /// All of it, in a field that scrolls and starts at the end. Otherwise it is cut.
-    var scrolls = false
+    var size = Size.cut
+
+    enum Size {
+        /// The first 8 rows, and all of it when the pointer rests on it.
+        case cut
+        case all
+        /// All of it, in a field that scrolls and starts at the end.
+        case scrolls
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-            if scrolls {
+            switch size {
+            case .cut: text.lineLimit(8).help(lines.joined(separator: "\n"))
+            case .all: text.fixedSize(horizontal: false, vertical: true)
+            case .scrolls:
                 ScrollView { text.frame(maxWidth: .infinity, alignment: .leading) }
                     .defaultScrollAnchor(.bottom)
                     .frame(height: 130)
-            } else {
-                text.lineLimit(8).help(lines.joined(separator: "\n"))
             }
         }
         .multilineTextAlignment(.leading)
@@ -127,7 +135,11 @@ struct NoticeView: View {
 
 struct ChoicesView: View {
     let choices: [Choice]
+    /// Space presses the button with the focus when keyboard navigation is on in macOS.
+    var focusesDefault = false
     let perform: (Command) -> Void
+
+    @FocusState private var focused: String?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -135,7 +147,12 @@ struct ChoicesView: View {
                 Button(choice.title) { perform(choice.command) }
                     .keyboardShortcut(shortcut(choice))
                     .accessibilityLabel(choice.label)
+                    .disabled(!choice.isEnabled)
+                    .focused($focused, equals: choice.title)
             }
+        }
+        .onAppear {
+            if focusesDefault { focused = choices.first(where: \.isDefault)?.title }
         }
     }
 

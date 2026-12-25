@@ -29,6 +29,8 @@ public struct SampleData: Sendable {
     fileprivate static let suffix = ".json"
     /// The state around a question.
     private static let loggingIn = "state-login-in-menu-bar.json"
+    /// Not a file: the window of a login that has failed.
+    private static let failed = Sample(file: "window-login-failed.json")
 
     private let folder: URL
     public let samples: [Sample]
@@ -51,7 +53,8 @@ public struct SampleData: Sendable {
                 .map(Sample.init)
         }
         samples = all("state-")
-        logins = all("prompt-")
+        let prompts = all("prompt-")
+        logins = prompts.isEmpty ? [] : prompts + [Self.failed]
     }
 
     /// `nil` when the file cannot be read.
@@ -61,8 +64,12 @@ public struct SampleData: Sendable {
         else { return nil }
         for index in state.hosts.indices {
             if state.hosts[index].id == prompt.hostId {
-                state.hosts[index].connection = .loggingIn(
-                    clientId: Self.clientId, client: .menuBar)
+                state.hosts[index].connection =
+                    sample == Self.failed
+                    ? .failed(
+                        .loginRefused,
+                        sshText: ["\(prompt.loginUser)@\(prompt.loginHost): Permission denied."])
+                    : .loggingIn(clientId: Self.clientId, client: .menuBar)
             } else if case .loggingIn = state.hosts[index].connection {
                 state.hosts[index].connection = .notConnected
             }
@@ -72,7 +79,12 @@ public struct SampleData: Sendable {
 
     /// The question that belongs to a sample, if there is one.
     public func prompt(of sample: Sample) -> Prompt? {
-        let file = sample.file == Self.loggingIn ? "prompt-key-passphrase.json" : sample.file
+        let file =
+            switch sample.file {
+            case Self.loggingIn: "prompt-key-passphrase.json"
+            case Self.failed.file: "prompt-password-again.json"
+            default: sample.file
+            }
         guard case .prompt(let prompt) = message(file) else { return nil }
         return prompt
     }

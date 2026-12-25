@@ -13,11 +13,11 @@ struct LoginView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            WindowHeading(title: login.title)
+            WindowHeading(title: login.title, isWarning: login.isFailed)
             Text(login.text)
             if let quote = login.quote {
                 QuoteView(
-                    title: LoginWindow.quoteTitle, lines: quote.lines, scrolls: quote.isLong)
+                    title: quote.title, lines: quote.lines, size: quote.isLong ? .scrolls : .all)
             }
             if let fingerprint = login.fingerprint { FactView(fact: fingerprint) }
             if let label = login.field { field(label) }
@@ -47,7 +47,9 @@ struct LoginView: View {
         HStack(spacing: 8) {
             if login.isWaiting { BusyView(text: LoginWindow.waiting) }
             Spacer(minLength: 0)
-            ChoicesView(choices: login.choices, perform: perform)
+            // Cancel on a new host key, never Trust, which comes before it.
+            ChoicesView(
+                choices: login.choices, focusesDefault: login.field == nil, perform: perform)
             if let title = login.send {
                 Button(title) { sendTyped() }
                     .keyboardShortcut(.defaultAction)

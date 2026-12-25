@@ -23,6 +23,8 @@ public struct PopoverModel: Equatable, Sendable {
         case bringToFront(AppWindow)
         /// Call `quitTimeIsUp` with this number after `quitSeconds`.
         case startQuitTimer(Int)
+        /// Call `pauseIsOver` with this number after `pauseSeconds`.
+        case startPause(Int)
         /// End the app now. The daemon goes on.
         case quit
     }
@@ -49,6 +51,7 @@ public struct PopoverModel: Equatable, Sendable {
     // The windows, see `AppWindow`.
     var logins: [ActionId: Login] = [:]
     var loginCount = 0
+    var questionCount = 0
     /// Their windows were closed, and the reply has not come yet.
     var closedLogins: Set<ActionId> = []
     var keyChange: ShownKeyChange?
@@ -114,13 +117,15 @@ public struct PopoverModel: Equatable, Sendable {
         case .prompt(let prompt):
             return asked(prompt) + tellShownHost()
         case .reply(let id, let outcome):
-            logins[id] = nil
             closedLogins.remove(id)
-            guard let action = pending.removeValue(forKey: id) else { break }
+            let action = pending.removeValue(forKey: id)
+            let effects = loginEnded(id, outcome, action)
+            guard let action else { return effects + tellShownHost() }
             if action == .stopAll { return stoppedAll(outcome) }
             if let host = keyChange?.host, action == .connect(host) { keyChange?.wasTried = true }
             updateKeyChange()
             if case .failed(let error, let text) = outcome { failed(error, text, action) }
+            return effects + tellShownHost()
         }
         return tellShownHost()
     }
@@ -210,6 +215,7 @@ public struct PopoverModel: Equatable, Sendable {
         case .showLogin(let host): return showLogin(host)
         case .showKeyChange(let host): return showKeyChange(host)
         case .trustHostKey(let login): return trustHostKey(login)
+        case .tryLoginAgain(let login): return tryLoginAgain(login)
         case .close(let window): return close(window)
         case .stopAndQuit: return stopAndQuit()
         case .quitNow: return [.quit]
@@ -218,13 +224,22 @@ public struct PopoverModel: Equatable, Sendable {
     }
 
     /// Close the client first: with sample data there is no daemon. With a prompt its window
-    /// opens.
-    public mutating func show(_ state: DaemonState, sample: String, prompt: Prompt? = nil) {
+    /// opens, and says why when the login has failed in this state.
+    public mutating func show(
+        _ state: DaemonState, sample: String, prompt: Prompt? = nil
+    ) -> [Effect] {
         startOver()
         self.state = state
         self.sample = sample
         samplePrompt = prompt
-        if let prompt { _ = asked(prompt) }
+        guard let prompt else { return [] }
+        let effects = asked(prompt)
+        guard case .failed(let reason, let text) = state.host(prompt.hostId)?.connection else {
+            return effects
+        }
+        return loginEnded(
+            prompt.actionId, .failed(.notConnected(reason), sshText: text),
+            .connect(prompt.hostId))
     }
 
     /// Then connect again.
@@ -237,6 +252,7 @@ public struct PopoverModel: Equatable, Sendable {
         new.isShown = isShown
         // Numbers that are never used twice.
         new.loginCount = loginCount
+        new.questionCount = questionCount
         new.quitAttempt = quitAttempt
         self = new
     }

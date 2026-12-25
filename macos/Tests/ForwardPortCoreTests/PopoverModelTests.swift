@@ -376,7 +376,7 @@ final class PopoverModelTests: XCTestCase {
             let state = try XCTUnwrap(data.state(of: sample), sample.file)
             var model = PopoverModel()
             _ = model.popover(isShown: true)
-            model.show(state, sample: sample.title)
+            _ = model.show(state, sample: sample.title)
             XCTAssertNotNil(model.hostList)
             XCTAssertTrue(model.menuBar.label.contains("sample data"))
             var commands: [Command] = [.tryAgain, .showTunnels(nil)]
@@ -408,7 +408,7 @@ final class PopoverModelTests: XCTestCase {
     func testAfterSampleDataTheDaemonIsToldWhatIsOnScreen() throws {
         var model = PopoverModel()
         _ = model.popover(isShown: true)
-        model.show(try Fixtures.state("state-main"), sample: "Main")
+        _ = model.show(try Fixtures.state("state-main"), sample: "Main")
         model.leaveSample()
         _ = model.handle(.link(.connected("c1")))
         _ = model.handle(.state(try Fixtures.state("state-main")))
@@ -417,7 +417,7 @@ final class PopoverModelTests: XCTestCase {
 
     func testSampleDataUsesItsOwnClock() throws {
         var model = PopoverModel()
-        model.show(try Fixtures.state("state-main"), sample: "Main")
+        _ = model.show(try Fixtures.state("state-main"), sample: "Main")
         _ = model.perform(.showHost("h1"))
         XCTAssertEqual(model.hostDetail?.scanned?.text(now: model.now(Date())), "Scanned 8 s ago")
         XCTAssertEqual(model.perform(.send(.stop("t1"))), [])

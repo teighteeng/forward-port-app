@@ -195,7 +195,7 @@ look() {
 
 # Optional. Every question is asked, also after a no: the windows do not need each other.
 sample_windows() {
-  printf '\n>> Also look at the login windows, the changed key and the quit question? Optional, about 5 minutes. [y/n] '
+  printf '\n>> Also look at the login windows, the changed key and the quit question? Optional, about 7 minutes. [y/n] '
   local answer=''
   IFS= read -r answer
   case "$answer" in
@@ -213,12 +213,19 @@ sample_windows() {
   ask "Type abc and press Return. Does the window close, and does the menu bar window then say \"This is sample data, so nothing was sent.\"?"
   printf '\nThe next question is the most important one here.\n'
   ask "Choose New host key. A window \"First connection to...\" opens. Press Return. Does it close, and does the menu bar window then NOT say \"This is sample data, so nothing was sent.\"? (If that line shows, answer n.)"
+  ask "Choose New host key again and watch Trust and Connect. Is it grey at first, and can you click it after about a second?"
+  printf '\nClose that window if it is still open.\n'
   ask "Choose Jump host password. Does the title name jump@edge-gate, and the text maple-db?"
   ask "Click the red dot of that window. Does it close?"
+  ask "Choose Login failed. Does a window say that atlas-staging refused the login, with Try Again and Close and no field to type in?"
   ask "Now the gear, Sample Data, Host key changed. Click atlas-staging, then Show Details... Does a window show two fingerprints and a command, and no button that accepts the new key?"
   ask "Click Copy Command. Does the button say Copied, and does Command-V in another app give the command?"
   ask "Close that window. Then the gear, Sample Data, Open to anyone, and the gear again, Quit Forward Port. Does a window ask first, and name port 3000 as open to anyone?"
   ask "Press Escape. Does the question close, and is the icon still in the menu bar?"
+  # After a no: see collectionBehavior in WindowsController.swift, it may need
+  # .fullScreenAuxiliary.
+  ask "Put another app in full screen (the green dot). Move the pointer to the top edge, so the menu bar shows, and choose Key passphrase again. Does its window show, on top of that app?"
+  printf '\nPress Escape, and leave full screen.\n'
   ask "In all these windows, was all text complete, with nothing cut off or on top of other text?"
   printf '\nLeave no window open, and click the menu bar icon once more.\n'
 }

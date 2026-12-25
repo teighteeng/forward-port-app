@@ -24,6 +24,9 @@ public struct QuitWindow: Equatable, Sendable {
     public private(set) var isBusy = false
     public let choices: [Choice]
 
+    static let onlySamples =
+        "Forward Port does not see your real tunnels while it shows sample data."
+
     private static func cancel(isDefault: Bool = false) -> Choice {
         Choice("Cancel", .close(.quit), isDefault: isDefault)
     }
@@ -43,9 +46,7 @@ public struct QuitWindow: Equatable, Sendable {
 
         case .asking where isSample && active.isEmpty:
             title = "Quit Forward Port?"
-            text =
-                "While it shows sample data, Forward Port does not see your real tunnels. Those "
-                + "that are active keep running after you quit."
+            text = "\(Self.onlySamples) Those that are active keep running after you quit."
             choices = [Self.cancel(isDefault: true), Choice("Quit Anyway", .quitNow)]
 
         case .asking where state == nil:
@@ -66,7 +67,7 @@ public struct QuitWindow: Equatable, Sendable {
             text =
                 Self.hosts(active, in: state)
                 + " If you keep \(them) running, no menu bar icon shows \(them). The terminal "
-                + "version still does."
+                + "version still does." + (isSample ? " \(Self.onlySamples)" : "")
             choices = [
                 Self.cancel(), Choice("Keep Running", .quitNow),
                 Choice("Stop Tunnels and Quit", .stopAndQuit, isDefault: true),

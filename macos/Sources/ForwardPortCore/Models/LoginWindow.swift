@@ -1,20 +1,33 @@
-/// A login of this app that waits for the user, from its first question to the reply.
+/// A login of this app that waits for the user, from its first question to the reply. One that
+/// failed stays until the user has read why.
 struct Login: Equatable, Sendable {
     let id: Int
     var prompt: Prompt
+    /// What the window shows now, never used twice.
+    var question = 0
+    /// It came less than `pauseSeconds` ago.
+    var isPaused = false
     /// The answer is on its way, and no new question has come yet.
     var isAnswered = false
+    var failure: LoginFailure?
 }
 
-/// The question of one login. What the user types is not in here and nowhere else in the
+struct LoginFailure: Equatable, Sendable {
+    let message: Message
+    /// What the login was for.
+    let action: DaemonAction
+}
+
+/// The question of one login, or why the login failed. What the user types is not in here and nowhere else in the
 /// model: the view holds it until it is sent.
 public struct LoginWindow: Equatable, Sendable {
-    /// Another one means another question: whatever is in the field belongs to the old one.
-    public let prompt: PromptId
+    /// Another number means another question: whatever is in the field belongs to the old one.
+    public let question: Int
     public let title: String
     /// Our own words.
     public let text: String
-    /// What the server wrote, apart from our own words. `nil` when it wrote nothing of this.
+    /// What the server or ssh wrote, apart from our own words. `nil` when they wrote nothing
+    /// of this.
     public private(set) var quote: Quote?
     public private(set) var fingerprint: Fact?
     /// The label of the field. Missing when there is nothing to type.
@@ -29,33 +42,61 @@ public struct LoginWindow: Equatable, Sendable {
     public private(set) var needsText = false
     /// The other buttons.
     public let choices: [Choice]
+    public let isFailed: Bool
+    private let isPaused: Bool
     /// The answer is on its way: nothing can be typed or sent.
     public let isWaiting: Bool
 
     public struct Quote: Equatable, Sendable {
+        public let title: String
         public let lines: [String]
-        /// Too long for the window. The question is at the end of it.
+        /// Goes in a field that scrolls and starts at the end, where the question is. It only
+        /// keeps the window small: nothing is ever cut.
         public let isLong: Bool
 
-        init(_ lines: [String]) {
+        init(_ title: String, _ lines: [String]) {
+            self.title = title
             self.lines = lines.isEmpty ? ["(no text)"] : lines
             let length = lines.reduce(0) { $0 + $1.count }
             isLong = lines.count > 6 || length > 300
         }
     }
 
-    public static let quoteTitle = "The server says:"
     public static let waiting = "Logging in…"
     static let once = "Used once and not saved."
 
-    init(_ login: Login, hostName: String) {
+    /// `keyChanged` is for a failed login: the window with the details can be shown.
+    init(_ login: Login, hostName: String, keyChanged: Bool) {
+        question = login.question
+        isPaused = login.isPaused
+        isFailed = login.failure != nil
+        if let message = login.failure?.message {
+            title = message.title
+            text = message.text
+            quote =
+                message.sshText.isEmpty ? nil : Quote(Message.sshTextTitle, message.sshText)
+            isWaiting = false
+            let next =
+                keyChanged
+                ? Choice(
+                    "Show Details…", .showKeyChange(login.prompt.hostId),
+                    isEnabled: !login.isPaused)
+                : Choice("Try Again", .tryLoginAgain(login.id), isEnabled: !login.isPaused)
+            // Also Close, or the Return after a password takes the reason away unread.
+            choices = [
+                next,
+                Choice(
+                    "Close", .close(.login(login.id)), isDefault: true,
+                    isEnabled: !login.isPaused),
+            ]
+            return
+        }
         let ask = login.prompt
         let server = ask.loginHost
         let account = "\(ask.loginUser)@\(server)"
         // The login may be for another server than the one the user picked.
         let onTheWay =
             server == hostName ? "" : " This login is needed on the way to \(hostName)."
-        prompt = ask.id
         isWaiting = login.isAnswered
         let refused = "The server did not accept that. Try again."
         var trust: [Choice] = []
@@ -72,7 +113,10 @@ public struct LoginWindow: Equatable, Sendable {
                 "If you trust it, it is saved in \(key.knownHostsFile) and you are not asked "
                 + "again."
             if !login.isAnswered {
-                trust = [Choice("Trust and Connect", .trustHostKey(login.id))]
+                trust = [
+                    Choice(
+                        "Trust and Connect", .trustHostKey(login.id), isEnabled: !login.isPaused)
+                ]
             }
         case .keyPassphrase(let file):
             title = "Unlock your key for \(account)"
@@ -96,7 +140,7 @@ public struct LoginWindow: Equatable, Sendable {
         case .serverSays(let lines):
             title = "Log in to \(account)"
             text = "The server asks a question before it lets you in.\(onTheWay)"
-            quote = Quote(lines)
+            quote = Quote("The server says:", lines)
             field = "Your answer"
             problem = ask.wrongAnswer ? refused : nil
             // Whatever it says: a server can imitate any other question.
@@ -111,30 +155,56 @@ public struct LoginWindow: Equatable, Sendable {
             trust + [Choice("Cancel", .close(.login(login.id)), isDefault: field == nil)]
     }
 
-    public func canSend(isEmpty: Bool) -> Bool { !isWaiting && !(needsText && isEmpty) }
+    /// An empty answer waits for the pause: it can be the second Return of the answer before.
+    public func canSend(isEmpty: Bool) -> Bool {
+        !isWaiting && !(isEmpty && (needsText || isPaused))
+    }
 }
 
 extension PopoverModel {
+    /// How long a new question holds back what a double click or a double Return would do to
+    /// it: trust a second key, or send an empty answer, before anyone can have read it.
+    public static let pauseSeconds = 1
+
     public func loginWindow(_ id: Int) -> LoginWindow? {
         guard let login = logins.values.first(where: { $0.id == id }) else { return nil }
-        let host = state?.host(login.prompt.hostId)?.name
-        return LoginWindow(login, hostName: host ?? login.prompt.loginHost)
+        let host = state?.host(login.prompt.hostId)
+        return LoginWindow(
+            login, hostName: host?.name ?? login.prompt.loginHost,
+            keyChanged: host.flatMap(ShownKeyChange.init) != nil)
+    }
+
+    /// `pauseSeconds` after the effect `startPause`, with its number.
+    public mutating func pauseIsOver(_ question: Int) {
+        for (action, login) in logins where login.question == question {
+            logins[action]?.isPaused = false
+        }
+    }
+
+    /// The window shows something else from now on.
+    private mutating func pause(_ action: ActionId) -> [Effect] {
+        questionCount += 1
+        logins[action]?.question = questionCount
+        logins[action]?.isPaused = true
+        return [.startPause(questionCount)]
     }
 
     /// What the user typed goes on as a secret and is not kept.
     public mutating func answer(_ id: Int, _ typed: Secret) -> [Effect] {
-        answer(id, .text(typed)) { if case .newHostKey = $0 { false } else { true } }
+        guard loginWindow(id)?.canSend(isEmpty: typed.reveal().isEmpty) == true else { return [] }
+        return answer(id, .text(typed)) { if case .newHostKey = $0 { false } else { true } }
     }
 
     mutating func trustHostKey(_ id: Int) -> [Effect] {
-        answer(id, .trustHostKey) { if case .newHostKey = $0 { true } else { false } }
+        guard !logins.values.contains(where: { $0.id == id && $0.isPaused }) else { return [] }
+        return answer(id, .trustHostKey) { if case .newHostKey = $0 { true } else { false } }
     }
 
     private mutating func answer(
         _ id: Int, _ answer: Answer, fits: (Question) -> Bool
     ) -> [Effect] {
         guard let (action, login) = logins.first(where: { $0.value.id == id }),
-            !login.isAnswered, fits(login.prompt.question)
+            !login.isAnswered, login.failure == nil, fits(login.prompt.question)
         else { return [] }
         guard sample == nil else {
             logins[action] = nil
@@ -152,10 +222,69 @@ extension PopoverModel {
         }
         // The old key is gone, so its window has done its work.
         if keyChange?.host == prompt.hostId { keyChange = nil }
+        dropFailedLogins { login, _ in login.prompt.hostId == prompt.hostId }
         let id = logins[prompt.actionId]?.id
         if id == nil { loginCount += 1 }
         logins[prompt.actionId] = Login(id: id ?? loginCount, prompt: prompt)
-        return []
+        return pause(prompt.actionId)
+    }
+
+    /// The reply to the action of a login. A window that closes by itself hands the keyboard to
+    /// another one, in the middle of a password, so a login that failed keeps its window.
+    mutating func loginEnded(
+        _ id: ActionId, _ outcome: Outcome, _ action: DaemonAction?
+    ) -> [Effect] {
+        guard case .failed(let error, let text) = outcome, error != .loginCancelled else {
+            logins[id] = nil
+            // An old failure is out of date when the same thing has worked.
+            if case .done = outcome { dropFailedLogins { $1.action == action } }
+            return []
+        }
+        guard let host = logins[id]?.prompt.hostId else { return [] }
+        let action = action ?? .connect(host)
+        let message = failure(error, sshText: text, host, action)
+        logins[id]?.isAnswered = false
+        logins[id]?.failure = LoginFailure(message: message, action: action)
+        return pause(id)
+    }
+
+    /// The sentence that the popover has for it, where there is one.
+    private func failure(
+        _ error: ActionError, sshText: [String], _ id: HostId, _ action: DaemonAction
+    ) -> Message {
+        if let host = state?.host(id) {
+            var reason: ConnectFailure?
+            switch (error, host.connection) {
+            case (.notConnected, .hostKeyChanged):
+                return HostDetail.keyChanged(host)
+            case (.notConnected(let why), _): reason = why
+            // The login has worked, and what came after it has not.
+            case (_, .connected): break
+            case (.other, _), (.needsLogin, _): reason = .other
+            default: break
+            }
+            if let reason { return HostDetail.failed(reason, host, sshText: sshText) }
+        }
+        let notice = state.flatMap { Notice(error, sshText: sshText, to: action, in: $0) }
+        let name = state?.host(id)?.name ?? "this host"
+        return Message(
+            "That did not work",
+            notice.map(\.text).flatMap { error == .other ? nil : $0 }
+                ?? "The menu bar window shows more about \(name).", sshText: sshText)
+    }
+
+    mutating func dropFailedLogins(where isOld: (Login, LoginFailure) -> Bool) {
+        logins = logins.filter { _, login in
+            login.failure.map { !isOld(login, $0) } ?? true
+        }
+    }
+
+    mutating func tryLoginAgain(_ id: Int) -> [Effect] {
+        guard let (key, login) = logins.first(where: { $0.value.id == id }),
+            let action = login.failure?.action
+        else { return [] }
+        logins[key] = nil
+        return perform(.send(action))
     }
 
     /// The daemon ignores an answer to a question that has one already, so a login that is
@@ -163,19 +292,25 @@ extension PopoverModel {
     mutating func closeLogin(_ id: Int) -> [Effect] {
         guard let (action, login) = logins.first(where: { $0.value.id == id }) else { return [] }
         logins[action] = nil
-        guard sample == nil else { return [] }
+        guard sample == nil, login.failure == nil else { return [] }
         closedLogins.insert(action)
         return login.isAnswered ? [] : [.answer(login.prompt.id, .cancel)]
     }
 
     mutating func showLogin(_ host: HostId) -> [Effect] {
-        if logins.isEmpty, let prompt = samplePrompt, prompt.hostId == host { _ = asked(prompt) }
-        let open = logins.values.filter { $0.prompt.hostId == host }.map(\.id).min()
-        return open.map { [.bringToFront(.login($0))] } ?? []
+        var effects: [Effect] = []
+        if logins.isEmpty, let prompt = samplePrompt, prompt.hostId == host {
+            effects = asked(prompt)
+        }
+        let open = logins.values.filter { $0.prompt.hostId == host && $0.failure == nil }
+            .map(\.id).min()
+        return effects + (open.map { [.bringToFront(.login($0))] } ?? [])
     }
 
     /// Whether "Show Window" has a window to show.
     func hasLogin(_ host: HostId) -> Bool {
-        samplePrompt?.hostId == host || logins.values.contains { $0.prompt.hostId == host }
+        samplePrompt?.hostId == host || logins.values.contains {
+            $0.prompt.hostId == host && $0.failure == nil
+        }
     }
 }

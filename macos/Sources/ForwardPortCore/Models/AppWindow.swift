@@ -6,12 +6,6 @@ public enum AppWindow: Hashable, Sendable {
     case login(Int)
     case keyChange
     case quit
-
-    /// Whether this one takes the keyboard when it opens by itself. Never from another login:
-    /// the user may be typing, and a password would go to the wrong server.
-    public func takesKeyboard(from other: AppWindow?) -> Bool {
-        if case .login = other { false } else { true }
-    }
 }
 
 /// A label and a value that the user compares or copies, such as a fingerprint.
@@ -39,6 +33,18 @@ extension PopoverModel {
         case .login(let id): loginWindow(id)?.title
         case .keyChange: keyChangeWindow?.title
         case .quit: quitWindow?.title
+        }
+    }
+
+    /// Whether a window that opens by itself takes the keyboard from this one. Never from a
+    /// window with a text field, whatever it is for: the user may be typing, and what is typed
+    /// would go to another place, such as a password to the wrong server.
+    public func givesUpKeyboard(_ window: AppWindow) -> Bool { !hasTextField(window) }
+
+    private func hasTextField(_ window: AppWindow) -> Bool {
+        switch window {
+        case .login(let id): loginWindow(id)?.field != nil
+        case .keyChange, .quit: false
         }
     }
 

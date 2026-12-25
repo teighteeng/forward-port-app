@@ -31,8 +31,8 @@ struct WindowView: View {
                 LoginView(
                     login: login, perform: model.perform, send: { model.answer(id, $0) }
                 )
-                // Another question is another view, with an empty field.
-                .id(login.prompt)
+                // Another question is another view, with an empty field. So is a failed login.
+                .id(login.question)
             }
         case .keyChange:
             if let change = model.popover.keyChangeWindow {

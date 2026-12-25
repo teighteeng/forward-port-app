@@ -59,6 +59,8 @@ public enum Command: Equatable, Sendable {
     case showKeyChange(HostId)
     /// With the number of the login.
     case trustHostKey(Int)
+    /// Does again what a failed login was for, and closes its window.
+    case tryLoginAgain(Int)
     case close(AppWindow)
     /// Stops every tunnel, waits until the daemon says so, then quits.
     case stopAndQuit
@@ -73,17 +75,23 @@ public struct Choice: Equatable, Sendable {
     public let command: Command
     /// The one that Return presses. At most one on a screen, see `ReturnKey`.
     public fileprivate(set) var isDefault: Bool
+    /// False for a moment in a window that has just changed, see `PopoverModel.pauseSeconds`.
+    public let isEnabled: Bool
 
     /// The one that Escape presses. Where Return says no, the window itself takes Escape.
     public var isCancel: Bool {
         if case .close = command { !isDefault } else { false }
     }
 
-    init(_ title: String, label: String? = nil, _ command: Command, isDefault: Bool = false) {
+    init(
+        _ title: String, label: String? = nil, _ command: Command, isDefault: Bool = false,
+        isEnabled: Bool = true
+    ) {
         self.title = title
         self.label = label ?? title
         self.command = command
         self.isDefault = isDefault
+        self.isEnabled = isEnabled
     }
 }
 

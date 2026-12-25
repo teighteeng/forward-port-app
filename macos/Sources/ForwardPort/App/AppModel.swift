@@ -112,15 +112,25 @@ final class AppModel: ObservableObject {
             case .bringToFront(let window):
                 bringToFront(window)
             case .startQuitTimer(let attempt):
-                Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(PopoverModel.quitSeconds))
-                    self?.popover.quitTimeIsUp(attempt)
-                }
+                after(PopoverModel.quitSeconds) { $0.quitTimeIsUp(attempt) }
+            case .startPause(let question):
+                after(PopoverModel.pauseSeconds) { $0.pauseIsOver(question) }
             case .quit:
                 NSApplication.shared.terminate(nil)
             case .addHost:
                 break  // Its window comes later (M4b). Until then no screen offers it.
             }
+        }
+        // And again: an action that could not be sent changes what a window says.
+        if !effects.isEmpty { onChange() }
+    }
+
+    private func after(_ seconds: Int, _ change: @escaping (inout PopoverModel) -> Void) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self else { return }
+            change(&self.popover)
+            self.onChange()
         }
     }
 
@@ -130,8 +140,8 @@ final class AppModel: ObservableObject {
         guard let state = sampleData.state(of: sample) else { return }
         client?.close()
         client = nil
-        popover.show(state, sample: sample.title, prompt: sampleData.prompt(of: sample))
-        onChange()
+        carryOut(
+            popover.show(state, sample: sample.title, prompt: sampleData.prompt(of: sample)))
     }
 
     func leaveSample() {

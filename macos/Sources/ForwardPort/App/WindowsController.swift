@@ -19,6 +19,12 @@ final class WindowsController: NSObject, NSWindowDelegate {
     }
 
     private func update() {
+        // New ones first: one that closes hands the keyboard to any other window, which can be
+        // a login that waits for a password. Asked again each time: opening one closes the
+        // popover, which leads back here.
+        for id in model.popover.windows where shown[id] == nil {
+            if model.popover.windows.contains(id) { open(id) }
+        }
         for (id, window) in shown {
             if model.popover.windows.contains(id) {
                 window.title = model.popover.title(of: id) ?? window.title
@@ -27,10 +33,6 @@ final class WindowsController: NSObject, NSWindowDelegate {
                 shown[id] = nil
                 window.close()
             }
-        }
-        // Asked again each time: opening one closes the popover, which leads back here.
-        for id in model.popover.windows where shown[id] == nil {
-            if model.popover.windows.contains(id) { open(id) }
         }
     }
 
@@ -46,6 +48,8 @@ final class WindowsController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         // Nothing of a login is written to disk for the next start.
         window.isRestorable = false
+        // If the Mac check says that a window does not show while another app is in full screen:
+        // make this [.moveToActiveSpace, .fullScreenAuxiliary].
         window.collectionBehavior = .moveToActiveSpace
         window.delegate = self
         window.setContentSize(content.view.fittingSize)
@@ -56,7 +60,7 @@ final class WindowsController: NSObject, NSWindowDelegate {
 
         let key = shown.first { $0.value.isKeyWindow }
         shown[id] = window
-        if let key, !id.takesKeyboard(from: key.key) {
+        if let key, !model.popover.givesUpKeyboard(key.key) {
             window.order(.below, relativeTo: key.value.windowNumber)
         } else {
             bringToFront(id)

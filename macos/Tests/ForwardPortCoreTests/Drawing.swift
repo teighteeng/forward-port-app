@@ -88,6 +88,7 @@ enum Drawing {
 
     static func text(_ window: LoginWindow) -> [String] {
         var lines = [window.title, window.text]
+        if let quote = window.quote { lines.append(quote.title) }
         for line in window.quote?.lines ?? [] { lines.append("> \(line)") }
         if let fact = window.fingerprint { lines.append("\(fact.label): \(fact.value)") }
         if let field = window.field { lines.append("\(field): ____") }
