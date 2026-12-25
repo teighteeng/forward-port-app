@@ -15,7 +15,8 @@
 //!    also closes a prompt that is still open, and an answer to a closed prompt is ignored.
 //! 5. The daemon says `closing` before it ends a connection itself. After the reason
 //!    `handover` a client tries to connect again for about 10 seconds and never starts a
-//!    daemon itself: only the client that got `handing_over` starts one.
+//!    daemon itself: only the client that got `handing_over` starts one, or the old daemon
+//!    itself, when its parent process is gone.
 //!
 //! The askpass helper sends `askpass` instead of `hello` and gets one answer (see [`askpass`]).
 //!

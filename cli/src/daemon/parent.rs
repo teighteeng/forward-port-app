@@ -3,6 +3,10 @@
 //!
 //! The two are tied by a pipe, the worker's standard input. When the parent is gone, the worker
 //! reads its end, starts a new `fwd daemon` and hands over to that one.
+//!
+//! **Three things never change, because the two can be of different builds:** the word `worker`,
+//! the pipe on its standard input, and the exit codes 0 and 1 (see [`PLANNED`]). After an update
+//! of the program, a crash starts the new file under the old parent.
 
 use std::fs::OpenOptions;
 use std::io::{self, Read};
