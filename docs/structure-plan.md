@@ -217,6 +217,7 @@ Everything is per machine, in `~/.local/state/fwd/` (folder readable by the user
 | `session.json` | The journal: open connections, tunnels and probes, for crash recovery; has a version number |
 | `saved.json` | Saved tunnels; has a version number |
 | `hosts.json`, `settings.json` | Hosts added by hand, hidden hosts; settings |
+| `ssh_config` | Our own ssh settings (`BatchMode yes`) plus `Include` lines for the user's and the system config. Rewritten when it differs. Passed to ssh with `-F`, so a jump host gets it too |
 | `log/` | Daemon log and one ssh log per host |
 
 **Path length.** ssh adds 17 characters while it creates a socket. On Linux 90 characters work and 91 fail (tested). macOS allows 104 bytes where Linux allows 108, so the limit there should be 86. Our path uses 30 plus the home folder, and `fwd --self-check` reports a home folder that is too long.
