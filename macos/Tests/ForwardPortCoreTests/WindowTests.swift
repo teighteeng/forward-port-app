@@ -230,7 +230,7 @@ final class WindowTests: XCTestCase {
             XCTAssertEqual(effects, [.answer("p1", .cancel)])
             XCTAssertEqual(model.windows, [])
             XCTAssertEqual(model.close(.login(1)), [], "only once")
-            let reply = DaemonClient.Event.reply("a1", .failed(.loginCancelled, sshText: []))
+            let reply = DaemonClient.Event.reply("a1", .failed(.loginCancelled(), sshText: []))
             _ = model.handle(reply)
             XCTAssertNil(model.notice, "the user did it")
             XCTAssertEqual(model.closedLogins, [])
@@ -636,7 +636,7 @@ final class WindowTests: XCTestCase {
         _ = model.handle(.prompt(try prompt("prompt-new-host-key")))
         XCTAssertEqual(model.windows, [.login(1)])
         // It does not come back by itself.
-        _ = model.handle(.reply("a1", .failed(.loginCancelled, sshText: [])))
+        _ = model.handle(.reply("a1", .failed(.loginCancelled(), sshText: [])))
         _ = model.handle(.state(changed))
         XCTAssertEqual(model.windows, [])
     }

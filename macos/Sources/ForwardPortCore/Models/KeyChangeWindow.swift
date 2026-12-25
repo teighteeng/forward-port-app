@@ -3,7 +3,6 @@
 struct ShownKeyChange: Equatable, Sendable {
     let host: HostId
     let name: String
-    let jumpHost: String?
     let change: KeyChange
     var isCopied = false
     /// Tried again, and it is still the other key.
@@ -13,7 +12,6 @@ struct ShownKeyChange: Equatable, Sendable {
         guard case .hostKeyChanged(let change) = host.connection else { return nil }
         self.host = host.id
         name = host.name
-        jumpHost = host.target?.jumpHost
         self.change = change
     }
 }
@@ -34,13 +32,14 @@ public struct KeyChangeWindow: Equatable, Sendable {
 
     init(_ shown: ShownKeyChange, isTrying: Bool) {
         let change = shown.change
-        title = "The host key of \(shown.name) changed"
+        title = "The host key of \(change.jumpHost ?? shown.name) changed"
         text =
-            "Forward Port did not connect. The server may have been reinstalled, or someone may "
-            + "be intercepting the connection."
-            + (shown.jumpHost.map {
-                " The way there leads through \($0), so it can also be the key of that server."
-            } ?? "")
+            change.jumpHost.map {
+                "Forward Port did not connect to \(shown.name). \($0), a server on the way there, "
+                    + "may have been reinstalled, or someone may be intercepting the connection."
+            }
+            ?? "Forward Port did not connect. The server may have been reinstalled, or someone "
+            + "may be intercepting the connection."
         fingerprints = [
             Fact("Saved fingerprint", change.savedFingerprint ?? "It cannot be read."),
             Fact("\(change.keyType) fingerprint now", change.fingerprint),

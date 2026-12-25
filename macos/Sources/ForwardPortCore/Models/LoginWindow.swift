@@ -38,6 +38,8 @@ public struct LoginWindow: Equatable, Sendable {
     /// of this.
     public private(set) var quote: Quote?
     public private(set) var fingerprint: Fact?
+    /// With a warning sign: ssh waits for a security key. Nothing to type for it.
+    public let touch: String?
     /// The label of the field. Missing when there is nothing to type.
     public private(set) var field: String?
     /// Below the field, after an answer that was not accepted.
@@ -75,11 +77,12 @@ public struct LoginWindow: Equatable, Sendable {
     static let once = "Used once and not saved."
 
     /// `keyChanged` is for a failed login: the window with the details can be shown.
-    init(_ login: Login, hostName: String, keyChanged: Bool) {
+    init(_ login: Login, hostName: String, keyChanged: Bool, touchKey: String?) {
         question = login.question
         isPaused = login.isPaused
         holdsText = login.pause?.holdsText == true
         isFailed = login.failure != nil
+        touch = login.failure == nil ? touchKey.map(Words.touch) : nil
         if let message = login.failure?.message {
             title = message.title
             text = message.text
@@ -147,6 +150,19 @@ public struct LoginWindow: Equatable, Sendable {
             note = Self.once
             send = "Send"
             needsText = true
+        case .serverSays(let lines) where ask.fromProxyCommand == true:
+            title = "A question on the way to \(server)"
+            text =
+                "A program in your SSH config asks this on the way to \(server). It may come "
+                + "from another server."
+            quote = Quote("It asks:", lines)
+            field = "Your answer"
+            problem = ask.wrongAnswer ? "That was not accepted. Try again." : nil
+            warning =
+                "Nobody knows which server gets this answer, so never answer with the passphrase "
+                + "of a key."
+            note = Self.once
+            send = "Send"
         case .serverSays(let lines):
             title = "Log in to \(account)"
             text = "The server asks a question before it lets you in.\(onTheWay)"
@@ -182,7 +198,7 @@ extension PopoverModel {
         let host = state?.host(login.prompt.hostId)
         return LoginWindow(
             login, hostName: host?.name ?? login.prompt.loginHost,
-            keyChanged: host.flatMap(ShownKeyChange.init) != nil)
+            keyChanged: host.flatMap(ShownKeyChange.init) != nil, touchKey: host?.touchKey)
     }
 
     /// `pauseSeconds` after the effect `startPause`, with its number.
@@ -265,7 +281,9 @@ extension PopoverModel {
     mutating func loginEnded(
         _ id: ActionId, _ outcome: Outcome, _ action: DaemonAction?
     ) -> [Effect] {
-        guard case .failed(let error, let text) = outcome, error != .loginCancelled else {
+        guard case .failed(let error, let text) = outcome,
+            error != .loginCancelled(timedOut: false)
+        else {
             logins[id] = nil
             // An old failure is out of date when the same thing has worked.
             if case .done = outcome { dropFailedLogins { $1.action == action } }
@@ -283,6 +301,11 @@ extension PopoverModel {
     private func failure(
         _ error: ActionError, sshText: [String], _ id: HostId, _ action: DaemonAction
     ) -> Message {
+        if case .loginCancelled = error {
+            return Message(
+                "The login was cancelled",
+                "Nobody answered for two minutes, so the login was cancelled.")
+        }
         if let host = state?.host(id) {
             var reason: ConnectFailure?
             switch (error, host.connection) {

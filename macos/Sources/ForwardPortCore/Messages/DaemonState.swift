@@ -68,6 +68,8 @@ public struct RemoteHost: Equatable, Sendable, Identifiable, Decodable {
     public var target: HostTarget?
     public var reach: Reach
     public var connection: Connection
+    /// ssh waits until somebody touches this security key. Only a notice.
+    public var touchKey: String?
     public var scan: Scan
 }
 
@@ -131,6 +133,8 @@ public struct KeyChange: Equatable, Sendable, Decodable {
     public var fingerprint: String
     /// Removes the saved key. Ready to paste into a shell, quotes included.
     public var removeCommand: String
+    /// The jump host whose key it is. Missing when it is the key of the host itself.
+    public var jumpHost: String?
 }
 
 public enum DropCause: String, Sendable, Decodable {

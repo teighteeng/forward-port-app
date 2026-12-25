@@ -163,6 +163,12 @@ public struct Notice: Equatable, Sendable {
     }
 }
 
+enum Words {
+    static func touch(_ key: String) -> String {
+        "Touch your security key. ssh is waiting for it: \(key)"
+    }
+}
+
 extension HostsFileProblem {
     /// The banner of the host list. The terminal version says nearly the same.
     var sentence: String {

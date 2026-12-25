@@ -13,6 +13,10 @@ struct HostDetailView: View {
             // All of it scrolls: three tunnels with a question each leave no room for a list.
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if let touch = host.touch {
+                        BannerView(banner: touch, perform: model.perform)
+                        Divider()
+                    }
                     if let tunnels = host.tunnels {
                         HostTunnelsView(model: model, tunnels: tunnels)
                         Divider()

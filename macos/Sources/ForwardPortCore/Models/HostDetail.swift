@@ -68,6 +68,8 @@ public struct HostDetail: Equatable, Sendable {
     public let login: String
     public let status: StatusLine
     public let menu: [MenuEntry]
+    /// Above everything else: ssh waits for a security key.
+    public let touch: Banner?
     /// Always there when the host has running tunnels, whatever the rest of the page says.
     public let tunnels: Tunnels?
     /// Empty when the message is about the whole host.
@@ -138,6 +140,7 @@ public struct HostDetail: Equatable, Sendable {
         login = host.login
         status = host.status(clientId: clientId)
         menu = Self.menu(host, all, in: state)
+        touch = host.touchKey.map { Banner(Words.touch($0)) }
         side = input.side
         scanAgain = .send(.scan(hostId))
 
@@ -345,8 +348,12 @@ public struct HostDetail: Equatable, Sendable {
 
     /// Also in the window of a login that ends this way.
     static func keyChanged(_ host: RemoteHost, _ choices: [Choice] = []) -> Message {
-        Message(
-            "The host key of \(host.name) changed",
+        var name = host.name
+        if case .hostKeyChanged(let change) = host.connection, let jump = change.jumpHost {
+            name = jump
+        }
+        return Message(
+            "The host key of \(name) changed",
             "Forward Port did not connect. See what changed before you go on.", choices)
     }
 
