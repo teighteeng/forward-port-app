@@ -34,12 +34,4 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(
             Set(MenuBarStatus.allCases.map(\.label)).count, MenuBarStatus.allCases.count)
     }
-
-    func testPlaceholderHeadingCountsItsRowsAndNamesAreUnique() throws {
-        let list = HostList.placeholder
-        let others = try XCTUnwrap(list.sections.last)
-        XCTAssertEqual(others.title, "Other hosts (\(others.rows.count))")
-        let names = list.sections.flatMap(\.rows).map(\.name)
-        XCTAssertEqual(Set(names).count, names.count)
-    }
 }

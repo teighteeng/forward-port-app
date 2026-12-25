@@ -77,9 +77,10 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 new="$STAGE/Forward Port.app"
 {
-  mkdir -p "$new/Contents/MacOS" "$new/Contents/Helpers" &&
+  mkdir -p "$new/Contents/MacOS" "$new/Contents/Helpers" "$new/Contents/Resources/SampleData" &&
     cp "$swift_out/ForwardPort" "$new/Contents/MacOS/ForwardPort" &&
     cp "$program" "$new/Contents/Helpers/$name" &&
+    cp "$ROOT"/tests/fixtures/*.json "$new/Contents/Resources/SampleData/" &&
     /usr/bin/plutil -convert xml1 -o "$new/Contents/Info.plist" "$ROOT/macos/Info.plist" &&
     /usr/bin/plutil -replace CFBundleShortVersionString -string "$version" "$new/Contents/Info.plist" &&
     /usr/bin/plutil -replace CFBundleVersion -string "$build" "$new/Contents/Info.plist" &&

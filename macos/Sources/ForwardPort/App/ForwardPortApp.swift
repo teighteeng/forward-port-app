@@ -17,6 +17,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: StatusItemController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem = StatusItemController(model: AppModel())
+        let model = AppModel()
+        statusItem = StatusItemController(model: model)
+        // Now, not when the popover opens: tunnels that start at login must not wait for it.
+        model.connect()
     }
 }

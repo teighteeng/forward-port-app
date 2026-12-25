@@ -1,0 +1,584 @@
+/// The page of one host: its tunnels, and the ports of both sides.
+public struct HostDetail: Equatable, Sendable {
+    public enum Side: Sendable, CaseIterable {
+        case server, thisMac
+    }
+
+    public struct Tab: Equatable, Sendable {
+        public let side: Side
+        public let title: String
+    }
+
+    public struct Tunnels: Equatable, Sendable {
+        /// Above the two sides of the rows.
+        public static let titles = ["This Mac", "Server"]
+
+        public let rows: [TunnelRow]
+        /// In place of rows.
+        public let empty: String?
+        public let showAll: Choice?
+    }
+
+    public struct PortRow: Equatable, Sendable, Identifiable {
+        /// A port can be there twice, for two programs on different addresses.
+        public struct ID: Hashable, Sendable {
+            let port: UInt16
+            let addresses: [String]
+            let program: String?
+            /// Tells rows apart that are the same in all of these.
+            let copy: Int
+        }
+
+        public let id: ID
+        public let port: String
+        public let program: String
+        public let programIsKnown: Bool
+        public let detail: String
+        /// The tunnel this port already has, in place of the button.
+        public let tunnel: StatusLine?
+        public let main: Choice?
+        public let menuLabel: String
+        public let menu: [MenuEntry]
+        public let form: PortForm?
+    }
+
+    public struct Ports: Equatable, Sendable {
+        public let rows: [PortRow]
+        /// "Show 2 System Ports".
+        public let system: Choice?
+    }
+
+    public enum Body: Equatable, Sendable {
+        case ports(Ports)
+        case message(Message)
+        /// The user types the port, because the server cannot be scanned.
+        case byNumber(ByNumber)
+    }
+
+    public static let filterHint = "Filter by port or program"
+    public static let backLabel = "Back to hosts"
+    public static let menuLabel = "Host actions"
+    public static let scanLabel = "Scan again"
+
+    public let id: HostId
+    public let name: String
+    public let login: String
+    public let status: StatusLine
+    public let menu: [MenuEntry]
+    /// Always there when the host has running tunnels, whatever the rest of the page says.
+    public let tunnels: Tunnels?
+    /// Empty when the message is about the whole host.
+    public let tabs: [Tab]
+    public let side: Side
+    public let showsFilter: Bool
+    /// Small text above the list.
+    public let notes: [String]
+    public let body: Body
+    /// About a port that is not in the list, so no row has it. Goes above the list.
+    public let form: PortForm?
+    /// "Scanned 8 s ago". Missing when there is nothing to scan.
+    public let scanned: String?
+    public let scanAgain: Command
+
+    /// What the user has set on this page. `now` is in Unix seconds.
+    public struct Input: Equatable, Sendable {
+        public var side = Side.server
+        public var filter = ""
+        public var showsSystemPorts = false
+        public var form: PortForm?
+        public var accepted: Set<ProgramChange> = []
+
+        public init() {}
+    }
+
+    /// `nil` when the host has left the list.
+    public init?(
+        _ hostId: HostId, in state: DaemonState, clientId: ClientId?, input: Input = Input(),
+        now: Int
+    ) {
+        guard let host = state.host(hostId) else { return nil }
+        let all = state.tunnels(of: hostId)
+        id = hostId
+        name = host.name
+        login = host.login
+        status = host.status(clientId: clientId)
+        menu = Self.menu(host, all)
+        side = input.side
+        scanAgain = .send(.scan(hostId))
+
+        let whole = Self.wholeMessage(host, all, clientId: clientId)
+        let connection = whole == nil ? Self.connectionMessage(host, all) : nil
+        let isServer = input.side == .server
+        let scan = isServer ? host.scan : state.localScan
+
+        var list = Self.Listing(
+            host, all, scan: scan, input: input, every: state.settings.scanEverySeconds)
+        if let message = whole ?? connection { list.body = .message(message) }
+        body = list.body
+        let hasList = whole == nil && connection == nil
+        notes = hasList ? list.notes : []
+        showsFilter = hasList && list.showsFilter
+        scanned = hasList ? Self.scanned(scan, now: now) : nil
+
+        tabs =
+            whole != nil
+            ? []
+            : [
+                Tab(
+                    side: .server,
+                    title: "Server Ports"
+                        + (connection == nil ? Self.number(host.scan, all, .server) : "")),
+                Tab(
+                    side: .thisMac,
+                    title: "This Mac’s Ports" + Self.number(state.localScan, all, .thisMac)),
+            ]
+        var hint: String?
+        if case .ports = list.body { hint = isServer ? "Forward" : "Expose" }
+        tunnels = Self.tunnels(all, in: state, input: input, hint: hint, showsEmpty: whole == nil)
+
+        // A form that no row on this page has. The one for another side waits there.
+        var loose: PortForm?
+        if hasList, let form = input.form {
+            var rowHasIt = false
+            if case .ports(let ports) = list.body {
+                rowHasIt = ports.rows.contains { $0.form != nil }
+            }
+            switch form.place {
+            case .serverPort(hostId, _) where isServer && !rowHasIt: loose = form
+            case .localPort(hostId, _) where !isServer && !rowHasIt: loose = form
+            default: break
+            }
+        }
+        form = loose
+    }
+
+    private static func menu(_ host: RemoteHost, _ tunnels: [Tunnel]) -> [MenuEntry] {
+        var menu: [MenuEntry] = []
+        switch host.connection {
+        case .connected, .connecting, .reconnecting:
+            let active = tunnels.filter(\.isActive).count
+            let title =
+                active == 0
+                ? "Disconnect"
+                : "Disconnect and Stop \(count(active, "Tunnel"))"
+            menu.append(.item(title, .send(.disconnect(host.id))))
+        default: break
+        }
+        menu.append(
+            .item(
+                host.hidden ? "Show in the List" : "Hide Host",
+                .send(.hideHost(host.id, hidden: !host.hidden))))
+        if host.source == .added {
+            menu += [.divider, .item("Remove Host", .send(.removeHost(host.id)))]
+        }
+        return menu
+    }
+
+    // MARK: tunnels
+
+    private static func tunnels(
+        _ all: [Tunnel], in state: DaemonState, input: Input, hint: String?, showsEmpty: Bool
+    ) -> Tunnels? {
+        let active = all.filter(\.isActive)
+        guard !active.isEmpty else {
+            guard showsEmpty else { return nil }
+            let more = hint.map { " \($0) a port below to start one." } ?? ""
+            return Tunnels(rows: [], empty: "No active tunnels.\(more)", showAll: nil)
+        }
+        let limit = 3
+        // When some do not fit, the ones that need a look are never among those.
+        let shown = active.count > limit ? active.problemsFirst : active
+        let left = Array(shown.dropFirst(limit)).openToAnyoneText.map { ", \($0)" } ?? ""
+        return Tunnels(
+            rows: shown.prefix(limit).map {
+                TunnelRow($0, in: state, accepted: input.accepted, form: input.form)
+            },
+            empty: nil,
+            showAll: active.count > limit
+                ? Choice(
+                    "Show All \(all.count) Tunnels\(left)", .showTunnels(active[0].hostId))
+                : nil)
+    }
+
+    // MARK: messages in place of the ports
+
+    /// About the host as a whole.
+    private static func wholeMessage(
+        _ host: RemoteHost, _ tunnels: [Tunnel], clientId: ClientId?
+    ) -> Message? {
+        let name = host.name
+        let tryAgain = Choice("Try Again", .send(.connect(host.id)), isDefault: true)
+        let hide = Choice("Hide Host", .send(.hideHost(host.id, hidden: true)))
+        switch host.connection {
+        case .notConnected:
+            return Message(
+                "Not connected", "Connect to see which ports are listening on \(name).",
+                [Choice("Connect", .send(.connect(host.id)), isDefault: true)])
+        case .connecting:
+            return Message(
+                "Connecting to \(name)", "The ports show when the connection is ready.",
+                [Choice("Cancel", .send(.disconnect(host.id)))])
+        case .loggingIn(let holder, let client):
+            if holder == clientId {
+                return Message(
+                    "\(name) is waiting for you", "It asks a question in a separate window.",
+                    [Choice("Show Window", .showLogin(host.id), isDefault: true)])
+            }
+            let closing = client == .tui ? "the terminal version" : "the other window"
+            return Message(
+                "Logging in from \(client.place)",
+                "Finish the login there. If \(closing) closes, the login is cancelled.")
+        case .failed(let reason, let text):
+            return failed(reason, host, sshText: text, [hide, tryAgain])
+        case .hostKeyChanged:
+            return Message(
+                "The host key of \(name) changed",
+                "Forward Port did not connect. See what changed before you go on.",
+                [Choice("Show Details…", .showKeyChange(host.id), isDefault: true)])
+        case .connected where host.scan == .noShell:
+            return Message(
+                "\(name) has no shell",
+                "The login works, but the server runs no commands, so its ports cannot be "
+                    + "scanned. Git hosts usually work this way.", [hide])
+        case .connected, .reconnecting, .needsLogin, .dropped:
+            return nil
+        }
+    }
+
+    private static func failed(
+        _ reason: ConnectFailure, _ host: RemoteHost, sshText: [String], _ choices: [Choice]
+    ) -> Message {
+        let name = host.name
+        let address = host.target?.address ?? name
+        let port = host.target?.port ?? 22
+        let (title, text) =
+            switch reason {
+            case .unreachable:
+                (
+                    "Cannot reach \(name)",
+                    "\(address) did not answer on port \(port). Check that the server is on, and "
+                        + "that you are on the right network or VPN."
+                )
+            case .portClosed:
+                (
+                    "Cannot connect to \(name)",
+                    "\(address) answers, but not on port \(port). Check the port, and that the "
+                        + "server accepts SSH."
+                )
+            case .nameNotFound:
+                (
+                    "Cannot find \(name)",
+                    "There is no address for \(address). Check the name, and that you are on the "
+                        + "right network or VPN."
+                )
+            case .loginRefused:
+                (
+                    "\(name) refused the login",
+                    "It accepted none of the keys or answers for "
+                        + "\(host.target?.user ?? "this user")."
+                )
+            case .hostKeyChanged:
+                (
+                    "The host key of \(name) changed",
+                    "Forward Port did not connect. The server is not the one your Mac knows."
+                )
+            case .other:
+                ("Cannot connect to \(name)", "ssh ended before the login was done.")
+            }
+        return Message(title, text, sshText: sshText, choices)
+    }
+
+    /// In place of the ports, while the host is not connected.
+    private static func connectionMessage(_ host: RemoteHost, _ tunnels: [Tunnel]) -> Message? {
+        let hasTunnels = tunnels.contains(where: \.isActive)
+        switch host.connection {
+        case .needsLogin:
+            return Message(
+                "\(host.name) needs you to log in",
+                "The connection dropped, and reconnecting needs your passphrase, password or a "
+                    + "code." + (hasTunnels ? " The tunnels are stopped until then." : ""),
+                [Choice("Log In…", .send(.connect(host.id)), isDefault: true)])
+        case .dropped:
+            return Message(
+                "The connection dropped",
+                "Automatic reconnect is off" + (hasTunnels ? " for these tunnels." : "."),
+                [Choice("Reconnect", .send(.connect(host.id)), isDefault: true)])
+        case .reconnecting:
+            return Message(
+                "Waiting for the connection", "The ports show again when \(host.name) is back.")
+        default: return nil
+        }
+    }
+
+    // MARK: ports
+
+    /// "Scanned 8 s ago".
+    static func scanned(_ scan: Scan, now: Int) -> String {
+        guard case .done(let at, _, _) = scan else {
+            switch scan {
+            case .scanning: return "Scanning…"
+            case .failed: return "Scan failed"
+            default: return "Not scanned"
+            }
+        }
+        let seconds = max(0, now - at)
+        switch seconds {
+        case ..<2: return "Scanned just now"
+        case ..<60: return "Scanned \(seconds) s ago"
+        case ..<3600: return "Scanned \(seconds / 60) min ago"
+        default: return "Scanned \(seconds / 3600) h ago"
+        }
+    }
+
+    /// " (14)", or nothing when no scan has told.
+    private static func number(_ scan: Scan, _ tunnels: [Tunnel], _ side: Side) -> String {
+        guard case .done(_, let ports, let leftOut) = scan else { return "" }
+        let hidden =
+            side == .server ? 0 : ports.filter { $0.isHidden(tunnels) }.count
+        return " (\(ports.count + leftOut - hidden))"
+    }
+
+    /// The ports of one side, or why there are none.
+    private struct Listing {
+        var body: Body
+        var notes: [String] = []
+        var showsFilter = false
+
+        init(
+            _ host: RemoteHost, _ tunnels: [Tunnel], scan: Scan, input: Input, every: Int
+        ) {
+            let isServer = input.side == .server
+            switch scan {
+            case .done(_, let ports, let leftOut):
+                guard !ports.isEmpty else {
+                    body = .message(
+                        isServer
+                            ? Message(
+                                "No ports found",
+                                "The scan found nothing listening on \(host.name). It looks "
+                                    + "again every \(count(every, "second")).")
+                            : Message(
+                                "Nothing to expose",
+                                "No program on this Mac is listening on a port."))
+                    return
+                }
+                showsFilter = true
+                if isServer, ports.contains(where: { $0.program == nil }) {
+                    let who = host.target?.user ?? "your login"
+                    notes.append(
+                        "Some names are missing because \(who) can only see its own programs on "
+                            + "this server.")
+                }
+                if leftOut > 0 {
+                    notes.append(
+                        "\(leftOut.grouped) more \(leftOut == 1 ? "port is" : "ports are") not "
+                            + "listed.")
+                }
+                body = Self.list(ports, host, tunnels, input)
+            case .notScanned, .scanning:
+                body = .message(
+                    isServer
+                        ? Message(
+                            "Scanning ports", "Reading what is listening on \(host.name).")
+                        : Message("Scanning ports", "Reading what is listening on this Mac."))
+            case .noTool, .noShell:
+                body =
+                    isServer
+                    ? .byNumber(ByNumber(host, problem: .noTool, sshText: []))
+                    : .message(
+                        Message(
+                            "Cannot scan this Mac", "The tool that lists open ports is missing."))
+            case .failed(let text):
+                body =
+                    isServer
+                    ? .byNumber(ByNumber(host, problem: .failed, sshText: text))
+                    : .message(
+                        Message(
+                            "Cannot scan this Mac", "The tool that lists open ports failed.",
+                            sshText: text,
+                            [Choice("Try Again", .send(.scan(nil)))]))
+            }
+        }
+
+        private static func list(
+            _ ports: [ListeningPort], _ host: RemoteHost, _ tunnels: [Tunnel], _ input: Input
+        ) -> Body {
+            let filtered = !input.filter.trimmingCharacters(in: .whitespaces).isEmpty
+            // The filter also looks at the hidden ones.
+            let hidden =
+                input.side == .server || filtered ? 0 : ports.filter { $0.isHidden(tunnels) }.count
+            var copies: [PortRow.ID: Int] = [:]
+            let rows = ports.compactMap { port -> PortRow? in
+                guard
+                    input.filter.matches(
+                        anyOf: ["\(port.port)", port.program, port.usually] + port.addresses)
+                else { return nil }
+                if hidden > 0, !input.showsSystemPorts, port.isHidden(tunnels) { return nil }
+                let plain = PortRow.ID(
+                    port: port.port, addresses: port.addresses, program: port.program, copy: 0)
+                let copy = copies[plain, default: 0]
+                copies[plain] = copy + 1
+                let twins = ports.filter { $0.port == port.port }
+                return PortRow(port, copy: copy, twins: twins, host, tunnels, input)
+            }
+            guard !rows.isEmpty || hidden > 0 else {
+                return .message(
+                    Message(
+                        "No match for “\(input.filter)”",
+                        "The filter looks at port numbers and program names.",
+                        [Choice("Clear Filter", .clearFilter)]))
+            }
+            let system =
+                hidden == 0
+                ? nil
+                : input.showsSystemPorts
+                    ? Choice("Hide System Ports", .showSystemPorts(false))
+                    : Choice(
+                        "Show \(count(hidden, "System Port"))", .showSystemPorts(true))
+            return .ports(Ports(rows: rows, system: system))
+        }
+    }
+}
+
+extension ListeningPort {
+    /// A system port that has no tunnel on this host.
+    fileprivate func isHidden(_ tunnels: [Tunnel]) -> Bool {
+        system && !tunnels.contains { !$0.isForward && $0.localPort == port && $0.isActive }
+    }
+}
+
+extension HostDetail.PortRow {
+    fileprivate init(
+        _ port: ListeningPort, copy: Int, twins: [ListeningPort], _ host: RemoteHost,
+        _ tunnels: [Tunnel], _ input: HostDetail.Input
+    ) {
+        let isServer = input.side == .server
+        id = ID(port: port.port, addresses: port.addresses, program: port.program, copy: copy)
+        self.port = "\(port.port)"
+        program = port.program ?? "Unknown"
+        programIsKnown = port.program != nil
+        let usually = port.usually.map { ", \(port.port) is usually \($0)" } ?? ""
+        detail = port.addresses.joined(separator: ", ") + usually
+
+        // With two programs on one port, the tunnel's own program tells which row it is. When
+        // it does not, every one of them shows it.
+        let candidates = tunnels.filter {
+            $0.isForward == isServer && $0.isActive
+                && (isServer ? $0.serverPort : $0.localPort) == port.port
+        }
+        let named = twins.count > 1 && twins.contains { $0.program != nil }
+        let own = candidates.filter { tunnel in
+            guard named, twins.contains(where: { $0.program == tunnel.program }) else {
+                return true
+            }
+            return tunnel.program == port.program
+        }
+        let line = own.lazy.compactMap(\.portLine).first
+        let worst = own.first(where: \.mayBeOpenToAnyone)?.portLine
+        tunnel = worst ?? line
+
+        let place: PortForm.Place =
+            isServer ? .serverPort(host.id, port.port) : .localPort(host.id, port.port)
+        form = input.form?.place == place && copy == 0 && twins.first == port ? input.form : nil
+
+        guard tunnel == nil else {
+            (main, menuLabel, menu) = (nil, "", [])
+            return
+        }
+        let number = port.port
+        if isServer {
+            let forward = Command.send(.forward(host.id, serverPort: number, localPort: number))
+            main = Choice("Forward", label: "Forward port \(number) to this Mac", forward)
+            menuLabel = "Choose local port for \(number)"
+            menu = [
+                .item("Forward to localhost:\(number)", forward),
+                .item("Choose Local Port…", .ask(.chooseLocalPort(host, port))),
+            ]
+        } else {
+            let expose = Command.send(
+                .expose(host.id, localPort: number, serverPort: number, openTo: .serverOnly))
+            main = Choice("Expose", label: "Expose port \(number) on the server only", expose)
+            menuLabel = "Choose who can connect to port \(number)"
+            menu = [
+                .item("Expose on the Server Only", expose),
+                .item("Open to Anyone…", .ask(.openToAnyone(host, port))),
+                .divider,
+                .item("Choose Server Port…", .ask(.chooseServerPort(host, port))),
+            ]
+        }
+    }
+}
+
+extension Tunnel {
+    /// In the row of its port, or `nil` when the button is more use there.
+    fileprivate var portLine: StatusLine? {
+        let line = statusLine
+        switch status {
+        case .refused, .stopped, .notRunning:
+            return mayBeOpenToAnyone ? StatusLine(line, port: serverPort) : nil
+        case .open where isForward: return .good("At \(address)")
+        case .open, .closed: return isForward ? line : StatusLine(line, port: serverPort)
+        case .checking where !mayBeOpenToAnyone:
+            return .waiting(
+                whoCanConnect == .notConfirmed
+                    ? "Checking who can connect" : "Checking, not open yet")
+        case .checking, .opening, .reconnecting:
+            return mayBeOpenToAnyone ? StatusLine(line, port: serverPort) : line
+        }
+    }
+}
+
+extension StatusLine {
+    fileprivate init(_ line: StatusLine, port: UInt16) {
+        self.init("\(line.text), port \(port)", line.sign, line.tone)
+    }
+}
+
+/// Forwarding a port by its number, for a server that cannot be scanned.
+public struct ByNumber: Equatable, Sendable {
+    enum Problem { case noTool, failed }
+
+    public let title: String
+    public let text: String
+    public let sshText: [String]
+    public static let serverPort = "Port on the server"
+    public static let localPort = "Port on this Mac"
+    public static let forward = "Forward"
+    public let others: [Choice]
+
+    private let host: HostId
+
+    init(_ host: RemoteHost, problem: Problem, sshText: [String]) {
+        self.host = host.id
+        self.sshText = sshText
+        switch problem {
+        case .noTool:
+            title = "Cannot scan \(host.name)"
+            text =
+                "The server has none of the tools the scan needs (ss, netstat or lsof). Type the "
+                + "number of the port you want."
+            others = [Choice("Hide Host", .send(.hideHost(host.id, hidden: true)))]
+        case .failed:
+            title = "The scan of \(host.name) failed"
+            text = "You can still type the number of the port you want."
+            others = [Choice("Scan Again", .send(.scan(host.id)))]
+        }
+    }
+
+    /// `nil` when one of the two is not a port number.
+    public func action(serverPort: String, localPort: String) -> DaemonAction? {
+        guard let server = PortForm.port(serverPort), let local = PortForm.port(localPort) else {
+            return nil
+        }
+        return .forward(host, serverPort: server, localPort: local)
+    }
+}
+
+extension [Tunnel] {
+    /// Open to anyone, then the other problems, then the rest, each in the order they came.
+    var problemsFirst: [Tunnel] {
+        filter(\.mayBeOpenToAnyone)
+            + filter { !$0.mayBeOpenToAnyone && $0.isProblem }
+            + filter { !$0.isProblem }
+    }
+}

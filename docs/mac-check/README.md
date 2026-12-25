@@ -3,7 +3,9 @@
 A script builds the app, then tells you what to click and saves what it finds. This is the
 first time the app is compiled at all, so a failed build is a useful result too.
 
-This version shows sample hosts only and connects to nothing.
+The app starts its real background program, `fwd`. This version of it reads no hosts yet and
+opens no connection. So "No hosts yet" is expected, although the app says that it looked in
+`~/.ssh/config`. To see the app with hosts, click the gear, then Sample Data.
 
 ## Before you start
 
@@ -40,6 +42,9 @@ macos/mac-check.sh
 |---|---|
 | The app compiles and is signed | It was written on Linux, where only its spelling can be checked |
 | The icon shows, changes between its three states, and the window opens and closes | Same |
+| The Swift tests run on the Mac | The first run of the Mac's own code for sockets and for starting `fwd` |
+| The app starts its `fwd` | On Linux only stand-in programs were started this way |
+| That `fwd` still runs after Quit | Tunnels must be able to outlive the app |
 | Which `PATH` and `SSH_AUTH_SOCK` the app gets | `PATH` lists the folders where programs are found, `SSH_AUTH_SOCK` leads to your SSH keys. The plan assumes a Mac app gets less than Terminal does |
 | A small helper (`sleep`) still runs after Quit | "Keep Running" needs the background program to outlive the app. The script stops this helper at the end |
 | The Rust tests, if you say yes | macOS has another version of ssh than the Linux machine |
@@ -55,5 +60,14 @@ server in your home). It needs a `fwd` that can connect, so it comes with a late
 
 The file stays on the Mac. Do not sync anything back.
 
-To remove the app: quit it and delete "Forward Port" from the Applications folder in your
-home folder.
+## Remove the app
+
+`fwd` keeps running after Quit and does not end by itself in this version. So quit the app from
+its menu first, then end `fwd` in Terminal:
+
+```
+pkill -U "$(id -u)" -f 'Forward Port.app/Contents/Helpers/fwd '
+```
+
+Then delete "Forward Port" from the Applications folder in your home folder. `fwd` keeps its
+log and its connection file in `~/.local/state/fwd`; you can delete that folder too.

@@ -89,6 +89,7 @@ wait_enter() { printf '\n>> %s Then press Enter. ' "$1"; IFS= read -r _; }
 plist() { /usr/bin/plutil -extract "$1" raw -o - "$2" 2>/dev/null; }
 app_runs() { pgrep -U "$(id -u)" -f "$APP/Contents/MacOS/" >/dev/null 2>&1; }
 helper_runs() { [ -n "$helper_pid" ] && [ "$(ps -o command= -p "$helper_pid" 2>/dev/null)" = "$HELPER" ]; }
+daemon_runs() { pgrep -U "$(id -u)" -f "$APP/Contents/Helpers/fwd " >/dev/null 2>&1; }
 field() { sed -n "s/^$1=//p" "$report" | head -n 1; }
 
 finish() {
@@ -167,7 +168,15 @@ look() {
   wait_enter "Finder shows \"Forward Port\". Double-click it."
   if app_runs; then note "The app runs: yes"; else note "The app runs: NO"; fi
   ask "Is there a new icon in the menu bar, a line with an arrow?" || return 1
-  ask "Click the icon. Does a window open under it, with a list of hosts?" || return 1
+  ask "Click the icon. Does a window open under it? It may say \"No hosts yet\": this version does not read your hosts." || return 1
+  if daemon_runs; then
+    note "The app started its fwd: yes"
+  else
+    note "The app started its fwd: NO"
+    ask "Does the window say why?"
+  fi
+  ask "Click the gear at the bottom right, then Sample Data, then Main. Is there a yellow \"Sample data\" line and a list of hosts?"
+  ask "Click Leave Sample Data. Is the yellow line gone?"
   ask "At the bottom, click Active, then Problem, then Idle. Does the menu bar icon change each time?"
   ask "Is every icon easy to see, and all text easy to read?"
   ask "Click the icon again. Does the window close?"
@@ -226,6 +235,12 @@ quit() {
   fi
   note "The app ended: yes"
   ask "Is the icon gone from the menu bar?"
+  if daemon_runs; then
+    note "The app's fwd still runs after Quit: yes"
+    printf 'It does nothing without tunnels. The next version of the app replaces it by itself.\n'
+  else
+    note "The app's fwd still runs after Quit: NO"
+  fi
   [ -n "$helper_pid" ] || return 1
   sleep 5
   if helper_runs; then

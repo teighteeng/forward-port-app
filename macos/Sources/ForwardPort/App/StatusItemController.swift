@@ -7,9 +7,11 @@ import SwiftUI
 final class StatusItemController: NSObject, NSPopoverDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let popover = NSPopover()
+    private let model: AppModel
     private var reopen = ReopenGuard()
 
     init(model: AppModel) {
+        self.model = model
         super.init()
         popover.behavior = .transient
         popover.delegate = self
@@ -17,14 +19,14 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         popover.contentSize = PopoverView.size
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
-        model.onStatusChange = { [weak self] status in self?.show(status) }
-        show(model.status)
+        model.onIconChange = { [weak self] in self?.showIcon() }
+        showIcon()
     }
 
-    private func show(_ status: MenuBarStatus) {
-        item.button?.image = status.image
-        item.button?.toolTip = status.label
-        item.button?.setAccessibilityLabel(status.label)
+    private func showIcon() {
+        item.button?.image = model.status.image
+        item.button?.toolTip = model.iconLabel
+        item.button?.setAccessibilityLabel(model.iconLabel)
     }
 
     @objc private func togglePopover() {
@@ -40,12 +42,17 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         popover.contentViewController?.view.window?.makeKey()
     }
 
+    func popoverWillShow(_ notification: Notification) {
+        model.popoverChanged(isShown: true)
+    }
+
     // Both, because the closing animation runs between them and the click can end in it.
     func popoverWillClose(_ notification: Notification) {
         reopen.closed(at: ProcessInfo.processInfo.systemUptime)
     }
 
     func popoverDidClose(_ notification: Notification) {
+        model.popoverChanged(isShown: false)
         reopen.closed(at: ProcessInfo.processInfo.systemUptime)
     }
 }
