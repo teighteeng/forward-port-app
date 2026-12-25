@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+# Mac only: the checks nobody can do on Linux. Asks the owner to click through a few steps
+# and saves the results in docs/mac-check/, with names and addresses hidden.
+# Checklist: docs/mac-check/README.md. Works with Bash 3.2, the Mac's version.
+set -uo pipefail
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+APP="$HOME/Applications/Forward Port.app"
+HELPER="/bin/sleep 900" # as in MacCheck.swift
+RESULT=
+TMP=
+helper_pid=
+
+# --- hiding names and addresses ---------------------------------------------------------
+
+# One sed rule that replaces a whole word, run twice because two words can share a border.
+word_rule() {
+  local escaped
+  [ "${#1}" -ge 2 ] || return 0
+  escaped="$(printf '%s' "$1" | sed 's/[][\.*^$+?(){}|/]/\\&/g')"
+  printf 's/(^|[^A-Za-z0-9])%s([^A-Za-z0-9]|$)/\\1%s\\2/g\n' "$escaped" "$2" "$escaped" "$2"
+}
+
+make_hide_rules() {
+  local name home hex='[0-9A-Fa-f]'
+  home="$(printf '%s' "$HOME" | sed 's/[][\.*^$+?(){}|/]/\\&/g')"
+  printf 's/%s/~/g\n' "$home"
+  # Signing names hold the owner's name or mail address.
+  printf '%s\n' 's/(Apple Development|Developer ID Application|Apple Distribution): [^"]*/\1: <name>/g' \
+    's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<user>@<host>/g'
+  {
+    hostname
+    hostname -s
+    scutil --get ComputerName
+    scutil --get LocalHostName
+    scutil --get HostName
+  } 2>/dev/null | while IFS= read -r name; do
+    word_rule "$name" '<host>'
+    word_rule "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" '<host>'
+  done
+  { id -F; id -un; } 2>/dev/null | while IFS= read -r name; do word_rule "$name" '<user>'; done
+  printf '%s\n' \
+    "s/(^|[^0-9A-Za-z:])($hex{1,4}:){7}$hex{1,4}/\\1<address>/g" \
+    "s/(^|[^0-9A-Za-z:])($hex{1,4}:){1,6}(:$hex{1,4}){1,6}/\\1<address>/g" \
+    "s/(^|[^0-9A-Za-z:])($hex{2}[:-]){5}$hex{2}/\\1<address>/g" \
+    's/(^|[^0-9.])[0-9]{1,3}(\.[0-9]{1,3}){3}/\1<address>/g'
+}
+
+hide() { sed -E -f "$TMP/hide.sed"; }
+
+# --- output -----------------------------------------------------------------------------
+
+die() { printf 'mac-check: %s\n' "$*" >&2; exit 1; }
+# To the screen and the result file. Only hidden text reaches the file.
+note() { printf '%s\n' "$*" | hide | tee -a "$RESULT"; }
+title() { note ""; note "## $*"; }
+attach() { # file, title
+  { printf -- '--- %s\n' "$2"; head -n 1500 "$1"; printf -- '--- end\n'; } | hide >>"$RESULT"
+}
+ask() { # question: records yes, no with a comment, or no answer
+  local answer='' comment=''
+  while :; do
+    printf '\n>> %s [y/n] ' "$1"
+    IFS= read -r answer || { note "$1 -> no answer"; return 1; }
+    case "$answer" in
+      y | Y | yes) note "$1 -> yes"; return 0 ;;
+      n | N | no)
+        printf '   What did you see? (one line, or just Enter) '
+        IFS= read -r comment || comment=
+        note "$1 -> NO. $comment"
+        return 1 ;;
+    esac
+  done
+}
+wait_enter() { printf '\n>> %s Then press Enter. ' "$1"; IFS= read -r _; }
+
+# --- helpers ----------------------------------------------------------------------------
+
+plist() { /usr/bin/plutil -extract "$1" raw -o - "$2" 2>/dev/null; }
+app_runs() { pgrep -U "$(id -u)" -f "$APP/Contents/MacOS/" >/dev/null 2>&1; }
+helper_runs() { [ -n "$helper_pid" ] && [ "$(ps -o command= -p "$helper_pid" 2>/dev/null)" = "$HELPER" ]; }
+field() { sed -n "s/^$1=//p" "$report" | head -n 1; }
+
+finish() {
+  ! helper_runs || kill "$helper_pid"
+  if [ -n "${report:-}" ]; then
+    rm -f -- "$report"
+    rmdir -- "$(dirname -- "$report")" 2>/dev/null
+  fi
+  [ -z "$TMP" ] || rm -rf -- "$TMP"
+  [ -z "$RESULT" ] || printf '\nSaved: %s\n' "docs/mac-check/$(basename -- "$RESULT")"
+}
+
+# --- steps ------------------------------------------------------------------------------
+
+machine() {
+  title "This Mac"
+  note "macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(uname -m)"
+  note "$(xcodebuild -version 2>&1 | head -n 2 | tr '\n' ' ')"
+  note "$(swift --version 2>/dev/null | head -n 1)"
+  note "$(cargo --version 2>&1 | head -n 1)"
+  note "$(ssh -V 2>&1)"
+}
+
+build() {
+  title "Build and sign"
+  printf 'Building, this can take a few minutes the first time...\n'
+  if ! "$ROOT/bin/fwd-install-app" >"$TMP/build.txt" 2>&1; then
+    note "FAILED: the app was not built or not installed"
+    tail -n 30 "$TMP/build.txt"
+    attach "$TMP/build.txt" "output of bin/fwd-install-app"
+    return 1
+  fi
+  note "App built and installed: yes"
+  grep 'warning:' "$TMP/build.txt" | sort -u >"$TMP/warnings.txt"
+  [ ! -s "$TMP/warnings.txt" ] || attach "$TMP/warnings.txt" "compiler warnings"
+
+  local details signature=unknown build answer
+  details="$(codesign -dvv "$APP" 2>&1)"
+  case "$details" in
+    *"Authority=Apple Development"*) signature="Apple Development certificate" ;;
+    *"Signature=adhoc"*) signature="ad hoc, no certificate" ;;
+  esac
+  note "Signature: $signature"
+  if codesign --verify --deep --strict "$APP" 2>"$TMP/verify.txt"; then
+    note "Signature is valid: yes"
+  else
+    note "Signature is valid: NO"
+    attach "$TMP/verify.txt" "output of codesign"
+  fi
+  build="$(plist CFBundleVersion "$APP/Contents/Info.plist")"
+  answer="$("$APP/Contents/Helpers/fwd" --version 2>&1)"
+  case "$answer" in
+    *"(build $build)") note "The fwd inside the app runs and has the app's build number: yes ($build)" ;;
+    *) note "The fwd inside the app runs and has the app's build number: NO ($build, $answer)" ;;
+  esac
+}
+
+core_tests() {
+  title "Tests of the shared Swift code"
+  printf 'Running, about a minute...\n'
+  if swift test --package-path "$ROOT/macos" --scratch-path "$ROOT/target/swift-macos" \
+    >"$TMP/tests.txt" 2>&1; then
+    note "Passed: yes"
+  else
+    note "Passed: NO"
+    attach "$TMP/tests.txt" "output of swift test"
+  fi
+}
+
+look() {
+  title "The app on screen"
+  # Not opened from here: an app opened from Terminal gets Terminal's environment.
+  open -R "$APP"
+  wait_enter "Finder shows \"Forward Port\". Double-click it."
+  if app_runs; then note "The app runs: yes"; else note "The app runs: NO"; fi
+  ask "Is there a new icon in the menu bar, a line with an arrow?" || return 1
+  ask "Click the icon. Does a window open under it, with a list of hosts?" || return 1
+  ask "At the bottom, click Active, then Problem, then Idle. Does the menu bar icon change each time?"
+  ask "Is every icon easy to see, and all text easy to read?"
+  ask "Click the icon again. Does the window close?"
+  ask "Open it once more, then click on the desktop. Does the window close?"
+}
+
+environment() {
+  title "What a Mac app gets"
+  while [ ! -f "$report" ]; do
+    printf '\n>> Click the menu bar icon, then "Run Check". Then press Enter (or type s to skip). '
+    local answer=''
+    IFS= read -r answer || answer=s
+    if [ "$answer" = s ] && [ ! -f "$report" ]; then
+      note "Skipped: the app wrote no report"
+      return 1
+    fi
+  done
+  helper_pid="$(field helper_pid)"
+  case "$helper_pid" in '' | *[!0-9]*) helper_pid= ;; esac
+  local path socket
+  path="$(field PATH)"
+  socket="$(field SSH_AUTH_SOCK)"
+  note "PATH: $path"
+  if [ "$path" = /usr/bin:/bin:/usr/sbin:/sbin ]; then
+    note "Only the system folders, as expected: yes"
+  else
+    note "Only the system folders, as expected: NO"
+  fi
+  note "SSH_AUTH_SOCK: $socket"
+  if [ -S "$socket" ]; then note "That socket exists: yes"; else note "That socket exists: NO"; fi
+  if [ "$socket" = "${SSH_AUTH_SOCK:-(not set)}" ]; then
+    note "Same as in Terminal: yes"
+  else
+    note "Same as in Terminal: no"
+  fi
+  note "SHELL: $(field SHELL)"
+}
+
+quit() {
+  title "Quit, and what stays"
+  if ! app_runs; then
+    note "Skipped: the app does not run"
+    return 1
+  fi
+  if helper_runs; then
+    note "The helper runs while the app is open: yes"
+  else
+    note "The helper runs while the app is open: NO"
+  fi
+  wait_enter "Click the menu bar icon, then the gear at the bottom right, then Quit Forward Port."
+  local tries=0
+  while app_runs && [ "$tries" -lt 10 ]; do sleep 1; tries=$((tries + 1)); done
+  if app_runs; then
+    note "The app ended: NO"
+    return 1
+  fi
+  note "The app ended: yes"
+  ask "Is the icon gone from the menu bar?"
+  [ -n "$helper_pid" ] || return 1
+  sleep 5
+  if helper_runs; then
+    note "The helper still runs after Quit: yes (parent process $(ps -o ppid= -p "$helper_pid" | tr -d ' '))"
+  else
+    note "The helper still runs after Quit: NO"
+  fi
+}
+
+rust_tests() {
+  printf '\n>> Also run the tests of the Rust program? Optional, a few minutes. [y/n] '
+  local answer=''
+  IFS= read -r answer
+  case "$answer" in y | Y | yes) ;; *) return 0 ;; esac
+  title "Tests of the Rust program"
+  if cargo test --manifest-path "$ROOT/Cargo.toml" >"$TMP/rust.txt" 2>&1; then
+    note "Passed: yes"
+  else
+    note "Passed: NO"
+    attach "$TMP/rust.txt" "output of cargo test"
+  fi
+}
+
+main() {
+  [ $# -eq 0 ] || { printf 'usage: macos/mac-check.sh\n' >&2; exit 2; }
+  [ "$(uname -s)" = Darwin ] || die "this needs a Mac, it cannot check anything on $(uname -s)"
+  ! app_runs || die "Forward Port is running, quit it from its menu and run this again"
+  local id
+  id="$(plist CFBundleIdentifier "$ROOT/macos/Info.plist")" || die "cannot read macos/Info.plist"
+  report="$HOME/Library/Caches/$id/mac-check/report.txt"
+  TMP="$(mktemp -d "${TMPDIR:-/tmp}/mac-check.XXXXXX")" || die "cannot create a temporary folder"
+  trap finish EXIT
+  trap 'exit 1' HUP INT TERM
+  rm -f -- "$report"
+  make_hide_rules >"$TMP/hide.sed"
+  mkdir -p "$ROOT/docs/mac-check"
+  local file
+  file="$ROOT/docs/mac-check/result-$(date +%Y%m%d-%H%M%S).txt"
+  : >"$file" || die "cannot write to docs/mac-check"
+  RESULT="$file"
+
+  note "# Mac check, $(date '+%Y-%m-%d %H:%M')"
+  machine
+  build || exit 1
+  core_tests
+  look
+  environment
+  quit
+  rust_tests
+  note ""
+  note "Not checked here: the Local Network permission (needs a fwd that can connect)."
+}
+
+# Sourced by a test: only define the functions.
+[ "${BASH_SOURCE[0]}" != "$0" ] || main "$@"
