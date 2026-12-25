@@ -461,3 +461,5 @@ Linux results are from OpenSSH 10.2 against a throwaway server, 2026-12-25. Appl
 - **Reachability, after task 7:** ask again after 15 s when the last answer was "Unreachable" (keep 60 s for "Reachable"). Task 11: `check_connections` drops all old answers, also for a VPN that was just switched on.
 - **Mac list for the owner's try:** does the popover close on Command-Tab or a locked screen? While it stays open, hosts are asked once a minute.
 - **Leftover `index.lock`:** on 2026-12-25 at 22:05:30 the same empty lock appeared in the main git dir and both worktrees; no cause found. If it comes back, write down the running processes before removing it.
+- **Task 9 (security review):** if someone kills only the askpass helper from outside, ssh may send one empty password before the daemon kills it. Accepted as a limit; look at it again. `cargo check --target aarch64-apple-darwin --all-targets` has to be repeated where that target exists.
+- **Login questions from a ProxyCommand:** `Prompt.from_proxy_command` is true when the ssh that asks is not one of the login's own; `login_host` then names only the host the user picked, not where the answer goes.
