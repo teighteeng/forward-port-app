@@ -52,8 +52,16 @@ public enum Command: Equatable, Sendable {
     case tryAgain
     case dismissNotice
     case openNetworkSettings
-    // No screen offers this one before its window exists (M4b).
+    case openSettings
+    /// From the settings window, which also says when it fails.
+    case change(DaemonAction)
+    case openAtLogin(Bool)
+    /// The page of System Settings with the apps that open at login.
+    case openLoginSettings
+    /// Opens the window; `sendNewHost` sends what the user typed there.
     case addHost
+    case chooseKeyFile
+    case sendNewHost
     /// Brings the window with the open question to the front.
     case showLogin(HostId)
     case showKeyChange(HostId)

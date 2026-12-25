@@ -21,12 +21,14 @@ public struct TunnelList: Equatable, Sendable {
     /// The entries of the menu at the top.
     public let scopes: [Scope]
     public let scope: Scope
+    /// Above the sections: these tunnels are set to start at login and will not.
+    public let loginHint: Banner?
     public let sections: [Section]
     public let message: Message?
 
     public init(
         _ state: DaemonState, host: HostId? = nil, filter: String = "",
-        accepted: Set<ProgramChange> = [], form: PortForm? = nil
+        accepted: Set<ProgramChange> = [], form: PortForm? = nil, loginItem: LoginItem? = nil
     ) {
         let all = Scope(host: nil, title: "All Hosts")
         scopes =
@@ -52,9 +54,11 @@ public struct TunnelList: Equatable, Sendable {
                     title: "\(title) (\(tunnels.count))",
                     rows: tunnels.map {
                         TunnelRow(
-                            $0, in: state, accepted: accepted, form: form, returnKey: &returnKey)
+                            $0, in: state, accepted: accepted, form: form,
+                            loginItem: loginItem, returnKey: &returnKey)
                     })
         }
+        loginHint = loginItem?.hint(shown)
         sections = [
             section("Needs a look", shown.filter(\.isProblem).problemsFirst),
             section("Active", shown.filter { !$0.isProblem && $0.isActive }),

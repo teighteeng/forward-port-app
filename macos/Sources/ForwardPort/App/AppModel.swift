@@ -22,9 +22,10 @@ final class AppModel: ObservableObject {
     /// After everything that can open or close a window.
     var onChange: () -> Void = {}
     var bringToFront: (AppWindow) -> Void = { _ in }
+    var chooseKeyFile: () -> Void = {}
 
     let samples: [SampleData.Sample]
-    let sampleLogins: [SampleData.Sample]
+    let sampleWindows: [SampleData.Sample]
     private let sampleData: SampleData
     private var client: DaemonClient?
 
@@ -32,7 +33,8 @@ final class AppModel: ObservableObject {
         let resources = Bundle.main.resourceURL ?? Bundle.main.bundleURL
         sampleData = SampleData(folder: SampleData.folder(resources: resources))
         samples = sampleData.samples
-        sampleLogins = sampleData.logins
+        sampleWindows = sampleData.windows
+        readLoginItem()
     }
 
     /// Tooltip, and what VoiceOver reads.
@@ -64,6 +66,7 @@ final class AppModel: ObservableObject {
     }
 
     func popoverChanged(isShown: Bool) {
+        if isShown { readLoginItem() }
         carryOut(popover.popover(isShown: isShown))
     }
 
@@ -79,9 +82,31 @@ final class AppModel: ObservableObject {
         carryOut(popover.forwardByNumber())
     }
 
-    /// `typed` comes from the window's own field and is kept nowhere.
-    func answer(_ login: Int, _ typed: Secret) {
+    /// `typed` comes from the window's own field and is kept nowhere. False when it may not be
+    /// sent right now.
+    func answer(_ login: Int, _ typed: Secret) -> Bool {
+        guard popover.canAnswer(login, typed) else { return false }
         carryOut(popover.answer(login, typed))
+        return true
+    }
+
+    func gotKeyboard(_ window: AppWindow) {
+        // The user may come back from System Settings.
+        if window == .settings { readLoginItem() }
+        let effects = popover.windowGotKeyboard(window)
+        if !effects.isEmpty { carryOut(effects) }
+    }
+
+    func wokeUp() {
+        carryOut(popover.wokeUp(at: ProcessInfo.processInfo.systemUptime))
+    }
+
+    func networkChanged() {
+        carryOut(popover.networkChanged(at: ProcessInfo.processInfo.systemUptime))
+    }
+
+    private func readLoginItem() {
+        popover.loginItemIs(OpenAtLogin.now)
     }
 
     func close(_ window: AppWindow) {
@@ -109,28 +134,44 @@ final class AppModel: ObservableObject {
                 if let url = URL(string: "x-apple.systempreferences:\(page)") {
                     NSWorkspace.shared.open(url)
                 }
+            case .readLoginItem:
+                readLoginItem()
+            case .changeLoginItem(let wanted):
+                let error = OpenAtLogin.change(to: wanted)
+                popover.loginItemChanged(to: wanted, now: OpenAtLogin.now, error: error)
+            case .openLoginSettings:
+                OpenAtLogin.openSystemSettings()
+            case .chooseKeyFile:
+                chooseKeyFile()
             case .bringToFront(let window):
                 bringToFront(window)
             case .startQuitTimer(let attempt):
-                after(PopoverModel.quitSeconds) { $0.quitTimeIsUp(attempt) }
-            case .startPause(let question):
-                after(PopoverModel.pauseSeconds) { $0.pauseIsOver(question) }
+                after(Double(PopoverModel.quitSeconds)) {
+                    $0.quitTimeIsUp(attempt)
+                    return []
+                }
+            case .startPause(let number):
+                after(Double(PopoverModel.pauseSeconds)) {
+                    $0.pauseIsOver(number)
+                    return []
+                }
+            case .startCheckTimer(let number, let seconds):
+                after(seconds) { $0.checkTimeIsUp(number) }
             case .quit:
                 NSApplication.shared.terminate(nil)
-            case .addHost:
-                break  // Its window comes later (M4b). Until then no screen offers it.
             }
         }
         // And again: an action that could not be sent changes what a window says.
         if !effects.isEmpty { onChange() }
     }
 
-    private func after(_ seconds: Int, _ change: @escaping (inout PopoverModel) -> Void) {
+    private func after(
+        _ seconds: Double, _ change: @escaping (inout PopoverModel) -> [PopoverModel.Effect]
+    ) {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard let self else { return }
-            change(&self.popover)
-            self.onChange()
+            self.carryOut(change(&self.popover))
         }
     }
 
@@ -141,11 +182,14 @@ final class AppModel: ObservableObject {
         client?.close()
         client = nil
         carryOut(
-            popover.show(state, sample: sample.title, prompt: sampleData.prompt(of: sample)))
+            popover.show(
+                state, sample: sample.title, prompt: sampleData.prompt(of: sample),
+                window: sampleData.window(of: sample)))
     }
 
     func leaveSample() {
         popover.leaveSample()
+        readLoginItem()
         onChange()
         connect()
     }

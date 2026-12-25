@@ -62,6 +62,20 @@ final class WindowTests: XCTestCase {
             print("===== quit", name)
             print(Drawing.text(try XCTUnwrap(model.quitWindow)).joined(separator: "\n"))
         }
+        let data = SampleData(folder: Fixtures.folder)
+        for sample in data.windows {
+            guard let window = data.window(of: sample) else { continue }
+            var model = PopoverModel()
+            _ = model.show(
+                try XCTUnwrap(data.state(of: sample)), sample: sample.title, window: window)
+            print("=====", sample.title)
+            if let settings = model.settingsWindow {
+                print(Drawing.text(settings).joined(separator: "\n"))
+            }
+            if let add = model.addHostWindow {
+                print(Drawing.text(add, model.newHost).joined(separator: "\n"))
+            }
+        }
     }
 
     func testAllWordsAreFitToRead() throws {
@@ -79,6 +93,22 @@ final class WindowTests: XCTestCase {
                     texts.append([name] + Drawing.text(window))
                     XCTAssertLessThanOrEqual(window.choices.filter(\.isDefault).count, 1)
                 }
+            }
+        }
+        for (_, state) in try Fixtures.states() {
+            for state in [state, nil] {
+                for item in [LoginItem.on, .off, .needsApproval, nil] {
+                    let step = SettingsStep(
+                        problem: .sampleOnly, loginProblem: LoginItem.failed(true, code: 1))
+                    texts.append(
+                        Drawing.text(
+                            SettingsWindow(state, loginItem: item, step: step, pending: [])))
+                    if let hint = state.flatMap({ item?.hint($0.tunnels) }) {
+                        texts.append([hint.text])
+                    }
+                }
+                let input = NewHostInput()
+                texts.append(Drawing.text(AddHostWindow(input, state), input))
             }
         }
         for text in texts.map({ $0.joined(separator: "\n") }) {
@@ -238,6 +268,56 @@ final class WindowTests: XCTestCase {
         let model = try connected()
         XCTAssertTrue(model.givesUpKeyboard(.keyChange))
         XCTAssertTrue(model.givesUpKeyboard(.quit))
+        XCTAssertTrue(model.givesUpKeyboard(.settings))
+        XCTAssertFalse(model.givesUpKeyboard(.addHost))
+    }
+
+    /// The first Return sends login A, whose window closes, and B's gets the keyboard. The second
+    /// one must not send what is in B's field.
+    func testALateReturnNeverSendsTheNextWindow() throws {
+        for name in ["prompt-code", "prompt-password-again"] {
+            var (model, _) = try asked(name)
+            _ = model.handle(.prompt(try prompt("prompt-code", id: "p2", action: "a2")))
+            model.pauseIsOver(2)
+            XCTAssertEqual(model.answer(2, Secret("x")), [.answer("p2", .text(Secret("x")))])
+            _ = model.handle(.reply("a2", done))
+            let question = model.loginWindow(1)?.question
+            XCTAssertEqual(model.windowGotKeyboard(.login(1)), [.startPause(3)])
+            XCTAssertEqual(
+                model.loginWindow(1)?.question, question, "the same view, so the text stays")
+            for typed in [Secret(""), Secret("half a pass")] {
+                XCTAssertFalse(model.canAnswer(1, typed))
+                XCTAssertEqual(model.answer(1, typed), [])
+            }
+            // And again, before the pause is over: the first timer has no say any more.
+            XCTAssertEqual(model.windowGotKeyboard(.login(1)), [.startPause(4)])
+            model.pauseIsOver(3)
+            XCTAssertFalse(model.canAnswer(1, Secret("x")))
+            model.pauseIsOver(4)
+            XCTAssertEqual(model.answer(1, Secret("x")), [.answer("p1", .text(Secret("x")))])
+            XCTAssertEqual(model.windowGotKeyboard(.login(1)), [], "it waits for the reply")
+        }
+    }
+
+    /// The window gets the keyboard as it opens: a password that is pasted at once goes.
+    func testANewWindowTakesAnAnswerAtOnce() throws {
+        var model = try connected()
+        _ = model.handle(.prompt(try prompt("prompt-code")))
+        XCTAssertEqual(model.windowGotKeyboard(.login(1)), [.startPause(2)])
+        model.pauseIsOver(1)
+        XCTAssertFalse(model.canAnswer(1, Secret("")), "a whole second from now on")
+        XCTAssertTrue(model.canAnswer(1, Secret("x")))
+        XCTAssertEqual(model.windowGotKeyboard(.quit), [])
+        XCTAssertEqual(model.windowGotKeyboard(.login(9)), [])
+    }
+
+    func testAFailedLoginIsNotClosedByALateReturn() throws {
+        var (model, _) = try failedWindow(.notConnected, .other)
+        model.pauseIsOver(2)
+        XCTAssertEqual(model.windowGotKeyboard(.login(1)), [.startPause(3)])
+        XCTAssertEqual(model.loginWindow(1)?.choices.map(\.isEnabled), [false, false])
+        model.pauseIsOver(3)
+        XCTAssertEqual(model.loginWindow(1)?.choices.map(\.isEnabled), [true, true])
     }
 
     // MARK: a login that failed
@@ -746,13 +826,15 @@ final class WindowTests: XCTestCase {
     func testSampleDataShowsEveryWindow() throws {
         let data = SampleData(folder: Fixtures.folder)
         XCTAssertEqual(
-            data.logins.map(\.title),
+            data.windows.map(\.title),
             [
                 "Code", "Jump host password", "Key passphrase", "New host key", "Password again",
-                "Server imitates", "Login failed",
+                "Server imitates", "Login failed", "Settings", "Settings need approval",
+                "Add host", "Add host name taken",
             ])
         let inMenuBar = try XCTUnwrap(data.samples.first { $0.title == "Login in menu bar" })
-        for sample in data.logins + [inMenuBar] {
+        for sample in data.windows + [inMenuBar] {
+            if data.window(of: sample) != nil { continue }  // see SettingsTests
             let state = try XCTUnwrap(data.state(of: sample), sample.file)
             let prompt = try XCTUnwrap(data.prompt(of: sample), sample.file)
             var model = PopoverModel()

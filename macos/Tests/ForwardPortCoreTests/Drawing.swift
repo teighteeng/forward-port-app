@@ -120,6 +120,43 @@ enum Drawing {
         return lines
     }
 
+    static func text(_ window: SettingsWindow) -> [String] {
+        func text(_ item: SettingsWindow.Switch) -> [String] {
+            ["[\(item.isOn ? "x" : " ")] \(item.title)", "    \(item.note)"]
+        }
+        var lines = [SettingsWindow.title]
+        if let problem = window.problem { lines.append("(!) \(problem.text)") }
+        lines += text(window.login)
+        if let warning = window.loginWarning { lines.append("(!) \(warning)") }
+        lines += window.loginChoice.map { [choices([$0])] } ?? []
+        if let problem = window.loginProblem { lines.append("(!) \(problem.text)") }
+        guard let daemon = window.daemon else { return lines + [SettingsWindow.noDaemon] }
+        let times = daemon.scanTimes.map {
+            $0.seconds == daemon.scanEvery ? "<\($0.title)>" : $0.title
+        }
+        lines.append("\(SettingsWindow.Daemon.scanTitle): \(times.joined(separator: " "))")
+        lines += text(daemon.reconnect)
+        lines.append(SettingsWindow.Daemon.hiddenTitle)
+        if daemon.hidden.isEmpty { lines.append(SettingsWindow.Daemon.noneHidden) }
+        return lines + daemon.hidden.map { "  \($0.name) \(choices([$0.show]))" }
+    }
+
+    static func text(_ window: AddHostWindow, _ input: NewHostInput) -> [String] {
+        var lines = [AddHostWindow.title, AddHostWindow.text]
+        for (label, field, value) in [
+            (AddHostWindow.name, .name, input.name),
+            (AddHostWindow.address, .address, input.address),
+            (AddHostWindow.port, .port, input.port), (AddHostWindow.user, .user, input.user),
+            (AddHostWindow.keyFile, .keyFile, input.keyFile),
+            (AddHostWindow.jumpHost, .jumpHost, input.jumpHost ?? "None"),
+        ] as [(String, HostField, String)] {
+            lines.append("\(label): \(value)")
+            if let problem = window.problem(field) { lines.append("    (!) \(problem)") }
+        }
+        if let problem = window.problem { lines.append("(!) \(problem.text)") }
+        return lines + [choices(window.choices)]
+    }
+
     static func text(_ line: StatusLine) -> String {
         let sign =
             switch line.sign {

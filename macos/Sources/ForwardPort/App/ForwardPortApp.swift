@@ -20,16 +20,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: StatusItemController?
     private var windows: WindowsController?
     private var model: AppModel?
+    private var systemEvents: SystemEvents?
 
+    /// Opens no window and no popover: macOS may have started the app at login.
     func applicationDidFinishLaunching(_ notification: Notification) {
         let model = AppModel()
         self.model = model
         statusItem = StatusItemController(model: model)
         windows = WindowsController(model: model)
         NSApplication.shared.mainMenu = MainMenu.make(
-            quitTarget: self, quit: #selector(quit))
+            target: self, settings: #selector(openSettings), quit: #selector(quit))
+        systemEvents = SystemEvents(
+            onWake: { [weak model] in model?.wokeUp() },
+            onNetwork: { [weak model] in model?.networkChanged() })
         // Now, not when the popover opens: tunnels that start at login must not wait for it.
         model.connect()
+    }
+
+    @objc private func openSettings() {
+        model?.perform(.openSettings)
     }
 
     @objc private func quit() {

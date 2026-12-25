@@ -17,7 +17,7 @@ public struct SampleData: Sendable {
     }
 
     public static let menuTitle = "Sample Data"
-    public static let loginsTitle = "Login Windows"
+    public static let windowsTitle = "Windows"
     public static let leaveTitle = "Leave Sample Data"
     public static let banner = "Sample data. These hosts and tunnels are not real."
 
@@ -31,11 +31,34 @@ public struct SampleData: Sendable {
     private static let loggingIn = "state-login-in-menu-bar.json"
     /// Not a file: the window of a login that has failed.
     private static let failed = Sample(file: "window-login-failed.json")
+    /// Not files either: windows of the app itself, over the first sample.
+    private static let others: [(sample: Sample, window: Window)] = {
+        var refused = NewHostInput()
+        refused.name = "atlas-staging"
+        refused.address = "203.0.113.24"
+        refused.user = "deploy"
+        refused.jumpHost = "edge-gate"
+        refused.problem = Notice(.name, .taken)
+        return [
+            (Sample(file: "window-settings.json"), .settings(.off)),
+            (Sample(file: "window-settings-need-approval.json"), .settings(.needsApproval)),
+            (Sample(file: "window-add-host.json"), .addHost(NewHostInput())),
+            (Sample(file: "window-add-host-name-taken.json"), .addHost(refused)),
+        ]
+    }()
+
+    /// What is in the window of a sample that is no login.
+    public enum Window: Equatable, Sendable {
+        case settings(LoginItem)
+        case addHost(NewHostInput)
+    }
+
+    private static let first = "state-main.json"
 
     private let folder: URL
     public let samples: [Sample]
-    /// Each one is a question in a window of its own.
-    public let logins: [Sample]
+    /// Each one opens a window: first the logins, then the others.
+    public let windows: [Sample]
 
     /// The folder in the app.
     public static func folder(resources: URL) -> URL {
@@ -45,21 +68,21 @@ public struct SampleData: Sendable {
     /// Empty when the app was built without them.
     public init(folder: URL) {
         self.folder = folder
-        let first = "state-main.json"
         let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         func all(_ kind: String) -> [Sample] {
             files.filter { $0.hasPrefix(kind) && $0.hasSuffix(Self.suffix) }
-                .sorted { ($0 == first ? 0 : 1, $0) < ($1 == first ? 0 : 1, $1) }
+                .sorted { ($0 == Self.first ? 0 : 1, $0) < ($1 == Self.first ? 0 : 1, $1) }
                 .map(Sample.init)
         }
         samples = all("state-")
         let prompts = all("prompt-")
-        logins = prompts.isEmpty ? [] : prompts + [Self.failed]
+        windows = prompts.isEmpty ? [] : prompts + [Self.failed] + Self.others.map(\.sample)
     }
 
     /// `nil` when the file cannot be read.
     public func state(of sample: Sample) -> DaemonState? {
-        if case .state(let state) = message(sample.file) { return state }
+        let file = window(of: sample) == nil ? sample.file : Self.first
+        if case .state(let state) = message(file) { return state }
         guard let prompt = prompt(of: sample), case .state(var state) = message(Self.loggingIn)
         else { return nil }
         for index in state.hosts.indices {
@@ -75,6 +98,10 @@ public struct SampleData: Sendable {
             }
         }
         return state
+    }
+
+    public func window(of sample: Sample) -> Window? {
+        Self.others.first { $0.sample == sample }?.window
     }
 
     /// The question that belongs to a sample, if there is one.

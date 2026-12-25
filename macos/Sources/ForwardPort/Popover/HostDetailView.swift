@@ -121,6 +121,9 @@ private struct HostTunnelsView: View {
             if let showAll = tunnels.showAll {
                 LinkButton(choice: showAll, perform: model.perform)
             }
+            if let hint = tunnels.loginHint {
+                BannerView(banner: hint, perform: model.perform).padding(.top, 8)
+            }
         }
         .padding(.bottom, 8)
     }

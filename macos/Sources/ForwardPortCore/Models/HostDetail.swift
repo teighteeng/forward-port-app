@@ -17,6 +17,8 @@ public struct HostDetail: Equatable, Sendable {
         /// In place of rows.
         public let empty: String?
         public let showAll: Choice?
+        /// Below the rows: these tunnels are set to start at login and will not.
+        public let loginHint: Banner?
     }
 
     public struct PortRow: Equatable, Sendable, Identifiable {
@@ -127,7 +129,7 @@ public struct HostDetail: Equatable, Sendable {
     /// for a login here.
     public init?(
         _ hostId: HostId, in state: DaemonState, clientId: ClientId?, input: Input = Input(),
-        hasLoginWindow: Bool = true
+        hasLoginWindow: Bool = true, loginItem: LoginItem? = nil
     ) {
         guard let host = state.host(hostId) else { return nil }
         let all = state.tunnels(of: hostId)
@@ -177,7 +179,7 @@ public struct HostDetail: Equatable, Sendable {
                 || (showsFilter && !input.filter.isBlank))
         tunnels = Self.tunnels(
             all, in: state, input: input, hint: hint, showsEmpty: whole == nil,
-            returnKey: &returnKey)
+            loginItem: loginItem, returnKey: &returnKey)
         switch list.body {
         case .message(var message):
             message.choices = returnKey.give(to: message.choices)
@@ -231,13 +233,14 @@ public struct HostDetail: Equatable, Sendable {
 
     private static func tunnels(
         _ all: [Tunnel], in state: DaemonState, input: Input, hint: String?, showsEmpty: Bool,
-        returnKey: inout ReturnKey
+        loginItem: LoginItem?, returnKey: inout ReturnKey
     ) -> Tunnels? {
         let active = all.filter(\.isActive)
         guard !active.isEmpty else {
             guard showsEmpty else { return nil }
             let more = hint.map { " \($0) a port below to start one." } ?? ""
-            return Tunnels(rows: [], empty: "No active tunnels.\(more)", showAll: nil)
+            return Tunnels(
+                rows: [], empty: "No active tunnels.\(more)", showAll: nil, loginHint: nil)
         }
         let limit = 3
         // When some do not fit, the ones that need a look are never among those.
@@ -247,13 +250,14 @@ public struct HostDetail: Equatable, Sendable {
             rows: shown.prefix(limit).map {
                 TunnelRow(
                     $0, in: state, accepted: input.accepted, form: input.form,
-                    returnKey: &returnKey)
+                    loginItem: loginItem, returnKey: &returnKey)
             },
             empty: nil,
             showAll: active.count > limit
                 ? Choice(
                     "Show All \(all.count) Tunnels\(left)", .showTunnels(active[0].hostId))
-                : nil)
+                : nil,
+            loginHint: loginItem?.hint(active))
     }
 
     // MARK: messages in place of the ports

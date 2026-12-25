@@ -5,7 +5,8 @@ import SwiftUI
 struct LoginView: View {
     let login: LoginWindow
     let perform: (Command) -> Void
-    let send: (Secret) -> Void
+    /// False when it was not sent, so the text stays.
+    let send: (Secret) -> Bool
 
     /// What the user types is only here, never in the model, which is published and compared.
     @State private var typed = ""
@@ -59,8 +60,6 @@ struct LoginView: View {
     }
 
     private func sendTyped() {
-        let secret = Secret(typed)
-        typed = ""
-        send(secret)
+        if send(Secret(typed)) { typed = "" }
     }
 }
