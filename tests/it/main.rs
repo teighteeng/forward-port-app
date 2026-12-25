@@ -4,6 +4,8 @@
 mod cli;
 mod client;
 mod daemon;
+#[cfg(target_os = "linux")]
+mod exposes;
 mod fixtures;
 mod hosts;
 mod logins;

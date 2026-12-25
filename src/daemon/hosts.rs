@@ -4,17 +4,19 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::link::{self, Job, Report, Reporter, Spec};
+use super::expose::{Watch, set_who};
+use super::link::{self, Forward, Job, Report, Reporter, Spec};
 use super::login::Login;
 use super::{Asker, Daemon, Event, log};
 use crate::proto::reply::Error;
 use crate::proto::state::{
     Answering, ConnectFailure, Connection, Direction, DropCause, Host, PortUser, Refusal, Scan,
-    Tunnel, TunnelStatus,
+    Tunnel, TunnelStatus, WhoCanConnect,
 };
 use crate::proto::{ClientKind, ForeignText, HostId, Label, Outcome, TunnelId};
 use crate::scan::{self, local::free_port};
@@ -30,13 +32,22 @@ const CANCELLED: Error = Error::LoginCancelled { timed_out: None };
 pub struct Link {
     number: u64,
     pub master: Arc<Master>,
-    jobs: Sender<Job>,
+    pub jobs: Sender<Job>,
     connected: bool,
     /// Who waits for the connection.
     pub askers: Vec<Asker>,
     /// Only while it logs in, and only when it may ask.
     pub login: Option<Login>,
     scans: Scans,
+    /// No scan shows it.
+    pub probe: Option<Probe>,
+}
+
+/// The last one of a connection.
+pub struct Probe {
+    pub server_port: u16,
+    /// A scan that started later can only have found something else there.
+    pub closed: Option<Instant>,
 }
 
 /// At most one scan of a machine runs at a time.
@@ -85,7 +96,9 @@ pub struct Run {
     pub new: bool,
     pub open_askers: Vec<Asker>,
     /// Not empty: it is being stopped.
-    stop_askers: Vec<Asker>,
+    pub stop_askers: Vec<Asker>,
+    /// Only of an expose.
+    pub watch: Option<Watch>,
 }
 
 pub fn done() -> Outcome {
@@ -99,12 +112,13 @@ pub fn failed(error: Error, ssh_text: ForeignText) -> Outcome {
     Outcome::Failed { error, ssh_text }
 }
 
-fn reply_all(replies: &mut Vec<(Asker, Outcome)>, askers: Vec<Asker>, outcome: &Outcome) {
+pub fn reply_all(replies: &mut Vec<(Asker, Outcome)>, askers: Vec<Asker>, outcome: &Outcome) {
     replies.extend(askers.into_iter().map(|asker| (asker, outcome.clone())));
 }
 
 /// Nothing goes through it any more.
-fn shut(tunnel: &mut Tunnel, status: TunnelStatus) {
+pub fn shut(tunnel: &mut Tunnel, status: TunnelStatus) {
+    set_who(tunnel, WhoCanConnect::Nobody);
     tunnel.status = status;
     tunnel.answering = Answering::NotChecked;
 }
@@ -119,13 +133,22 @@ impl Daemon {
         self.state.hosts.iter().any(|host| host.id == *id)
     }
 
-    fn tunnel(&mut self, id: &TunnelId) -> Option<&mut Tunnel> {
+    pub fn tunnel(&mut self, id: &TunnelId) -> Option<&mut Tunnel> {
         self.state.tunnels.iter_mut().find(|t| t.id == *id)
     }
 
     pub fn remove_tunnel(&mut self, id: &TunnelId) {
         self.runs.remove(id);
         self.state.tunnels.retain(|tunnel| tunnel.id != *id);
+    }
+
+    /// All of a host, for when it goes or is disconnected. None of them may run any more.
+    ///
+    /// For the task that builds saved tunnels (plan, task 12): when the host is removed, they
+    /// have to leave `saved.json` too. When it is only disconnected, the saved ones have to stay
+    /// in the list as `not_running`.
+    pub fn remove_tunnels_of(&mut self, host: &HostId) {
+        self.state.tunnels.retain(|tunnel| tunnel.host_id != *host);
     }
 
     pub fn shut_tunnel(&mut self, id: &TunnelId, status: TunnelStatus) {
@@ -214,6 +237,7 @@ impl Daemon {
             askers,
             login,
             scans: Scans::default(),
+            probe: None,
         };
         self.links.insert(host_id.clone(), link);
         if let Some(error) = error {
@@ -255,7 +279,7 @@ impl Daemon {
             closing.extend(self.masters.of(&id.0));
             let cancelled = failed(CANCELLED, ForeignText::default());
             self.end_link(&id, Connection::NotConnected, &cancelled);
-            self.state.tunnels.retain(|tunnel| tunnel.host_id != id);
+            self.remove_tunnels_of(&id);
         }
         // Before the thread starts, so that it also happens without one.
         closing.iter().for_each(|master| master.begin_close());
@@ -295,12 +319,24 @@ impl Daemon {
             };
             return self.reply(asker, refuse(error));
         }
+        let id = self.add_tunnel(host_id, Direction::Forward, local_port, server_port);
+        self.run_tunnel(id, true, asker);
+    }
+
+    /// To the list only.
+    pub fn add_tunnel(
+        &mut self,
+        host_id: HostId,
+        direction: Direction,
+        local_port: u16,
+        server_port: u16,
+    ) -> TunnelId {
         self.last_number += 1;
         let id = TunnelId(format!("{}-{}", self.tunnel_prefix, self.last_number));
         self.state.tunnels.push(Tunnel {
             id: id.clone(),
-            host_id: host_id.clone(),
-            direction: Direction::Forward,
+            host_id,
+            direction,
             local_port,
             server_port,
             status: TunnelStatus::Opening,
@@ -312,7 +348,7 @@ impl Daemon {
             start_at_login: false,
             needs_look: false,
         });
-        self.run_tunnel(id, true, asker);
+        id
     }
 
     /// Opens a tunnel of the list again.
@@ -321,14 +357,21 @@ impl Daemon {
         let Some(tunnel) = self.tunnel(&id) else {
             return self.reply(asker, refuse(Error::NotFound));
         };
-        let (local_port, host_id) = (tunnel.local_port, tunnel.host_id.clone());
-        if self.runs.contains_key(&id) {
+        let (local_port, server_port) = (tunnel.local_port, tunnel.server_port);
+        let (host_id, direction) = (tunnel.host_id.clone(), tunnel.direction.clone());
+        // A closed one waits for the user to choose, and this is not a choice.
+        let is_closed = matches!(tunnel.status, TunnelStatus::Closed { .. });
+        if is_closed || self.runs.contains_key(&id) {
             return self.reply(asker, refuse(Error::NotPossible));
         }
         if let Some(error) = self.login_elsewhere(&host_id, &asker.0) {
             return self.reply(asker, refuse(error));
         }
-        if let Some(reason) = self.used_by_tunnel(local_port) {
+        let taken = match direction {
+            Direction::Forward => self.used_by_tunnel(local_port),
+            Direction::Expose { .. } => self.exposed_by_tunnel(&host_id, server_port),
+        };
+        if let Some(reason) = taken {
             let error = Error::Refused {
                 reason,
                 tunnel_id: Some(id),
@@ -339,18 +382,28 @@ impl Daemon {
     }
 
     /// For a tunnel that is in the list and does not run. Connects its host if needed.
-    fn run_tunnel(&mut self, id: TunnelId, new: bool, asker: Asker) {
+    pub fn run_tunnel(&mut self, id: TunnelId, new: bool, asker: Asker) {
         let tunnel = self.tunnel(&id).expect("the caller found it");
         shut(tunnel, TunnelStatus::Opening);
+        let tunnel = tunnel.clone();
         let (host_id, server_port) = (tunnel.host_id.clone(), tunnel.server_port);
-        let spec = Spec {
-            local_port: tunnel.local_port,
-            target: match scan::reached_by(&self.host(&host_id).scan, server_port) {
-                Some((_, std::net::IpAddr::V6(address))) => format!("[{address}]"),
-                Some((_, address)) => address.to_string(),
-                None => "localhost".to_string(),
-            },
-            server_port,
+        let (spec, watch) = match tunnel.direction {
+            Direction::Expose { asked_for, .. } => {
+                let (spec, watch) = Self::plan_expose(&tunnel, asked_for);
+                (spec, Some(watch))
+            }
+            Direction::Forward => {
+                let spec = Forward {
+                    local_port: tunnel.local_port,
+                    target: match scan::reached_by(&self.host(&host_id).scan, server_port) {
+                        Some((_, std::net::IpAddr::V6(address))) => format!("[{address}]"),
+                        Some((_, address)) => address.to_string(),
+                        None => "localhost".to_string(),
+                    },
+                    server_port,
+                };
+                (Spec::Forward(spec), None)
+            }
         };
         let run = Run {
             spec,
@@ -358,6 +411,7 @@ impl Daemon {
             new,
             open_askers: vec![asker.clone()],
             stop_askers: vec![],
+            watch,
         };
         self.runs.insert(id, run);
         match self.links.get(&host_id) {
@@ -400,9 +454,15 @@ impl Daemon {
         }
         let first = run.stop_askers.is_empty();
         run.stop_askers.push(asker);
+        if let Some(watch) = &run.watch {
+            watch.stopped.store(true, Ordering::Relaxed);
+        }
         // Comes after the job that opens it, should that one still wait. When it fails, the
         // connection just ended, and the report of that answers.
         if let Some(link) = self.links.get(&host_id).filter(|_| first) {
+            if let Some(watch) = &run.watch {
+                watch.cancel_at_once(&link.master);
+            }
             let _ = link.jobs.send(Job::Close { tunnel: id });
         }
     }
@@ -452,7 +512,9 @@ impl Daemon {
         }
     }
 
-    fn scanned(&mut self, id: &HostId, scan: Scan) {
+    fn scanned(&mut self, id: &HostId, mut scan: Scan) {
+        let started = self.links.get(id).and_then(|link| link.scans.last_start);
+        self.look_at_exposed(id, &mut scan, started);
         self.host(id).scan = scan;
         self.look_behind_tunnels(id);
         let Some(link) = self.links.get_mut(id) else {
@@ -465,12 +527,13 @@ impl Daemon {
         }
     }
 
-    /// What the last scan says about the programs behind the open tunnels.
+    /// What the last scan says about the programs behind the open forwards.
     fn look_behind_tunnels(&mut self, id: &HostId) {
         let host = self.state.hosts.iter().find(|host| host.id == *id);
         let Some(host) = host else { return };
         for tunnel in &mut self.state.tunnels {
-            if tunnel.host_id != *id || tunnel.status != TunnelStatus::Open {
+            let is_forward = tunnel.direction == Direction::Forward;
+            if tunnel.host_id != *id || tunnel.status != TunnelStatus::Open || !is_forward {
                 continue;
             }
             let row = scan::reached_by(&host.scan, tunnel.server_port).map(|(row, _)| row);
@@ -511,6 +574,7 @@ impl Daemon {
     }
 
     pub fn scanned_this_machine(&mut self, mut scan: Scan) {
+        let is_unsure = self.look_behind_exposed(&scan, self.local_scans.last_start);
         if let Scan::Done { ports, .. } = &mut scan {
             let ours = |port: u16| {
                 self.state.tunnels.iter().any(|tunnel| {
@@ -525,13 +589,13 @@ impl Daemon {
         self.state.local_scan = scan;
         let (askers, again) = self.local_scans.finish();
         reply_all(&mut self.replies, askers, &done());
-        if again {
+        if again || is_unsure {
             self.scan_this_machine(None);
         }
     }
 
     /// Now and then: scans for the hosts that a client shows or that have an open tunnel, and
-    /// for this machine while a screen is open.
+    /// for this machine while a screen is open or something is exposed.
     pub fn scan_what_is_due(&mut self) {
         let every = Duration::from_secs(self.state.settings.scan_every_seconds.into());
         let due: Vec<_> = (self.links.iter())
@@ -548,7 +612,8 @@ impl Daemon {
             .collect();
         due.iter().for_each(|id| self.scan_host(id, None));
         let screens = self.clients.values().any(|c| c.kind != ClientKind::Command);
-        if screens && self.local_scans.is_due(every) && self.state.local_scan != Scan::NoTool {
+        let is_wanted = screens || self.exposes_something();
+        if is_wanted && self.local_scans.is_due(every) && self.state.local_scan != Scan::NoTool {
             self.scan_this_machine(None);
         }
     }
@@ -584,6 +649,26 @@ impl Daemon {
                 self.end_link(id, Connection::Dropped, &outcome);
             }
             Report::Opened(tunnel) => self.opened(id, &tunnel),
+            Report::Probe(port) => self.probe_opened(id, port),
+            Report::ProbeClosed => self.probe_closed(id),
+            Report::Unchecked(tunnel, forwarded) => self.unchecked(&tunnel, forwarded),
+            Report::Exposed {
+                tunnel,
+                who,
+                here,
+                since,
+            } => self.exposed(&tunnel, who, here, since),
+            Report::KeptClosed {
+                tunnel,
+                reason,
+                here,
+                connection_ended,
+            } => {
+                self.kept_closed(&tunnel, reason, Some(here));
+                if connection_ended {
+                    self.reconnect(id);
+                }
+            }
             Report::Refused {
                 tunnel,
                 reason,
@@ -631,10 +716,17 @@ impl Daemon {
         let Some(link) = self.links.get(id) else {
             return;
         };
-        for tunnel in self.state.tunnels.iter().filter(|t| t.host_id == *id) {
+        for tunnel in self.state.tunnels.iter_mut().filter(|t| t.host_id == *id) {
             if let Some(run) = self.runs.get_mut(&tunnel.id).filter(|run| !run.sent) {
                 run.sent = true;
-                let (tunnel, spec) = (tunnel.id.clone(), run.spec.clone());
+                let mut spec = run.spec.clone();
+                if let (Spec::Expose(spec), Some(watch)) = (&mut spec, &mut run.watch) {
+                    watch.forwarded = None;
+                    spec.behind.clone_from(&watch.behind);
+                    spec.again = !run.new;
+                    tunnel.status = TunnelStatus::Checking;
+                }
+                let tunnel = tunnel.id.clone();
                 let _ = link.jobs.send(Job::Open { tunnel, spec });
             }
         }
@@ -714,10 +806,14 @@ impl Daemon {
             let stopping = !run.stop_askers.is_empty();
             // Its port is closed, together with the connection.
             reply_all(&mut self.replies, run.stop_askers, &done());
+            let status = match run.watch.and_then(|watch| watch.closing) {
+                Some(reason) => TunnelStatus::Closed { reason },
+                None => TunnelStatus::Stopped,
+            };
             if stopping || run.new {
                 self.remove_tunnel(&tunnel);
-            } else if let Some(tunnel) = self.tunnel(&tunnel) {
-                shut(tunnel, TunnelStatus::Stopped);
+            } else {
+                self.shut_tunnel(&tunnel, status);
             }
         }
     }
@@ -730,15 +826,17 @@ impl Daemon {
             let Some(run) = self.runs.get_mut(&tunnel) else {
                 continue;
             };
-            if !run.stop_askers.is_empty() {
+            let is_closing = run.watch.as_ref().is_some_and(|w| w.closing.is_some());
+            if !run.stop_askers.is_empty() || is_closing {
                 self.closed(&tunnel);
                 continue;
             }
             run.sent = false;
-            let new = run.new;
-            if let Some(tunnel) = self.tunnel(&tunnel).filter(|_| !new) {
-                shut(tunnel, TunnelStatus::Reconnecting);
-            }
+            let status = match run.new {
+                true => TunnelStatus::Opening,
+                false => TunnelStatus::Reconnecting,
+            };
+            self.shut_tunnel(&tunnel, status);
         }
         self.host(id).scan = Scan::NotScanned;
         let mut askers = Vec::new();
@@ -801,10 +899,17 @@ impl Daemon {
         }
     }
 
+    /// Somebody asked for it, or the daemon did because another program had the port.
     fn closed(&mut self, id: &TunnelId) {
-        if let Some(run) = self.runs.remove(id) {
-            reply_all(&mut self.replies, run.stop_askers, &done());
+        let Some(run) = self.runs.get_mut(id) else {
+            return;
+        };
+        let reason = run.watch.as_mut().and_then(|watch| watch.closing.take());
+        if let Some(reason) = reason.filter(|_| run.stop_askers.is_empty()) {
+            return self.kept_closed(id, reason, None);
         }
+        let stop_askers = std::mem::take(&mut run.stop_askers);
+        reply_all(&mut self.replies, stop_askers, &done());
         self.remove_tunnel(id);
     }
 }

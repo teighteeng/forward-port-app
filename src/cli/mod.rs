@@ -15,6 +15,7 @@ use serde::Serialize;
 use crate::NAME;
 use crate::paths::Paths;
 use crate::proto::Outcome;
+use crate::proto::action::OpenTo;
 use session::{Failure, Session};
 
 fn usage() -> String {
@@ -26,16 +27,20 @@ fn usage() -> String {
   scan <host>                        the ports that programs on the server listen on
   forward <host> <port> [<local>]    a port of the server on this machine, under the
                                      same number or the local one; only for programs here
+  expose <host> <port> [<server>]    a port of this machine on the server, under the same
+                                     number or the server's one; only for programs there
   stop <local port | tunnel id>      close one tunnel
   stop --all                         close all tunnels and connections
 
+  --anyone --yes with expose: open it to anyone who can reach the server, also when nobody
+                 can tell who that is
   --json         one JSON object: the state, the host, the tunnel, or how it ended
   --self-check   check that this machine is ready
   --version      version and build number
   -h, --help     this help
 
 A host is a name from the SSH config. The commands start the background daemon if none runs,
-and connect with a key, never with a question. `expose` is not built yet.
+and connect with a key, never with a question.
 
 exit 0 ok, 1 error, 2 wrong usage
 "
@@ -60,15 +65,41 @@ enum Command {
         server: u16,
         local: u16,
     },
+    Expose {
+        host: String,
+        local: u16,
+        server: u16,
+        open_to: OpenTo,
+    },
     Stop {
         which: String,
     },
     StopAll,
 }
 
+/// The options that belong to one command.
+#[derive(Default, PartialEq)]
+struct Flags {
+    all: bool,
+    anyone: bool,
+    yes: bool,
+}
+
 impl Command {
     /// From the words that are not options.
-    fn from_words(words: &[String], all: bool) -> Result<Self, String> {
+    fn from_words(words: &[String], flags: &Flags) -> Result<Self, String> {
+        let open_to = match (flags.anyone, flags.yes) {
+            (true, true) => OpenTo::Anyone,
+            (false, false) => OpenTo::ServerOnly,
+            (true, false) => {
+                return Err(
+                    "--anyone opens the port to anyone who can reach the server: \
+                            add --yes if you want that"
+                        .into(),
+                );
+            }
+            (false, true) => return Err("--yes belongs to --anyone".into()),
+        };
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         let command = match words[..] {
             ["daemon"] => Self::Daemon,
@@ -84,18 +115,35 @@ impl Command {
                 server: port(server)?,
                 local: port(local)?,
             },
-            ["stop"] if all => return Ok(Self::StopAll),
+            ["expose", host, local] => Self::Expose {
+                host: host.into(),
+                local: port(local)?,
+                server: port(local)?,
+                open_to,
+            },
+            ["expose", host, local, server] => Self::Expose {
+                host: host.into(),
+                local: port(local)?,
+                server: port(server)?,
+                open_to,
+            },
+            ["stop"] if flags.all && !flags.anyone => return Ok(Self::StopAll),
             ["stop", which] => Self::Stop {
                 which: which.into(),
             },
-            ["expose", ..] => return Err("expose is not built yet".into()),
-            ["status" | "scan" | "forward" | "stop" | "daemon", ..] => {
+            [
+                "status" | "scan" | "forward" | "expose" | "stop" | "daemon",
+                ..,
+            ] => {
                 return Err(format!("wrong number of words after {}", words[0]));
             }
             _ => return Err(format!("unknown command {}", words[0])),
         };
-        if all {
+        if flags.all {
             return Err("--all belongs to stop, without a port".into());
+        }
+        if flags.anyone && !matches!(command, Self::Expose { .. }) {
+            return Err("--anyone belongs to expose".into());
         }
         Ok(command)
     }
@@ -110,7 +158,8 @@ fn port(text: &str) -> Result<u16, String> {
 /// the help leaves them out.
 pub fn run(args: Vec<OsString>) -> ExitCode {
     let (mut ssh_config, mut state_dir) = (None, None);
-    let (mut self_check, mut json, mut all) = (false, false, false);
+    let (mut self_check, mut json) = (false, false);
+    let mut flags = Flags::default();
     let mut words = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -128,7 +177,9 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             Some("--json") => json = true,
-            Some("--all") => all = true,
+            Some("--all") => flags.all = true,
+            Some("--anyone") => flags.anyone = true,
+            Some("--yes") => flags.yes = true,
             Some("--self-check") => self_check = true,
             Some(flag @ ("--ssh-config" | "--state-dir")) => {
                 let Some(value) = args.next() else {
@@ -145,12 +196,13 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
             _ => return wrong_usage(&format!("unknown argument {}", arg.to_string_lossy())),
         }
     }
+    let has_flags = flags != Flags::default();
     let command = match (self_check, words.is_empty()) {
-        (true, true) if !all => Command::SelfCheck,
+        (true, true) if !has_flags => Command::SelfCheck,
         (true, _) => return wrong_usage("--self-check stands alone"),
-        (false, true) if json || all => return wrong_usage("a command is missing"),
+        (false, true) if json || has_flags => return wrong_usage("a command is missing"),
         (false, true) => Command::Screen,
-        (false, false) => match Command::from_words(&words, all) {
+        (false, false) => match Command::from_words(&words, &flags) {
             Ok(command) => command,
             Err(message) => return wrong_usage(&message),
         },
@@ -183,6 +235,12 @@ fn talk(paths: &Paths, command: Command, json: bool) -> ExitCode {
             server,
             local,
         } => tunnels::forward(&mut session, host, *server, *local, json),
+        Command::Expose {
+            host,
+            local,
+            server,
+            open_to,
+        } => tunnels::expose(&mut session, host, *local, *server, *open_to, json),
         Command::Stop { which } => tunnels::stop(&mut session, which, json),
         Command::StopAll => tunnels::stop_all(&mut session, json),
         Command::Status | Command::Screen | Command::SelfCheck | Command::Daemon => {

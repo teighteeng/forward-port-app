@@ -32,6 +32,30 @@ pub fn parse<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<ListeningPort> {
     entries.collect()
 }
 
+/// What `ss -tan` still shows of a port that was closed.
+#[derive(Debug, PartialEq)]
+pub enum Left {
+    Nothing,
+    /// Only connections that one side has ended.
+    Ending,
+    Open,
+}
+
+pub fn left_of_port<'a>(lines: impl Iterator<Item = &'a str>) -> Left {
+    let mut left = Left::Nothing;
+    for line in lines {
+        match line.split_whitespace().next() {
+            // The heading, and connections that both sides have ended.
+            None | Some("State" | "TIME-WAIT") => {}
+            Some("FIN-WAIT-1" | "FIN-WAIT-2" | "CLOSE-WAIT" | "LAST-ACK" | "CLOSING") => {
+                left = Left::Ending;
+            }
+            _ => return Left::Open,
+        }
+    }
+    left
+}
+
 /// `LISTEN 0 128 127.0.0.1:5432 0.0.0.0:* ...`
 fn local_address(line: &str) -> Option<(Vec<IpAddr>, u16)> {
     let mut words = line.split_whitespace();
@@ -64,6 +88,23 @@ fn program(line: &str) -> Option<Label> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_ended_connections_are_nothing() {
+        let left = |states: &[&str]| {
+            let lines = states
+                .iter()
+                .map(|state| format!("{state} 0 0 127.0.0.1:80 x"));
+            let lines: Vec<_> = ["State Recv-Q".into()].into_iter().chain(lines).collect();
+            left_of_port(lines.iter().map(String::as_str))
+        };
+        assert_eq!(left(&[]), Left::Nothing);
+        assert_eq!(left(&["TIME-WAIT"]), Left::Nothing);
+        assert_eq!(left(&["TIME-WAIT", "FIN-WAIT-2"]), Left::Ending);
+        for state in ["LISTEN", "ESTAB", "SYN-RECV", "NEW-WORD"] {
+            assert_eq!(left(&["CLOSE-WAIT", state]), Left::Open);
+        }
+    }
 
     #[test]
     fn reads_every_form_of_address_and_name() {

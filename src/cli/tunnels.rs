@@ -1,9 +1,9 @@
-//! `fwd scan`, `fwd forward` and `fwd stop`.
+//! `fwd scan`, `fwd forward`, `fwd expose` and `fwd stop`.
 
 use super::session::{Failure, Session, no_scan};
 use super::{print_json, say, status};
 use crate::proto::Outcome;
-use crate::proto::action::Action;
+use crate::proto::action::{Action, OpenTo};
 use crate::proto::state::{Host, ListeningPort, Scan, Tunnel};
 
 pub fn scan(session: &mut Session, name: &str, json: bool) -> Result<(), Failure> {
@@ -69,11 +69,34 @@ pub fn forward(
     json: bool,
 ) -> Result<(), Failure> {
     let host_id = session.host_id(name)?;
-    let id = session.act(Action::Forward {
+    let action = Action::Forward {
         host_id,
         server_port,
         local_port,
-    })?;
+    };
+    open(session, action, json)
+}
+
+pub fn expose(
+    session: &mut Session,
+    name: &str,
+    local_port: u16,
+    server_port: u16,
+    open_to: OpenTo,
+    json: bool,
+) -> Result<(), Failure> {
+    let host_id = session.host_id(name)?;
+    let action = Action::Expose {
+        host_id,
+        local_port,
+        server_port,
+        open_to,
+    };
+    open(session, action, json)
+}
+
+fn open(session: &mut Session, action: Action, json: bool) -> Result<(), Failure> {
+    let id = session.act(action)?;
     let mut tunnels = session.state.tunnels.iter();
     // Another client can be faster and stop it again.
     let tunnel = tunnels.find(|tunnel| Some(&tunnel.id) == id.as_ref());

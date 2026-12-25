@@ -3,12 +3,13 @@
 pub mod local;
 mod ss;
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::process::Command;
+use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::proto::ForeignText;
-use crate::proto::state::{ListeningPort, Scan};
+use crate::proto::state::{ListeningPort, Scan, WhoCanConnect};
+use crate::proto::{ForeignText, Label};
 use crate::ssh::master::Master;
 use crate::ssh::run::{Output, RunError, run};
 
@@ -17,50 +18,98 @@ const SCAN_LIMIT: Duration = Duration::from_secs(10);
 
 /// Goes to the shell as input, so that no login shell has to understand its quotes. The marks
 /// tell our lines from what the login shell writes, and show that nothing is cut off.
-const SCRIPT: &str = "\
+fn script(command: &str) -> String {
+    format!(
+        "\
 echo fwd-scan-begin
 PATH=\"$PATH:/usr/sbin:/sbin\"
 LC_ALL=C
 export PATH LC_ALL
-command -v ss >/dev/null 2>&1 || { echo fwd-scan-no-tool; exit; }
-ss -ltnp && echo fwd-scan-end
-";
+command -v ss >/dev/null 2>&1 || {{ echo fwd-scan-no-tool; exit; }}
+{command} && echo fwd-scan-end
+"
+    )
+}
+
+const LISTENING: &str = "ss -ltnp";
 
 /// Through the connection. Can take as long as the time limit.
 pub fn server(master: &Master) -> Scan {
-    read(master.on_server("exec /bin/sh", SCRIPT.as_bytes(), SCAN_LIMIT))
+    read(on_server(master, LISTENING))
+}
+
+fn on_server(master: &Master, command: &str) -> Result<Output, RunError> {
+    master.on_server("exec /bin/sh", script(command).as_bytes(), SCAN_LIMIT)
+}
+
+/// Whether nothing of a port is left on the server: it does not listen, and no connection to it
+/// is open. `None` when that cannot be told.
+pub fn is_port_unused(master: &Master, port: u16) -> Option<bool> {
+    // A connection that is just ending can need a moment.
+    const TRIES: usize = 4;
+    for attempt in 1.. {
+        let command = format!("ss -tan 'sport = :{port}'");
+        let lines = complete_lines(on_server(master, &command)).ok()?;
+        match ss::left_of_port(lines.iter().map(String::as_str)) {
+            ss::Left::Nothing => return Some(true),
+            ss::Left::Ending if attempt < TRIES => thread::sleep(Duration::from_millis(300)),
+            _ => return Some(false),
+        }
+    }
+    None
+}
+
+/// Whether the login is root. `None` when the server does not say.
+pub fn is_root(master: &Master) -> Option<bool> {
+    let script = b"echo \"fwd-user $(id -u)\"\n";
+    let output = master.on_server("exec /bin/sh", script, SCAN_LIMIT).ok()?;
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let user = text.lines().find_map(|line| line.strip_prefix("fwd-user "));
+    user.and_then(|id| id.parse().ok()).map(|id: u32| id == 0)
 }
 
 /// Of this machine.
 pub fn this_machine() -> Scan {
-    read(run(Command::new("/bin/sh"), SCRIPT.as_bytes(), SCAN_LIMIT))
+    read(run(
+        Command::new("/bin/sh"),
+        script(LISTENING).as_bytes(),
+        SCAN_LIMIT,
+    ))
 }
 
 fn read(result: Result<Output, RunError>) -> Scan {
+    match complete_lines(result) {
+        Ok(lines) => {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH);
+            let ports = ss::parse(lines.iter().map(String::as_str));
+            Scan::done(now.map_or(0, |time| time.as_secs()), ports)
+        }
+        Err(scan) => scan,
+    }
+}
+
+/// What the command in the script printed, or why there is nothing.
+fn complete_lines(result: Result<Output, RunError>) -> Result<Vec<String>, Scan> {
     let output = match result {
         Ok(output) => output,
-        Err(RunError::CannotRun(e)) => return failed(&e.to_string()),
-        Err(RunError::TimedOut | RunError::TooMuchOutput) => return failed(""),
+        Err(RunError::CannotRun(e)) => return Err(failed(&e.to_string())),
+        Err(RunError::TimedOut | RunError::TooMuchOutput) => return Err(failed("")),
     };
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let mut lines = stdout.lines().skip_while(|line| *line != "fwd-scan-begin");
     if lines.next().is_none() {
         // 255 is ssh itself: the connection failed, not the shell.
-        return match output.status.code() {
+        return Err(match output.status.code() {
             Some(255) | None => failed(&stderr),
             _ => Scan::NoShell,
-        };
+        });
     }
     let lines: Vec<&str> = lines.collect();
     match lines.split_last() {
-        Some((&"fwd-scan-no-tool", _)) => Scan::NoTool,
-        Some((&"fwd-scan-end", lines)) => {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH);
-            let ports = ss::parse(lines.iter().copied());
-            Scan::done(now.map_or(0, |time| time.as_secs()), ports)
-        }
-        _ => failed(&stderr),
+        Some((&"fwd-scan-no-tool", _)) => Err(Scan::NoTool),
+        Some((&"fwd-scan-end", lines)) => Ok(lines.iter().map(|line| line.to_string()).collect()),
+        _ => Err(failed(&stderr)),
     }
 }
 
@@ -89,6 +138,70 @@ pub fn reached_by(scan: &Scan, port: u16) -> Option<(&ListeningPort, IpAddr)> {
             IpAddr::V6(v6) if v6.is_loopback() => 1,
             _ => 2,
         })
+}
+
+/// The program that has the port on exactly this address, or on all of its kind.
+pub fn listens_on(scan: &Scan, port: u16, address: IpAddr) -> Option<&ListeningPort> {
+    let Scan::Done { ports, .. } = scan else {
+        return None;
+    };
+    let all: IpAddr = match address {
+        IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+        IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+    };
+    // The system prefers the exact one.
+    [address, all].into_iter().find_map(|wanted| {
+        let has = |row: &&ListeningPort| {
+            let mut addresses = row.addresses.iter();
+            row.port == port && addresses.any(|a| a.as_str().parse() == Ok(wanted))
+        };
+        ports.iter().find(has)
+    })
+}
+
+/// Whether the scan has every row of this port. Rows that did not fit are cut off at the end.
+pub fn is_complete_for(scan: &Scan, port: u16) -> bool {
+    match scan {
+        Scan::Done {
+            ports_left_out: 0, ..
+        } => true,
+        Scan::Done { ports, .. } => ports.last().is_some_and(|last| last.port > port),
+        _ => false,
+    }
+}
+
+/// Where something listens on this port.
+pub fn addresses(scan: &Scan, port: u16) -> Vec<Label> {
+    let Scan::Done { ports, .. } = scan else {
+        return vec![];
+    };
+    let rows = ports.iter().filter(|row| row.port == port);
+    rows.flat_map(|row| row.addresses.clone()).collect()
+}
+
+/// Who can connect to a port that the server opened for us. What was there in the scan `before`
+/// is not ours. IPv4 and IPv6 count together: one address for everybody is enough for "anyone".
+/// Whatever a scan does not show for certain is `NotConfirmed`.
+pub fn who_can_connect(before: Option<&Scan>, now: &Scan, port: u16) -> WhoCanConnect {
+    if ![Some(now), before]
+        .into_iter()
+        .flatten()
+        .all(|scan| is_complete_for(scan, port))
+    {
+        return WhoCanConnect::NotConfirmed;
+    }
+    let others = before.map_or_else(Vec::new, |before| addresses(before, port));
+    let mut ours = addresses(now, port);
+    ours.retain(|address| !others.contains(address));
+    let is_loopback = |address: &Label| {
+        let address: Result<IpAddr, _> = address.as_str().parse();
+        address.is_ok_and(|address| address.is_loopback())
+    };
+    match ours.is_empty() {
+        true => WhoCanConnect::NotConfirmed,
+        false if ours.iter().all(is_loopback) => WhoCanConnect::ServerOnly,
+        false => WhoCanConnect::Anyone,
+    }
 }
 
 #[cfg(test)]
@@ -157,5 +270,70 @@ mod tests {
         }
         assert!(reached_by(&scan, 84).is_none());
         assert!(reached_by(&Scan::NoTool, 80).is_none());
+        for (port, address, program) in [
+            (80, "127.0.0.1", Some("private")),
+            (80, "::1", None),
+            (81, "::1", Some("all")),
+            (82, "127.0.0.1", None),
+        ] {
+            let found = listens_on(&scan, port, address.parse().unwrap());
+            assert_eq!(
+                found.map(|row| row.program.clone().unwrap()),
+                program.map(Label::new)
+            );
+        }
+    }
+
+    #[test]
+    fn the_worse_address_decides_who_can_connect() {
+        use WhoCanConnect::*;
+        let scan = |rows: &[(u16, &str)]| {
+            let lines = rows
+                .iter()
+                .map(|(port, address)| match address.contains(':') {
+                    true => format!("LISTEN 0 5 [{address}]:{port} [::]:*"),
+                    false => format!("LISTEN 0 5 {address}:{port} 0.0.0.0:*"),
+                });
+            let lines: Vec<_> = lines.collect();
+            Scan::done(0, ss::parse(lines.iter().map(String::as_str)))
+        };
+        let nothing = scan(&[]);
+        for (addresses, expected) in [
+            (&["127.0.0.1", "::1"][..], ServerOnly),
+            (&["::1"], ServerOnly),
+            (&["::ffff:127.0.0.1"], ServerOnly),
+            (&["0.0.0.0", "::"], Anyone),
+            (&["127.0.0.1", "::"], Anyone),
+            (&["0.0.0.0", "::1"], Anyone),
+            (&["192.0.2.1"], Anyone),
+            (&["127.0.0.1", "fe80::1"], Anyone),
+            (&["::ffff:0.0.0.0"], Anyone),
+            (&[], NotConfirmed),
+        ] {
+            let rows: Vec<_> = addresses.iter().map(|&address| (3000, address)).collect();
+            let now = scan(&rows);
+            assert_eq!(who_can_connect(Some(&nothing), &now, 3000), expected);
+            assert_eq!(who_can_connect(None, &now, 3000), expected);
+            // Of another port.
+            assert_eq!(who_can_connect(None, &now, 3001), NotConfirmed);
+            for unknown in [Scan::NoTool, Scan::NoShell, Scan::Scanning, failed("")] {
+                assert_eq!(who_can_connect(None, &unknown, 3000), NotConfirmed);
+                assert_eq!(who_can_connect(Some(&unknown), &now, 3000), NotConfirmed);
+            }
+        }
+        // What was there before is not ours, whatever it is.
+        let before = scan(&[(3000, "192.0.2.1")]);
+        let now = scan(&[(3000, "192.0.2.1"), (3000, "127.0.0.1")]);
+        assert_eq!(who_can_connect(Some(&before), &now, 3000), ServerOnly);
+        assert_eq!(who_can_connect(Some(&before), &before, 3000), NotConfirmed);
+
+        // The rows of this port may be among the ones that are cut off.
+        let mut cut = scan(&[(3000, "127.0.0.1"), (3001, "127.0.0.1")]);
+        let Scan::Done { ports_left_out, .. } = &mut cut else {
+            panic!("not done");
+        };
+        *ports_left_out = 1;
+        assert_eq!(who_can_connect(None, &cut, 3000), ServerOnly);
+        assert_eq!(who_can_connect(None, &cut, 3001), NotConfirmed);
     }
 }

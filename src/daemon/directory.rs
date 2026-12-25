@@ -503,7 +503,7 @@ impl Daemon {
             return refuse(error);
         }
         // Ones that ended. Without the host they can never start again.
-        self.state.tunnels.retain(|tunnel| tunnel.host_id != *id);
+        self.remove_tunnels_of(id);
         self.drop_gone_hosts();
         done()
     }

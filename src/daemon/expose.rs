@@ -1,0 +1,395 @@
+//! Ports of this machine on a server: what the user asks for, what the scans say about who can
+//! connect, and what happens when another program takes the local port. The steps on the server
+//! are in [`probe`].
+//!
+//! [`probe`]: super::probe
+
+use std::collections::BTreeSet;
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::thread;
+use std::time::Instant;
+
+use super::hosts::{Probe, Run, done, failed, reply_all, shut};
+use super::link::{Job, Spec};
+use super::probe::{Behind, Expose, Forwarded, Here};
+use super::{Asker, Daemon, log};
+use crate::proto::action::OpenTo;
+use crate::proto::reply::Error;
+use crate::proto::state::{
+    Answering, ClosedReason, Direction, PortUser, Refusal, Scan, Tunnel, TunnelStatus,
+    WhoCanConnect,
+};
+use crate::proto::{ForeignText, HostId, Outcome, TunnelId};
+use crate::scan::who_can_connect;
+use crate::ssh::master::Master;
+
+/// What the daemon remembers of an expose while it runs.
+#[derive(Default)]
+pub struct Watch {
+    /// Shared with the thread that opens it.
+    pub stopped: Arc<AtomicBool>,
+    /// When its port was open. Scans that started before say nothing about it.
+    since: Option<Instant>,
+    /// The port on this connection, once it is open.
+    pub forwarded: Option<Arc<Forwarded>>,
+    /// Where it leads, see [`Here`].
+    address: Option<IpAddr>,
+    /// The program that the user exposed. Missing until one is there.
+    pub behind: Option<Behind>,
+    /// Without a name: the port was free in between, so it can be another program now.
+    was_gone: bool,
+    /// The last scan had no name for a program that had one.
+    is_unsure: bool,
+    /// Why it is being closed, when nobody has asked for that.
+    pub closing: Option<ClosedReason>,
+}
+
+impl Watch {
+    fn new(behind: Option<Behind>) -> Self {
+        Self {
+            behind,
+            ..Self::default()
+        }
+    }
+
+    /// The thread of the connection can be busy with another expose for a long time, and until
+    /// then the port would stay open. It still has to confirm that the port is closed.
+    pub fn cancel_at_once(&self, master: &Arc<Master>) {
+        let Some(forwarded) = self.forwarded.clone() else {
+            return;
+        };
+        let master = master.clone();
+        // Without this thread, it only takes longer.
+        let _ = thread::Builder::new().spawn(move || forwarded.cancel(&master));
+    }
+
+    /// Whether a scan can say something about the open port.
+    fn counts(&self, scan_started: Option<Instant>) -> bool {
+        self.closing.is_none() && self.since.is_some_and(|since| scan_started > Some(since))
+    }
+}
+
+/// `None` for a forward.
+pub fn who(tunnel: &Tunnel) -> Option<WhoCanConnect> {
+    match tunnel.direction {
+        Direction::Forward => None,
+        Direction::Expose {
+            who_can_connect, ..
+        } => Some(who_can_connect),
+    }
+}
+
+/// Nothing for a forward.
+pub fn set_who(tunnel: &mut Tunnel, who: WhoCanConnect) {
+    if let Direction::Expose {
+        who_can_connect, ..
+    } = &mut tunnel.direction
+    {
+        *who_can_connect = who;
+    }
+}
+
+/// Shows the program that is there now, and the one that the user exposed if that is another.
+fn show_program(tunnel: &mut Tunnel, exposed: Option<&Behind>, now: &Behind) {
+    let exposed = exposed.filter(|exposed| *exposed != now);
+    tunnel.program = now.program.clone();
+    tunnel.program_before = exposed.and_then(|exposed| exposed.program.clone());
+}
+
+impl Daemon {
+    // Actions
+
+    pub fn expose(
+        &mut self,
+        host_id: HostId,
+        local_port: u16,
+        server_port: u16,
+        open_to: OpenTo,
+        asker: Asker,
+    ) {
+        let refuse = |error| failed(error, ForeignText::default());
+        if !self.knows(&host_id) {
+            return self.reply(asker, refuse(Error::NotFound));
+        }
+        if server_port == 0 || local_port == 0 {
+            return self.reply(asker, refuse(Error::NotPossible));
+        }
+        if let Some(error) = self.login_elsewhere(&host_id, &asker.0) {
+            return self.reply(asker, refuse(error));
+        }
+        if let Some(reason) = self.exposed_by_tunnel(&host_id, server_port) {
+            let error = Error::Refused {
+                reason,
+                tunnel_id: None,
+            };
+            return self.reply(asker, refuse(error));
+        }
+        // One that was closed again is what the user answers with this.
+        self.state.tunnels.retain(|tunnel| {
+            let ports = (tunnel.local_port, tunnel.server_port);
+            tunnel.saved
+                || tunnel.host_id != host_id
+                || ports != (local_port, server_port)
+                || !matches!(tunnel.direction, Direction::Expose { .. })
+                || !matches!(tunnel.status, TunnelStatus::Closed { .. })
+        });
+        let direction = Direction::Expose {
+            asked_for: open_to,
+            who_can_connect: WhoCanConnect::Nobody,
+        };
+        let id = self.add_tunnel(host_id, direction, local_port, server_port);
+        self.run_tunnel(id, true, asker);
+    }
+
+    /// Also remembered for the next time it opens.
+    pub fn allow_anyone(&mut self, id: TunnelId, asker: Asker) {
+        let refuse = |error| failed(error, ForeignText::default());
+        let Some(tunnel) = self.tunnel(&id) else {
+            return self.reply(asker, refuse(Error::NotFound));
+        };
+        let (host_id, server_port) = (tunnel.host_id.clone(), tunnel.server_port);
+        if !matches!(tunnel.status, TunnelStatus::Closed { .. }) || self.runs.contains_key(&id) {
+            return self.reply(asker, refuse(Error::NotPossible));
+        }
+        if let Some(error) = self.login_elsewhere(&host_id, &asker.0) {
+            return self.reply(asker, refuse(error));
+        }
+        if let Some(reason) = self.exposed_by_tunnel(&host_id, server_port) {
+            let tunnel_id = Some(id);
+            return self.reply(asker, refuse(Error::Refused { reason, tunnel_id }));
+        }
+        if let Some(tunnel) = self.tunnel(&id)
+            && let Direction::Expose { asked_for, .. } = &mut tunnel.direction
+        {
+            *asked_for = OpenTo::Anyone;
+            // It counts for the program that the user sees. If yet another one has the port by
+            // now, it is asked again.
+            tunnel.program_before = None;
+        }
+        self.run_tunnel(id, false, asker);
+    }
+
+    /// Another tunnel that has this port of the server.
+    pub fn exposed_by_tunnel(&self, host_id: &HostId, server_port: u16) -> Option<Refusal> {
+        let user = self.state.tunnels.iter().find(|tunnel| {
+            matches!(tunnel.direction, Direction::Expose { .. })
+                && tunnel.host_id == *host_id
+                && tunnel.server_port == server_port
+                && self.runs.contains_key(&tunnel.id)
+        })?;
+        Some(Refusal::ServerPortTaken {
+            used_by: PortUser::Tunnel {
+                tunnel_id: user.id.clone(),
+            },
+        })
+    }
+
+    /// The job and what to remember for an expose that is about to run.
+    pub fn plan_expose(tunnel: &Tunnel, open_to: OpenTo) -> (Spec, Watch) {
+        // Else a "start" would open the port for a program that nobody has agreed to.
+        let program = (tunnel.program_before.as_ref()).or(tunnel.program.as_ref());
+        let watch = Watch::new(program.map(|program| Behind {
+            program: Some(program.clone()),
+        }));
+        let spec = Expose {
+            local_port: tunnel.local_port,
+            server_port: tunnel.server_port,
+            open_to,
+            behind: None,
+            again: false,
+            stopped: watch.stopped.clone(),
+        };
+        (Spec::Expose(spec), watch)
+    }
+
+    // Reports
+
+    pub fn probe_opened(&mut self, host_id: &HostId, server_port: u16) {
+        if let Some(link) = self.links.get_mut(host_id) {
+            link.probe = Some(Probe {
+                server_port,
+                closed: None,
+            });
+        }
+    }
+
+    pub fn probe_closed(&mut self, host_id: &HostId) {
+        let link = self.links.get_mut(host_id);
+        if let Some(probe) = link.and_then(|link| link.probe.as_mut()) {
+            probe.closed = Some(Instant::now());
+        }
+    }
+
+    pub fn unchecked(&mut self, id: &TunnelId, forwarded: Arc<Forwarded>) {
+        let Some(host_id) = self.tunnel(id).map(|tunnel| tunnel.host_id.clone()) else {
+            return;
+        };
+        let Some(run) = self.runs.get_mut(id) else {
+            return;
+        };
+        if let Some(watch) = &mut run.watch {
+            watch.forwarded = Some(forwarded);
+            // The stop came before anybody knew that it was open.
+            let link = self.links.get(&host_id);
+            if let Some(link) = link.filter(|_| !run.stop_askers.is_empty()) {
+                watch.cancel_at_once(&link.master);
+            }
+        }
+        // It was open, so whatever comes now belongs in the list.
+        run.new = false;
+        if let Some(tunnel) = self.tunnel(id) {
+            tunnel.status = TunnelStatus::Checking;
+            set_who(tunnel, WhoCanConnect::NotConfirmed);
+        }
+    }
+
+    pub fn exposed(&mut self, id: &TunnelId, now: WhoCanConnect, here: Here, since: Instant) {
+        let Some(run) = self.runs.get_mut(id) else {
+            return;
+        };
+        run.new = false;
+        let Some(watch) = &mut run.watch else { return };
+        watch.since = Some(since);
+        watch.address = here.address;
+        watch.is_unsure = false;
+        if watch.behind.is_none() {
+            watch.behind.clone_from(&here.behind);
+        }
+        let exposed = watch.behind.clone();
+        let outcome = Outcome::Done {
+            tunnel_id: Some(id.clone()),
+            host_id: None,
+        };
+        let askers = std::mem::take(&mut run.open_askers);
+        reply_all(&mut self.replies, askers, &outcome);
+        if let Some(tunnel) = self.tunnel(id) {
+            tunnel.status = TunnelStatus::Open;
+            tunnel.answering = here.answering;
+            set_who(tunnel, now);
+            if let Some(now) = &here.behind {
+                show_program(tunnel, exposed.as_ref(), now);
+            }
+        }
+        self.scan_what_is_due();
+    }
+
+    /// Closed until the user chooses, or gone when it never was open.
+    pub fn kept_closed(&mut self, id: &TunnelId, reason: ClosedReason, here: Option<Here>) {
+        let Some(run) = self.runs.remove(id) else {
+            return;
+        };
+        log("an exposed port stays closed until the user chooses");
+        let leaves = !run.stop_askers.is_empty() || run.new;
+        reply_all(&mut self.replies, run.stop_askers, &done());
+        let error = Error::Closed {
+            reason: reason.clone(),
+            tunnel_id: (!leaves).then(|| id.clone()),
+        };
+        let outcome = failed(error, ForeignText::default());
+        reply_all(&mut self.replies, run.open_askers, &outcome);
+        if leaves {
+            return self.remove_tunnel(id);
+        }
+        let exposed = run.watch.and_then(|watch| watch.behind);
+        if let Some(tunnel) = self.tunnel(id) {
+            shut(tunnel, TunnelStatus::Closed { reason });
+            if let Some(now) = here.and_then(|here| here.behind) {
+                show_program(tunnel, exposed.as_ref(), &now);
+            }
+        }
+    }
+
+    // Scans
+
+    /// What a scan of the server says about who can connect. It takes our own ports out of it.
+    pub fn look_at_exposed(&mut self, id: &HostId, scan: &mut Scan, started: Option<Instant>) {
+        let mut ours: BTreeSet<u16> = BTreeSet::new();
+        let probe = self.links.get(id).and_then(|link| link.probe.as_ref());
+        let probe = probe.filter(|probe| probe.closed.is_none() || started < probe.closed);
+        ours.extend(probe.map(|probe| probe.server_port));
+        for tunnel in &mut self.state.tunnels {
+            let Some(watch) = watch_of(&mut self.runs, &tunnel.id) else {
+                continue;
+            };
+            if tunnel.host_id != *id {
+                continue;
+            }
+            // The last scan counts and no earlier one, also when it could not tell.
+            if tunnel.status == TunnelStatus::Open && watch.counts(started) {
+                set_who(tunnel, who_can_connect(None, scan, tunnel.server_port));
+            }
+            if who(tunnel) != Some(WhoCanConnect::Nobody) {
+                ours.insert(tunnel.server_port);
+            }
+        }
+        if let Scan::Done { ports, .. } = scan {
+            ports.retain(|row| !ours.contains(&row.port));
+        }
+    }
+
+    /// What a scan of this machine says about the programs behind the open exposes. Whether it is
+    /// worth to scan again at once.
+    pub fn look_behind_exposed(&mut self, scan: &Scan, started: Option<Instant>) -> bool {
+        let mut is_unsure = false;
+        let mut to_close = Vec::new();
+        for tunnel in &mut self.state.tunnels {
+            let Some(watch) = watch_of(&mut self.runs, &tunnel.id) else {
+                continue;
+            };
+            if tunnel.status != TunnelStatus::Open || !watch.counts(started) {
+                continue;
+            }
+            let before = watch.behind.as_ref();
+            let here = Here::look(scan, tunnel.local_port, watch.address, before);
+            tunnel.answering = here.answering;
+            let Some(now) = here.behind else {
+                let has_no_name = before.is_some_and(|before| before.program.is_none());
+                watch.was_gone |= has_no_name && here.answering == Answering::No;
+                continue;
+            };
+            let Some(before) = before else {
+                // The first one ever: there was none when the user opened the port.
+                show_program(tunnel, None, &now);
+                watch.behind = Some(now);
+                continue;
+            };
+            let lost_name = before.program.is_some() && now.program.is_none();
+            if lost_name && !watch.is_unsure {
+                // A scan can miss the name of a program that starts at that moment.
+                watch.is_unsure = true;
+                is_unsure = true;
+                continue;
+            }
+            watch.is_unsure = false;
+            let is_other = *before != now || watch.was_gone;
+            show_program(tunnel, Some(before), &now);
+            watch.was_gone = false;
+            if is_other && who(tunnel).is_some_and(WhoCanConnect::maybe_anyone) {
+                watch.closing = Some(ClosedReason::ProgramChanged);
+                to_close.push((tunnel.host_id.clone(), tunnel.id.clone()));
+            }
+        }
+        for (host_id, tunnel) in to_close {
+            log("another program has a port that is open to anyone: closing it");
+            if let Some(link) = self.links.get(&host_id) {
+                if let Some(watch) = watch_of(&mut self.runs, &tunnel) {
+                    watch.cancel_at_once(&link.master);
+                }
+                let _ = link.jobs.send(Job::Close { tunnel });
+            }
+        }
+        is_unsure
+    }
+
+    /// This machine is scanned for them, also without a screen.
+    pub fn exposes_something(&self) -> bool {
+        self.runs.values().any(|run| run.watch.is_some())
+    }
+}
+
+fn watch_of<'a>(runs: &'a mut super::hosts::Runs, id: &TunnelId) -> Option<&'a mut Watch> {
+    runs.get_mut(id)
+        .and_then(|run: &mut Run| run.watch.as_mut())
+}
