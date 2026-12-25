@@ -21,6 +21,12 @@ case "${1:-}" in
 esac
 
 [ "$(uname -s)" = Darwin ] || die "this needs a Mac, the menu bar app does not run on $(uname -s)"
+# The Command Line Tools alone have no XCTest and may not build the app. Use Xcode if it is
+# there, for this script only.
+XCODE=/Applications/Xcode.app
+if [ "$(xcode-select -p 2>/dev/null)" = /Library/Developer/CommandLineTools ] && [ -d "$XCODE" ]; then
+  export DEVELOPER_DIR="$XCODE/Contents/Developer"
+fi
 command -v swift >/dev/null 2>&1 || die "swift not found, install Xcode and open it once"
 
 plist() { /usr/bin/plutil -extract "$1" raw -o - "$2" 2>/dev/null; }
@@ -58,7 +64,16 @@ swift_out="$(swift_build --show-bin-path)" || die "cannot find the built app"
 
 mkdir -p "$APPS" || die "cannot create ~/Applications"
 STAGE="$(mktemp -d "$APPS/.fwd-install.XXXXXX")" || die "cannot write to ~/Applications"
-trap 'rm -rf -- "$STAGE"' EXIT
+cleanup() {
+  trap '' HUP INT TERM
+  # Stopped between taking the old app away and putting the new one there.
+  if [ -e "$STAGE/old.app" ] && [ ! -e "$APP" ]; then
+    mv -- "$STAGE/old.app" "$APP" ||
+      { say "cannot put the old app back, it is in $STAGE"; return; }
+  fi
+  rm -rf -- "$STAGE"
+}
+trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 new="$STAGE/Forward Port.app"
 {
@@ -89,8 +104,5 @@ check_target
 if [ -e "$APP" ]; then
   mv -- "$APP" "$STAGE/old.app" || die "cannot move the old app away"
 fi
-if ! mv -- "$new" "$APP"; then
-  [ ! -e "$STAGE/old.app" ] || mv -- "$STAGE/old.app" "$APP"
-  die "cannot put the new app in ~/Applications"
-fi
+mv -- "$new" "$APP" || die "cannot put the new app in ~/Applications"
 say "installed ~/Applications/Forward Port.app ($name $version, build $build)"

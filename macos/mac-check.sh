@@ -9,14 +9,24 @@ HELPER="/bin/sleep 900" # as in MacCheck.swift
 RESULT=
 TMP=
 helper_pid=
+picked_xcode=
+# The Command Line Tools alone have no XCTest and may not build the app. Use Xcode if it is
+# there, for this script only.
+XCODE=/Applications/Xcode.app
 
 # --- hiding names and addresses ---------------------------------------------------------
 
-# One sed rule that replaces a whole word, run twice because two words can share a border.
+# One sed rule that replaces a whole word in any letter case, run twice because two words can
+# share a border. The case is spelled out ([Jj][Aa]...): not every sed has a flag for it.
 word_rule() {
   local escaped
   [ "${#1}" -ge 2 ] || return 0
-  escaped="$(printf '%s' "$1" | sed 's/[][\.*^$+?(){}|/]/\\&/g')"
+  escaped="$(printf '%s\n' "$1" | sed 's/[][\.*^$+?(){}|/]/\\&/g' | LC_ALL=C awk '{
+    for (i = 1; i <= length($0); i++) {
+      c = substr($0, i, 1)
+      printf "%s", (c ~ /[A-Za-z]/) ? "[" toupper(c) tolower(c) "]" : c
+    }
+  }')"
   printf 's/(^|[^A-Za-z0-9])%s([^A-Za-z0-9]|$)/\\1%s\\2/g\n' "$escaped" "$2" "$escaped" "$2"
 }
 
@@ -35,9 +45,10 @@ make_hide_rules() {
     scutil --get HostName
   } 2>/dev/null | while IFS= read -r name; do
     word_rule "$name" '<host>'
-    word_rule "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" '<host>'
   done
-  { id -F; id -un; } 2>/dev/null | while IFS= read -r name; do word_rule "$name" '<user>'; done
+  # The full name, the user name, then each word of the full name alone.
+  { id -F; id -un; id -F | tr -s " .,'-" '\n'; } 2>/dev/null |
+    while IFS= read -r name; do word_rule "$name" '<user>'; done
   printf '%s\n' \
     "s/(^|[^0-9A-Za-z:])($hex{1,4}:){7}$hex{1,4}/\\1<address>/g" \
     "s/(^|[^0-9A-Za-z:])($hex{1,4}:){1,6}(:$hex{1,4}){1,6}/\\1<address>/g" \
@@ -87,13 +98,15 @@ finish() {
     rmdir -- "$(dirname -- "$report")" 2>/dev/null
   fi
   [ -z "$TMP" ] || rm -rf -- "$TMP"
-  [ -z "$RESULT" ] || printf '\nSaved: %s\n' "docs/mac-check/$(basename -- "$RESULT")"
+  [ -z "$RESULT" ] || printf '\nSaved: %s\nOpen it, copy all of its text and paste it into the "Forward Port App" session.\n' \
+    "docs/mac-check/$(basename -- "$RESULT")"
 }
 
 # --- steps ------------------------------------------------------------------------------
 
 machine() {
   title "This Mac"
+  [ -z "$picked_xcode" ] || note "The Command Line Tools are active, so this check uses $XCODE"
   note "macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(uname -m)"
   note "$(xcodebuild -version 2>&1 | head -n 2 | tr '\n' ' ')"
   note "$(swift --version 2>/dev/null | head -n 1)"
@@ -240,6 +253,10 @@ main() {
   [ $# -eq 0 ] || { printf 'usage: macos/mac-check.sh\n' >&2; exit 2; }
   [ "$(uname -s)" = Darwin ] || die "this needs a Mac, it cannot check anything on $(uname -s)"
   ! app_runs || die "Forward Port is running, quit it from its menu and run this again"
+  if [ "$(xcode-select -p 2>/dev/null)" = /Library/Developer/CommandLineTools ] && [ -d "$XCODE" ]; then
+    export DEVELOPER_DIR="$XCODE/Contents/Developer"
+    picked_xcode=yes
+  fi
   local id
   id="$(plist CFBundleIdentifier "$ROOT/macos/Info.plist")" || die "cannot read macos/Info.plist"
   report="$HOME/Library/Caches/$id/mac-check/report.txt"
