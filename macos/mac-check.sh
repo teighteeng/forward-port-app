@@ -226,11 +226,11 @@ first_look() {
 
 your_hosts() {
   printf '\nThe window lists the names on the "Host" lines of ~/.ssh/config. It leaves out names with\n'
-  printf '* or ?, and it does not read files that the config includes yet.\n'
+  printf '* or ?. It also reads the files that the config includes.\n'
   pick "What does the window show?" "My hosts" \
-    "\"No hosts yet\", and I have no names on Host lines in that file" \
-    "\"No hosts yet\", but that file has names on Host lines" \
-    "Some of my hosts, others from that file are missing" "Something else" || return 1
+    "\"No hosts yet\", and I have no names on Host lines in those files" \
+    "\"No hosts yet\", but those files have names on Host lines" \
+    "Some of my hosts, others are missing" "Something else" || return 1
   case "$picked" in 1 | 4) ;; *) return 1 ;; esac
   ask_plain "Does every host say \"Not checked\"? (Nothing connects before you click Connect.)"
 }

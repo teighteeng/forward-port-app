@@ -20,9 +20,10 @@ It takes about 5 minutes, plus a few more for the first build:
 
 Then go to [After it](#after-it).
 
-**It is your real app.** It reads the host names in `~/.ssh/config` and lists them. Nothing
-connects before you click Connect or start a tunnel. "No hosts yet" is right only if that file
-is missing or names no host.
+**It is your real app.** It reads the host names in `~/.ssh/config` and in the files that it
+includes, and lists them. A host that is missing from the list is a finding. Nothing connects
+before you click Connect or start a tunnel. "No hosts yet" is right only if the config is missing
+or names no host. The app writes `hosts.json` in its state folder, `~/.local/state/fwd`.
 
 ## What does not work yet
 
@@ -31,8 +32,7 @@ is missing or names no host.
 - **Logins with a question:** a password, a passphrase, a code, or a server that ssh does not
   know yet. The host then says "Needs login". "Try Again" helps only after ssh in Terminal logs in
   to that host without a question.
-- **Adding, hiding and removing hosts.** Hosts from files that your config includes are missing
-  too, and every host says "Not checked" until you connect.
+- **Checking whether a host is reachable:** every host says "Not checked" until you connect.
 - **Changing a setting**, except "Open Forward Port at login", which works already.
 - **Saving a tunnel**, starting it at login, and connecting again after sleep or a lost network.
 
