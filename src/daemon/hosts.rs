@@ -395,11 +395,8 @@ impl Daemon {
             Direction::Forward => {
                 let spec = Forward {
                     local_port: tunnel.local_port,
-                    target: match scan::reached_by(&self.host(&host_id).scan, server_port) {
-                        Some((_, std::net::IpAddr::V6(address))) => format!("[{address}]"),
-                        Some((_, address)) => address.to_string(),
-                        None => "localhost".to_string(),
-                    },
+                    address: scan::reached_by(&self.host(&host_id).scan, server_port)
+                        .map(|(_, address)| address),
                     server_port,
                 };
                 (Spec::Forward(spec), None)
@@ -534,20 +531,23 @@ impl Daemon {
         let host = self.state.hosts.iter().find(|host| host.id == *id);
         let Some(host) = host else { return };
         for tunnel in &mut self.state.tunnels {
-            let is_forward = tunnel.direction == Direction::Forward;
-            if tunnel.host_id != *id || tunnel.status != TunnelStatus::Open || !is_forward {
+            if tunnel.host_id != *id || tunnel.status != TunnelStatus::Open {
                 continue;
             }
-            let row = scan::reached_by(&host.scan, tunnel.server_port).map(|(row, _)| row);
-            tunnel.answering = match row {
-                Some(_) => Answering::Yes,
-                None if scan::is_complete_for(&host.scan, tunnel.server_port) => Answering::No,
-                None => Answering::NotChecked,
+            let Some(Spec::Forward(spec)) = self.runs.get(&tunnel.id).map(|run| &run.spec) else {
+                continue;
             };
-            // Also when it has no name: then it is not the one from before. Without a row, the
-            // name says what has stopped.
-            if let Some(row) = row {
-                tunnel.program.clone_from(&row.program);
+            // Not where a new tunnel would lead: another program can have come since.
+            let (answers, row) = scan::behind(&host.scan, spec.server_port, spec.address);
+            tunnel.answering = match answers {
+                true => Answering::Yes,
+                false if scan::is_complete_for(&host.scan, spec.server_port) => Answering::No,
+                false => Answering::NotChecked,
+            };
+            // Also when it has no name: then it is not the one from before. When nothing
+            // answers, the name says what has stopped.
+            if answers {
+                tunnel.program = row.and_then(|row| row.program.clone());
             }
         }
     }

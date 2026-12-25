@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use std::net::IpAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel};
@@ -35,16 +36,17 @@ pub enum Spec {
 #[derive(Clone)]
 pub struct Forward {
     pub local_port: u16,
-    /// As the server sees it, in brackets if it is an IPv6 address.
-    pub target: String,
+    /// Where it leads, as the server sees it. Missing when no scan had the port: then it is
+    /// `localhost`.
+    pub address: Option<IpAddr>,
     pub server_port: u16,
 }
 
 impl Forward {
     /// Opening and closing need exactly the same text.
     fn argument(&self) -> String {
-        let (local, server) = (self.local_port, self.server_port);
-        format!("127.0.0.1:{local}:{}:{server}", self.target)
+        let target = scan::target(self.address, self.server_port);
+        format!("127.0.0.1:{}:{target}", self.local_port)
     }
 }
 

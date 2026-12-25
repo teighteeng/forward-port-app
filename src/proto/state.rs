@@ -256,9 +256,10 @@ pub struct ListeningPort {
     pub usually: Option<Label>,
     /// Belongs to the operating system: hidden until the user asks for it.
     pub system: bool,
-    /// Another program has the same port on an address that ssh prefers, so a tunnel to this
-    /// port leads to that one and never here. That one can be missing in the list, when it is a
-    /// tunnel of ours. Left out when it is reached.
+    /// Another program has the same port on an address that ssh prefers, so a new tunnel to this
+    /// port leads to that one and never here. One that was open before that one came can still
+    /// lead here: [`Tunnel::program`] is then the program of this row. That one can be missing in
+    /// the list, when it is a tunnel of ours. Left out when it is reached.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_reached: bool,
 }

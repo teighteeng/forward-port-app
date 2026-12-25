@@ -117,15 +117,6 @@ impl Here {
         let address = scan::reached_by(&scan, spec.local_port).map(|(_, address)| address);
         Self::look(&scan, spec.local_port, address, spec.behind.as_ref())
     }
-
-    /// As ssh wants it.
-    fn target(&self, port: u16) -> String {
-        match self.address {
-            Some(IpAddr::V6(address)) => format!("[{address}]:{port}"),
-            Some(address) => format!("{address}:{port}"),
-            None => format!("localhost:{port}"),
-        }
-    }
 }
 
 /// What ssh has to close. Shared, so that a port stops answering at once, and not only when the
@@ -245,7 +236,10 @@ pub fn open(
     }
 
     let forwarded = Arc::new(Forwarded {
-        argument: spec.argument(spec.server_port, &here.target(spec.local_port)),
+        argument: spec.argument(
+            spec.server_port,
+            &scan::target(here.address, spec.local_port),
+        ),
         cancelled: OnceLock::new(),
     });
     if let Err(text) = remote_forward(master, &forwarded.argument)? {

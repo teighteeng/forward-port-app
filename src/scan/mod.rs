@@ -207,6 +207,37 @@ pub fn listens_on(scan: &Scan, port: u16, address: IpAddr) -> Option<&ListeningP
     })
 }
 
+/// Whether something answers at the end of a tunnel to this address, and the row of the program
+/// there. Without an address the tunnel leads to `localhost`: that can be both of them, and only
+/// the machine itself knows which one comes first. So a row counts then only when it is the
+/// same in any case.
+pub fn behind(scan: &Scan, port: u16, address: Option<IpAddr>) -> (bool, Option<&ListeningPort>) {
+    let on = |address: IpAddr| listens_on(scan, port, address);
+    let (one, other) = match address {
+        Some(address) => (on(address), None),
+        None => (
+            on(Ipv4Addr::LOCALHOST.into()),
+            on(Ipv6Addr::LOCALHOST.into()),
+        ),
+    };
+    match (one, other) {
+        (Some(one), Some(other)) => (true, std::ptr::eq(one, other).then_some(one)),
+        (one, other) => {
+            let row = one.or(other);
+            (row.is_some(), row)
+        }
+    }
+}
+
+/// An address as ssh wants it in a `-L` or `-R`. Without one it is `localhost`.
+pub fn target(address: Option<IpAddr>, port: u16) -> String {
+    match address {
+        Some(IpAddr::V6(address)) => format!("[{address}]:{port}"),
+        Some(address) => format!("{address}:{port}"),
+        None => format!("localhost:{port}"),
+    }
+}
+
 /// Whether the scan has every row of this port, so that a missing one is not there. Rows that did
 /// not fit are cut off at the end.
 pub fn is_complete_for(scan: &Scan, port: u16) -> bool {
@@ -331,6 +362,8 @@ mod tests {
                 row(83, "other", &["192.0.2.1"]),
                 row(85, "exact", &["127.0.0.1"]),
                 row(85, "wide", &["0.0.0.0"]),
+                row(86, "four", &["127.0.0.1"]),
+                row(86, "only six", &["::1"]),
             ],
         );
         for (port, program, address) in [
@@ -352,7 +385,27 @@ mod tests {
         };
         let not_reached = ports.iter().filter(|row| row.not_reached);
         let names: Vec<_> = not_reached.filter_map(|row| row.program.clone()).collect();
-        assert_eq!(names, ["public".into(), "wide".into()]);
+        assert_eq!(names, ["public".into(), "wide".into(), "only six".into()]);
+        for (port, address, expected) in [
+            (81, None, (true, Some("all"))),
+            (82, None, (true, Some("six"))),
+            // Only on an address that `localhost` never is.
+            (83, None, (false, None)),
+            (83, Some("192.0.2.1"), (true, Some("other"))),
+            (84, None, (false, None)),
+            (85, None, (true, Some("exact"))),
+            // Nobody knows which one `localhost` is there.
+            (86, None, (true, None)),
+            (86, Some("127.0.0.1"), (true, Some("four"))),
+            (86, Some("::1"), (true, Some("only six"))),
+        ] {
+            let address = address.map(|address| address.parse().unwrap());
+            let (answers, row) = behind(&scan, port, address);
+            let program = row.map(|row| row.program.clone().unwrap());
+            let (expected_answer, expected_program) = expected;
+            assert_eq!(answers, expected_answer, "{port} {address:?}");
+            assert_eq!(program, expected_program.map(Label::new), "{port}");
+        }
         for (port, address, program) in [
             (80, "127.0.0.1", Some("private")),
             (80, "::1", None),

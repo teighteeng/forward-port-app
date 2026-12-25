@@ -1396,3 +1396,47 @@ fn a_program_that_ssh_does_not_reach_is_marked() {
     assert_eq!(here, [("::1".into(), true, true)]);
     assert!(rows(&state.local_scan, alone).iter().all(|row| !row.2));
 }
+
+/// Says "six" on `::1` of this port.
+fn six_only(port: u16) {
+    let listener = TcpListener::bind(("::1", port)).unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let _ = stream.and_then(|mut stream| stream.write_all(b"six"));
+        }
+    });
+}
+
+/// It is what the row of the tunnel says about the program, and not where a new tunnel to the
+/// same port would lead.
+#[test]
+fn a_forward_keeps_the_name_of_its_program_when_another_one_comes_before_it() {
+    let world = world("");
+    let mut client = client(&world);
+    let (known, unknown) = (server_port(), server_port());
+    [known, unknown].into_iter().for_each(six_only);
+    // Before the first scan, so ssh gets `localhost`. That can be both addresses.
+    let to_unknown = forward_to(&mut client, unknown);
+    scan_server(&mut client);
+    let to_known = forward_to(&mut client, known);
+    let mine = to_known.program.clone();
+    assert!(mine.is_some());
+    let shown = |client: &mut Raw, tunnel: &Tunnel| {
+        let tunnel = get(client.state.as_ref().unwrap(), &tunnel.id);
+        (tunnel.answering, tunnel.program.clone())
+    };
+    assert_eq!(
+        shown(&mut client, &to_unknown),
+        (Answering::Yes, mine.clone())
+    );
+
+    let _others = [known, unknown].map(|port| Program::start(&world, "other", port));
+    scan_server(&mut client);
+    assert_eq!(ask(to_known.local_port).as_deref(), Some("six"));
+    assert_eq!(shown(&mut client, &to_known), (Answering::Yes, mine));
+    assert_eq!(shown(&mut client, &to_unknown), (Answering::Yes, None));
+    // A new one leads to the other program.
+    let new = forward_to(&mut client, known);
+    assert_eq!(new.program, named("other"));
+    assert_eq!(ask(new.local_port).as_deref(), Some("other"));
+}

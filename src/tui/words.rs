@@ -573,10 +573,11 @@ pub fn program(name: Option<&Label>) -> &str {
     name.map_or("unknown", Label::as_str)
 }
 
-/// The line under the port list. `reached` is the program that has the port in its place.
-pub fn port(port: &ListeningPort, reached: Option<&ListeningPort>) -> String {
+/// The line under the port list. `reached` is the program that has the port in its place. A
+/// tunnel from before that can still lead here.
+pub fn port(port: &ListeningPort, reached: Option<&ListeningPort>, has_tunnel: bool) -> String {
     let number = port.port;
-    if port.not_reached {
+    if port.not_reached && !has_tunnel {
         let program = program(reached.and_then(|reached| reached.program.as_ref()));
         return format!("ssh reaches {program} on port {number}, not this one");
     }
