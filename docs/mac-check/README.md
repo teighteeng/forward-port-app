@@ -1,0 +1,59 @@
+# Try the menu bar app on the Mac, about 10 minutes
+
+A script builds the app, then tells you what to click and saves what it finds. This is the
+first time the app is compiled at all, so a failed build is a useful result too.
+
+This version shows sample hosts only and connects to nothing.
+
+## Before you start
+
+1. **Xcode** is installed, and you opened it once and accepted its questions.
+2. **Rust** is installed: `cargo --version` answers in Terminal.
+3. **A signing certificate** (free, optional). In Xcode: Settings, Accounts, add your Apple
+   Account, Manage Certificates, "+", Apple Development. With it, macOS should remember the
+   permissions you give the app. Without it the script still works and says "ad hoc".
+
+## Every try starts with the installer
+
+`bin/fwd-install-app` builds the app and puts a copy of the terminal program `fwd` in it, so
+both are the same build. The check below runs it for you. For any other try, run it yourself
+first, and do not start the app from Xcode.
+
+## Run it
+
+In Terminal, in the project folder:
+
+```
+macos/mac-check.sh
+```
+
+- The first build takes a few minutes. If macOS asks whether `codesign` may use a key, enter
+  your Mac password and choose Always Allow.
+- Then follow the lines that start with `>>`. Open the app with a double-click in Finder, as
+  the script says. An app opened from Terminal gets Terminal's settings, and the check would
+  prove nothing.
+- If something looks wrong, answer `n` and write what you saw.
+
+## What it checks
+
+| Check | Why |
+|---|---|
+| The app compiles and is signed | It was written on Linux, where only its spelling can be checked |
+| The icon shows, changes between its three states, and the window opens and closes | Same |
+| Which `PATH` and `SSH_AUTH_SOCK` the app gets | `PATH` lists the folders where programs are found, `SSH_AUTH_SOCK` leads to your SSH keys. The plan assumes a Mac app gets less than Terminal does |
+| A small helper (`sleep`) still runs after Quit | "Keep Running" needs the background program to outlive the app. The script stops this helper at the end |
+| The Rust tests, if you say yes | macOS has another version of ssh than the Linux machine |
+
+**Not checked yet: the Local Network permission** (macOS asks before an app may reach a
+server in your home). It needs a `fwd` that can connect, so it comes with a later task.
+
+## After it
+
+1. The result is a new file in this folder, `result-<date>.txt`. Open it and read it once:
+   your name, the Mac's name, addresses and your home folder are replaced in it.
+2. Copy all of its text and paste it into the "Forward Port App" session.
+
+The file stays on the Mac. Do not sync anything back.
+
+To remove the app: quit it and delete "Forward Port" from the Applications folder in your
+home folder.
