@@ -95,7 +95,9 @@ public struct HostDetail: Equatable, Sendable {
 
     /// What the user has set on this page.
     public struct Input: Equatable, Sendable {
-        public var side = Side.server
+        public var side = Side.server {
+            didSet { if side != oldValue { numberProblem = nil } }
+        }
         public var filter = ""
         public var showsSystemPorts = false
         public var form: PortForm? {
@@ -119,12 +121,24 @@ public struct HostDetail: Equatable, Sendable {
         public var localPort = "" {
             didSet { if localPort != oldValue { numberProblem = nil } }
         }
+        /// The same two on the side of this Mac. Apart, so that a number typed for a forward
+        /// never turns up where it would expose a port.
+        public var exposeLocalPort = "" {
+            didSet { if exposeLocalPort != oldValue { numberProblem = nil } }
+        }
+        public var exposeServerPort = "" {
+            didSet { if exposeServerPort != oldValue { numberProblem = nil } }
+        }
         public internal(set) var numberProblem: String?
         public var accepted: Set<ProgramChange> = []
 
         public init() {}
 
-        fileprivate var typesNumbers: Bool { !serverPort.isBlank || !localPort.isBlank }
+        fileprivate var typesNumbers: Bool {
+            let typed =
+                side == .server ? [serverPort, localPort] : [exposeLocalPort, exposeServerPort]
+            return typed.contains { !$0.isBlank }
+        }
     }
 
     /// `nil` when the host has left the list. `hasLoginWindow` counts only while the host waits
@@ -520,19 +534,13 @@ public struct HostDetail: Equatable, Sendable {
                     isServer
                     ? .byNumber(ByNumber(
                             host, problem: .noTool, sshText: [], hostsProblem: hostsProblem))
-                    : .message(
-                        Message(
-                            "Cannot scan this Mac", "The tool that lists open ports is missing."))
+                    : .byNumber(ByNumber(exposingTo: host, problem: .noTool, sshText: []))
             case .failed(let text):
                 body =
                     isServer
                     ? .byNumber(ByNumber(
                             host, problem: .failed, sshText: text, hostsProblem: hostsProblem))
-                    : .message(
-                        Message(
-                            "Cannot scan this Mac", "The tool that lists open ports failed.",
-                            sshText: text,
-                            [Choice("Try Again", .send(.scan(nil)))]))
+                    : .byNumber(ByNumber(exposingTo: host, problem: .failed, sshText: text))
             }
         }
 
@@ -671,7 +679,8 @@ extension StatusLine {
     }
 }
 
-/// Forwarding a port by its number, for a server that cannot be scanned.
+/// Forwarding a port by its number, for a server that cannot be scanned, and exposing one, for
+/// when this Mac cannot be.
 public struct ByNumber: Equatable, Sendable {
     enum Problem { case noTool, failed }
 
@@ -681,6 +690,10 @@ public struct ByNumber: Equatable, Sendable {
     public static let serverPort = "Port on the server"
     public static let localPort = "Port on this Mac"
     public static let forward = "Forward"
+    public static let expose = "Expose"
+    /// Then the port on this Mac comes first, and the fields are the `expose…` ones of the input.
+    public let isExpose: Bool
+    public var confirm: String { isExpose ? Self.expose : Self.forward }
     public let others: [Choice]
     public internal(set) var forwardIsDefault = false
 
@@ -691,6 +704,7 @@ public struct ByNumber: Equatable, Sendable {
     ) {
         self.host = host.id
         self.sshText = sshText
+        isExpose = false
         switch problem {
         case .noTool:
             title = "Cannot scan \(host.name)"
@@ -705,12 +719,25 @@ public struct ByNumber: Equatable, Sendable {
         }
     }
 
+    init(exposingTo host: RemoteHost, problem: Problem, sshText: [String]) {
+        self.host = host.id
+        self.sshText = sshText
+        isExpose = true
+        title = "Cannot scan this Mac"
+        let why = problem == .noTool ? "is missing" : "failed"
+        text =
+            "The tool that lists open ports \(why). Type the number of the port you want to expose "
+            + "to \(host.name). It is opened for the server only."
+        others = problem == .noTool ? [] : [Choice("Try Again", .send(.scan(nil)))]
+    }
+
     /// `nil` when one of the two is not a port number.
     public func action(serverPort: String, localPort: String) -> DaemonAction? {
         guard let server = PortForm.port(serverPort), let local = PortForm.port(localPort) else {
             return nil
         }
-        return .forward(host, serverPort: server, localPort: local)
+        guard isExpose else { return .forward(host, serverPort: server, localPort: local) }
+        return .expose(host, localPort: local, serverPort: server, openTo: .serverOnly)
     }
 }
 

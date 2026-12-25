@@ -241,6 +241,13 @@ struct TunnelWords {
             let open = "Port \(tunnel.serverPort) on \(host) may still be open to anyone."
             notice = [notice, open].compactMap { $0 }.joined(separator: " ")
         }
+        // Without a name it cannot be seen when another program takes the port over.
+        if tunnel.mayBeOpenToAnyone, tunnel.program == nil, tunnel.answering != .no {
+            let unseen =
+                "Forward Port cannot see which program uses port \(tunnel.localPort), so it would "
+                + "not notice another one."
+            notice = [notice, unseen].compactMap { $0 }.joined(separator: " ")
+        }
     }
 
     private static func closed(_ reason: ClosedReason, _ tunnel: Tunnel, host: String) -> String {

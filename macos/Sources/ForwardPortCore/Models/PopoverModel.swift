@@ -196,14 +196,17 @@ public struct PopoverModel: Equatable, Sendable {
     /// The same for the two fields of `ByNumber`.
     public mutating func forwardByNumber() -> [Effect] {
         guard case .byNumber(let numbers) = hostDetail?.body else { return [] }
-        guard
-            let action = numbers.action(serverPort: page.serverPort, localPort: page.localPort)
-        else {
+        let server = numbers.isExpose ? page.exposeServerPort : page.serverPort
+        let local = numbers.isExpose ? page.exposeLocalPort : page.localPort
+        guard let action = numbers.action(serverPort: server, localPort: local) else {
             page.numberProblem = PortForm.wrongPort
             return []
         }
-        page.serverPort = ""
-        page.localPort = ""
+        if numbers.isExpose {
+            (page.exposeServerPort, page.exposeLocalPort) = ("", "")
+        } else {
+            (page.serverPort, page.localPort) = ("", "")
+        }
         return perform(.send(action))
     }
 

@@ -32,9 +32,9 @@ start a tunnel. The app writes `hosts.json` in its state folder, `~/.local/state
 
 ## What does not work yet
 
-- **Exposing a port from the app:** it cannot list this Mac's ports yet, so "This Mac's Ports"
-  says that a tool is missing. `fwd expose` in Terminal exists, but has never run on a Mac and
-  is not part of this check.
+- **Listing this Mac's ports:** the app cannot do it yet, so "This Mac's Ports" says that a tool
+  is missing. You can start an expose there by typing the port. This has never run on a Mac and is
+  not part of this check.
 - **Logins with a question** (a password, a passphrase, a code, or a server that ssh does not
   know yet): the app can ask now, in a window of its own, but this has never run on a Mac. In
   the first check, click Cancel if such a window opens, and do not type a real password.
