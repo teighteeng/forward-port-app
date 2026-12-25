@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::link::{self, Job, Report, Reporter, Spec};
+use super::login::Login;
 use super::{Asker, Daemon, Event, log};
 use crate::proto::reply::Error;
 use crate::proto::state::{
@@ -18,18 +19,23 @@ use crate::proto::state::{
 use crate::proto::{ClientKind, ForeignText, HostId, Label, Outcome, TunnelId};
 use crate::scan::{self, local::free_port};
 use crate::ssh::master::{Failure, Master, close_all};
+use crate::ssh::{Askpass, environment};
 
 /// For the connections of a "stop all" or a "disconnect" to end before they are killed.
 const CLOSE_LIMIT: Duration = Duration::from_secs(2);
 
+const CANCELLED: Error = Error::LoginCancelled { timed_out: None };
+
 /// A connection, or the attempt to make one.
 pub struct Link {
     number: u64,
-    master: Arc<Master>,
+    pub master: Arc<Master>,
     jobs: Sender<Job>,
     connected: bool,
     /// Who waits for the connection.
-    askers: Vec<Asker>,
+    pub askers: Vec<Asker>,
+    /// Only while it logs in, and only when it may ask.
+    pub login: Option<Login>,
     scans: Scans,
 }
 
@@ -76,8 +82,8 @@ pub struct Run {
     /// The job to open it is on its way or done.
     sent: bool,
     /// Never open so far: if that fails, it leaves the list again.
-    new: bool,
-    open_askers: Vec<Asker>,
+    pub new: bool,
+    pub open_askers: Vec<Asker>,
     /// Not empty: it is being stopped.
     stop_askers: Vec<Asker>,
 }
@@ -104,7 +110,7 @@ fn shut(tunnel: &mut Tunnel, status: TunnelStatus) {
 }
 
 impl Daemon {
-    fn host(&mut self, id: &HostId) -> &mut Host {
+    pub fn host(&mut self, id: &HostId) -> &mut Host {
         let host = self.state.hosts.iter_mut().find(|host| host.id == *id);
         host.expect("a host with a connection or a tunnel stays in the list")
     }
@@ -117,9 +123,20 @@ impl Daemon {
         self.state.tunnels.iter_mut().find(|t| t.id == *id)
     }
 
-    fn remove_tunnel(&mut self, id: &TunnelId) {
+    pub fn remove_tunnel(&mut self, id: &TunnelId) {
         self.runs.remove(id);
         self.state.tunnels.retain(|tunnel| tunnel.id != *id);
+    }
+
+    pub fn shut_tunnel(&mut self, id: &TunnelId, status: TunnelStatus) {
+        if let Some(tunnel) = self.tunnel(id) {
+            shut(tunnel, status);
+        }
+    }
+
+    /// Whether this action waits for a tunnel to open.
+    pub fn opens_tunnel_for(&self, asker: &Asker) -> bool {
+        (self.runs.values()).any(|run| run.open_askers.contains(asker))
     }
 
     // Actions
@@ -130,12 +147,26 @@ impl Daemon {
         }
         match self.links.get_mut(&host_id) {
             Some(link) if link.connected => self.reply(asker, done()),
-            Some(link) => link.askers.push(asker),
-            None => self.start_link(&host_id, Connection::Connecting, vec![asker]),
+            Some(link) => match link.login_elsewhere(&asker.0) {
+                Some(error) => self.reply(asker, failed(error, ForeignText::default())),
+                None => link.askers.push(asker),
+            },
+            None => {
+                let who = Some(asker.clone());
+                self.start_link(&host_id, Connection::Connecting, vec![asker], who);
+            }
         }
     }
 
-    fn start_link(&mut self, host_id: &HostId, connection: Connection, askers: Vec<Asker>) {
+    /// `who` did something that needs the connection. If that is a client with a screen, ssh may
+    /// ask it questions.
+    fn start_link(
+        &mut self,
+        host_id: &HostId,
+        connection: Connection,
+        askers: Vec<Asker>,
+        who: Option<Asker>,
+    ) {
         self.read_hosts();
         if !self.is_listed(host_id) {
             // It has left the config, so ssh would take its name for an address.
@@ -148,7 +179,18 @@ impl Daemon {
             }
             return;
         }
-        let master = Master::new(&self.paths, &host_id.0);
+        let login = who.and_then(|who| self.new_login(host_id, who));
+        let master = match &login {
+            Some(login) => {
+                let askpass = Askpass {
+                    program: self.program.clone(),
+                    socket: self.paths.socket(),
+                    token: login.token.clone(),
+                };
+                Master::that_asks(&self.paths, &host_id.0, askpass)
+            }
+            None => Master::new(&self.paths, &host_id.0),
+        };
         let earlier = self.masters.of(&host_id.0);
         self.last_number += 1;
         let reporter = Reporter {
@@ -170,13 +212,37 @@ impl Daemon {
             jobs,
             connected: false,
             askers,
+            login,
             scans: Scans::default(),
         };
         self.links.insert(host_id.clone(), link);
         if let Some(error) = error {
             let failure = Failure::Failed(ConnectFailure::Other, ForeignText::new(&error));
-            self.not_connected(host_id, failure);
+            self.not_connected(host_id, failure, None);
         }
+    }
+
+    /// None for a command, which is never asked: then ssh fails where it would ask.
+    fn new_login(&mut self, host_id: &HostId, who: Asker) -> Option<Login> {
+        let client = self.clients.get(&who.0)?;
+        let kind = client.kind;
+        environment::use_client(client.environment.clone(), true);
+        if kind == ClientKind::Command {
+            return None;
+        }
+        let before = match self.host(host_id).connection {
+            Connection::NeedsLogin => Connection::NeedsLogin,
+            // Something in the shell may have been fixed since.
+            Connection::Failed { .. } => {
+                self.look_up_environment();
+                Connection::NotConnected
+            }
+            _ => Connection::NotConnected,
+        };
+        let token = environment::random_text().map_err(|e| {
+            log(&format!("no random numbers, so nobody can be asked: {e}"));
+        });
+        Some(Login::new(token.ok()?, who, kind, before))
     }
 
     /// Its tunnels go too, also the ones that only waited to be started again.
@@ -187,7 +253,7 @@ impl Daemon {
                 return self.reply(asker, failed(Error::NotFound, ForeignText::default()));
             }
             closing.extend(self.masters.of(&id.0));
-            let cancelled = failed(Error::LoginCancelled, ForeignText::default());
+            let cancelled = failed(CANCELLED, ForeignText::default());
             self.end_link(&id, Connection::NotConnected, &cancelled);
             self.state.tunnels.retain(|tunnel| tunnel.host_id != id);
         }
@@ -218,6 +284,9 @@ impl Daemon {
         }
         if server_port == 0 || local_port == 0 {
             return self.reply(asker, refuse(Error::NotPossible));
+        }
+        if let Some(error) = self.login_elsewhere(&host_id, &asker.0) {
+            return self.reply(asker, refuse(error));
         }
         if let Some(reason) = self.used_by_tunnel(local_port) {
             let error = Error::Refused {
@@ -252,9 +321,12 @@ impl Daemon {
         let Some(tunnel) = self.tunnel(&id) else {
             return self.reply(asker, refuse(Error::NotFound));
         };
-        let local_port = tunnel.local_port;
+        let (local_port, host_id) = (tunnel.local_port, tunnel.host_id.clone());
         if self.runs.contains_key(&id) {
             return self.reply(asker, refuse(Error::NotPossible));
+        }
+        if let Some(error) = self.login_elsewhere(&host_id, &asker.0) {
+            return self.reply(asker, refuse(error));
         }
         if let Some(reason) = self.used_by_tunnel(local_port) {
             let error = Error::Refused {
@@ -284,14 +356,14 @@ impl Daemon {
             spec,
             sent: false,
             new,
-            open_askers: vec![asker],
+            open_askers: vec![asker.clone()],
             stop_askers: vec![],
         };
         self.runs.insert(id, run);
         match self.links.get(&host_id) {
             Some(link) if link.connected => self.send_waiting_tunnels(&host_id),
             Some(_) => {}
-            None => self.start_link(&host_id, Connection::Connecting, vec![]),
+            None => self.start_link(&host_id, Connection::Connecting, vec![], Some(asker)),
         }
     }
 
@@ -318,11 +390,12 @@ impl Daemon {
             self.remove_tunnel(&id);
             return self.reply(asker, done());
         };
-        let cancelled = failed(Error::LoginCancelled, ForeignText::default());
+        let cancelled = failed(CANCELLED, ForeignText::default());
         let open_askers = std::mem::take(&mut run.open_askers);
         reply_all(&mut self.replies, open_askers, &cancelled);
         if !run.sent {
             self.remove_tunnel(&id);
+            self.cancel_login_without_action(&host_id);
             return self.reply(asker, done());
         }
         let first = run.stop_askers.is_empty();
@@ -495,7 +568,13 @@ impl Daemon {
         }
         match report {
             Report::Connected { response_ms } => self.connected(id, response_ms),
-            Report::NotConnected(failure) => self.not_connected(id, failure),
+            Report::Way(way) => {
+                let login = self.links.get_mut(id).and_then(|link| link.login.as_mut());
+                if let Some(login) = login {
+                    login.way = way;
+                }
+            }
+            Report::NotConnected { failure, changed } => self.not_connected(id, failure, changed),
             Report::Dropped => {
                 log("a connection dropped");
                 let error = Error::NotConnected {
@@ -531,12 +610,17 @@ impl Daemon {
 
     fn connected(&mut self, id: &HostId, response_ms: u32) {
         log("connected");
-        self.host(id).connection = Connection::Connected { response_ms };
+        let host = self.host(id);
+        host.connection = Connection::Connected { response_ms };
+        host.touch_key = None;
         self.is_reached(id);
         let Some(link) = self.links.get_mut(id) else {
             return;
         };
         link.connected = true;
+        if let Some(login) = link.login.take() {
+            login.done();
+        }
         let askers = std::mem::take(&mut link.askers);
         reply_all(&mut self.replies, askers, &done());
         self.send_waiting_tunnels(id);
@@ -556,20 +640,31 @@ impl Daemon {
         }
     }
 
-    fn not_connected(&mut self, id: &HostId, failure: Failure) {
+    /// `changed` says more when the key of the host is not the saved one.
+    fn not_connected(&mut self, id: &HostId, failure: Failure, changed: Option<Connection>) {
+        let login = self.links.get(id).and_then(|link| link.login.as_ref());
+        let before = login.map(|login| login.before.clone());
+        if let (Failure::NeedsLogin(_), Some(who)) = (&failure, self.waiting_screen(id)) {
+            // It was started without questions, by a command for example, but somebody who can
+            // answer them waits for it now.
+            log("not connected: again, with questions");
+            let askers = self.links.remove(id).map(|link| link.askers);
+            self.host(id).connection = Connection::NeedsLogin;
+            let connection = Connection::Connecting;
+            return self.start_link(id, connection, askers.unwrap_or_default(), Some(who));
+        }
         let (connection, error, ssh_text) = match failure {
-            // Whoever closed it has already ended the link, so this is never seen.
             Failure::Cancelled => (
-                Connection::NotConnected,
-                Error::LoginCancelled,
+                before.unwrap_or(Connection::NotConnected),
+                CANCELLED,
                 ForeignText::default(),
             ),
             Failure::NeedsLogin(text) => (Connection::NeedsLogin, Error::NeedsLogin, text),
             Failure::Failed(reason, ssh_text) => (
-                Connection::Failed {
+                changed.unwrap_or_else(|| Connection::Failed {
                     reason,
                     ssh_text: ssh_text.clone(),
-                },
+                }),
                 Error::NotConnected { reason },
                 ssh_text,
             ),
@@ -581,13 +676,31 @@ impl Daemon {
         self.end_link(id, connection, &failed(error, ssh_text));
     }
 
+    /// Somebody with a screen whose action waits for a connection that must not ask.
+    fn waiting_screen(&self, id: &HostId) -> Option<Asker> {
+        let link = self.links.get(id).filter(|link| link.login.is_none())?;
+        let tunnels = self.tunnels_that_run(id).into_iter();
+        let openers = tunnels.filter_map(|id| self.runs.get(&id));
+        let askers = (link.askers.iter()).chain(openers.flat_map(|run| &run.open_askers));
+        let has_screen = |asker: &&Asker| {
+            let client = self.clients.get(&asker.0);
+            client.is_some_and(|client| client.kind != ClientKind::Command)
+        };
+        askers.into_iter().find(has_screen).cloned()
+    }
+
     /// The connection is gone or as good as closed. Everybody who waited for something from it
     /// gets the outcome.
-    fn end_link(&mut self, id: &HostId, connection: Connection, outcome: &Outcome) {
+    pub fn end_link(&mut self, id: &HostId, connection: Connection, outcome: &Outcome) {
         let host = self.host(id);
         host.connection = connection;
         host.scan = Scan::NotScanned;
+        host.touch_key = None;
         if let Some(link) = self.links.remove(id) {
+            // Before its questions are dropped: see `Helper`.
+            if link.login.is_some() {
+                link.master.begin_close();
+            }
             // Also the ones that only asked for a scan.
             for askers in [link.askers, link.scans.askers, link.scans.next] {
                 reply_all(&mut self.replies, askers, outcome);
@@ -639,10 +752,10 @@ impl Daemon {
             attempt: 1,
             cause: DropCause::ConnectionLost,
         };
-        self.start_link(id, connection, askers);
+        self.start_link(id, connection, askers, None);
     }
 
-    fn tunnels_that_run(&self, id: &HostId) -> Vec<TunnelId> {
+    pub fn tunnels_that_run(&self, id: &HostId) -> Vec<TunnelId> {
         let tunnels = self.state.tunnels.iter();
         tunnels
             .filter(|tunnel| tunnel.host_id == *id && self.runs.contains_key(&tunnel.id))

@@ -77,6 +77,10 @@ pub struct Host {
     pub target: Option<Target>,
     pub reach: Reach,
     pub connection: Connection,
+    /// ssh waits until somebody touches this security key, named by its type and fingerprint.
+    /// Only a notice: there is nothing to answer, and it goes away by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub touch_key: Option<Label>,
     /// The programs listening on the server, without the ports of our own exposes.
     pub scan: Scan,
 }
@@ -148,6 +152,9 @@ pub enum Connection {
         fingerprint: Label,
         /// Removes the saved key. Ready to paste into a shell, quotes included.
         remove_command: Label,
+        /// The jump host whose key it is. Missing when it is the key of the host itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        jump_host: Option<Label>,
     },
 }
 

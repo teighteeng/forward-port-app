@@ -79,7 +79,15 @@ impl Session {
             }
             Error::NotConnected { reason } => not_connected(*reason).to_string(),
             Error::Refused { reason, .. } => self.refused(reason),
-            Error::LoginCancelled => "cancelled: the connection was closed meanwhile".into(),
+            Error::LoginElsewhere { client, .. } => {
+                let place = match client {
+                    ClientKind::Tui => "the terminal screen",
+                    ClientKind::MenuBar => "the menu bar app",
+                    ClientKind::Command => "another command",
+                };
+                format!("a login to this host is open in {place}, finish it there first")
+            }
+            Error::LoginCancelled { .. } => "cancelled: the connection was closed meanwhile".into(),
             Error::NotFound => "it is not there any more".into(),
             Error::NotPossible => "that is not possible now".into(),
             _ => "it did not work".into(),

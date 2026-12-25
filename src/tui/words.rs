@@ -366,7 +366,7 @@ pub fn hosts_file(problem: HostsFileProblem) -> String {
 
 // One host
 
-/// Goes away with the login prompts (plan, task 7).
+/// Goes away with the login windows (plan, task 13).
 const CANNOT_ASK_YET: &str = "This version of Forward Port cannot ask you yet. It can connect \
                               when ssh in a terminal logs in to this host without a question.";
 
@@ -440,8 +440,18 @@ pub fn connection(host: &Host, stopped: usize, client: Option<&ClientId>) -> Opt
             },
             ..failed(host, *reason)
         },
-        Connection::HostKeyChanged { .. } => failed(host, ConnectFailure::HostKeyChanged),
+        Connection::HostKeyChanged { jump_host, .. } => {
+            key_changed(jump_host.as_ref().unwrap_or(&host.name))
+        }
     })
+}
+
+fn key_changed(host: &Label) -> Message {
+    message(
+        format!("The host key of {} changed", label(host)),
+        "Forward Port did not connect. The server may have been reinstalled, or someone may be \
+         intercepting the connection. Ask the person who runs the server.",
+    )
 }
 
 fn failed(host: &Host, reason: ConnectFailure) -> Message {
@@ -481,11 +491,7 @@ fn failed(host: &Host, reason: ConnectFailure) -> Message {
                 target.map_or_else(|| "this user".into(), |target| label(&target.user))
             ),
         ),
-        ConnectFailure::HostKeyChanged => message(
-            format!("The host key of {name} changed"),
-            "Forward Port did not connect. The server may have been reinstalled, or someone may \
-             be intercepting the connection. Ask the person who runs the server.",
-        ),
+        ConnectFailure::HostKeyChanged => key_changed(&host.name),
         ConnectFailure::Other => message(
             format!("Cannot connect to {name}"),
             "ssh ended before the login was done.",
@@ -963,7 +969,10 @@ pub fn failure(
             };
             cannot_ask(&host)
         }
-        Error::NotConnected { .. } | Error::LoginCancelled => return None,
+        Error::LoginCancelled {
+            timed_out: Some(true),
+        } => "The login took almost 2 minutes, and then a server ends it. Try again.".into(),
+        Error::NotConnected { .. } | Error::LoginCancelled { .. } => return None,
         Error::LoginElsewhere { client, .. } => format!(
             "A login to this host is already open in {}.",
             match client {

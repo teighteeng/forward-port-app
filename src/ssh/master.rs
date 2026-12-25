@@ -12,12 +12,15 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::Askpass;
 use super::run::{Output, RunError, run};
+use super::way::{self, Way};
 use crate::paths::Paths;
 use crate::proto::ForeignText;
 use crate::proto::state::ConnectFailure;
 
-/// From the start of ssh to a login. Long enough to confirm a key in the window of a key agent.
+/// From the start of ssh to a login, or from the last answer of the user. Long enough to confirm a
+/// key in the window of a key agent.
 const CONNECT_LIMIT: Duration = Duration::from_secs(30);
 
 /// For an answer of the master itself, which does not need the server.
@@ -30,9 +33,8 @@ const END_LIMIT: Duration = Duration::from_secs(2);
 const KILL_LIMIT: Duration = Duration::from_secs(1);
 
 /// The user's config can set all of these; it must not push the master into the background,
-/// open its own tunnels, or hide why a login failed. `BatchMode` makes ssh fail where it would
-/// ask.
-const OPTIONS: [&str; 11] = [
+/// open its own tunnels, or hide why a login failed.
+const OPTIONS: [&str; 10] = [
     "ControlMaster=yes",
     "ControlPersist=no",
     "ForkAfterAuthentication=no",
@@ -42,7 +44,6 @@ const OPTIONS: [&str; 11] = [
     "ForwardX11=no",
     "ServerAliveInterval=15",
     "ServerAliveCountMax=3",
-    "BatchMode=yes",
     "LogLevel=INFO",
 ];
 
@@ -65,6 +66,8 @@ impl Failure {
 pub struct Master {
     paths: Paths,
     host: String,
+    /// Else it fails where it would ask.
+    askpass: Option<Askpass>,
     socket: PathBuf,
     log: PathBuf,
     process: Mutex<Process>,
@@ -77,6 +80,10 @@ struct Process {
     ready: bool,
     /// Somebody asked for the end.
     closing: bool,
+    /// It has ended without being asked. What it started may still have to go.
+    died: bool,
+    /// Since when the time for the login counts. None while a question is open.
+    counts_since: Option<Instant>,
 }
 
 enum Phase {
@@ -90,16 +97,28 @@ enum Phase {
 impl Master {
     /// The host is a name from the SSH config. Nothing starts yet.
     pub fn new(paths: &Paths, host: &str) -> Arc<Self> {
+        Self::make(paths, host, None)
+    }
+
+    /// One that can ask the user something.
+    pub fn that_asks(paths: &Paths, host: &str, askpass: Askpass) -> Arc<Self> {
+        Self::make(paths, host, Some(askpass))
+    }
+
+    fn make(paths: &Paths, host: &str, askpass: Option<Askpass>) -> Arc<Self> {
         let id = short_hash(host);
         Arc::new(Self {
             paths: paths.clone(),
             host: host.to_string(),
+            askpass,
             socket: paths.state_dir.join("s").join(&id),
             log: paths.state_dir.join("log").join(format!("ssh-{id}.log")),
             process: Mutex::new(Process {
                 phase: Phase::NotStarted,
                 ready: false,
                 closing: false,
+                died: false,
+                counts_since: None,
             }),
             changed: Condvar::new(),
         })
@@ -113,19 +132,37 @@ impl Master {
         }
     }
 
+    /// Which ssh programs log in on the way to the host.
+    pub fn way(&self) -> Way {
+        way::read(|| super::command(&self.paths), &self.host)
+    }
+
+    pub fn asks(&self) -> bool {
+        self.askpass.is_some()
+    }
+
+    /// The time for the login stops while a question is open, and starts again after it.
+    pub fn stop_the_clock(&self, stopped: bool) {
+        self.lock().counts_since = (!stopped).then(Instant::now);
+    }
+
     /// Returns when the login is done. `on_drop` runs when the connection ends after that
-    /// without [`Master::close`].
-    pub fn start(self: &Arc<Self>, on_drop: impl FnOnce() + Send + 'static) -> Result<(), Failure> {
-        let deadline = Instant::now() + CONNECT_LIMIT;
+    /// without [`Master::close`]. The options come on top of [`OPTIONS`].
+    pub fn start(
+        self: &Arc<Self>,
+        options: &[String],
+        on_drop: impl FnOnce() + Send + 'static,
+    ) -> Result<(), Failure> {
         {
             let mut process = self.lock();
             if process.closing {
                 return Err(Failure::Cancelled);
             }
             process.phase = Phase::Preparing;
+            process.counts_since = Some(Instant::now());
         }
         let cleared = self.clear_the_place().map_err(Failure::other);
-        if let Err(failure) = cleared.and_then(|()| self.spawn(on_drop)) {
+        if let Err(failure) = cleared.and_then(|()| self.spawn(options, on_drop)) {
             self.reap();
             return Err(failure);
         }
@@ -143,7 +180,7 @@ impl Master {
                 process.ready = true;
                 return Ok(());
             }
-            if Instant::now() > deadline {
+            if (process.counts_since).is_some_and(|since| since.elapsed() > CONNECT_LIMIT) {
                 drop(process);
                 self.close();
                 return Err(match self.why() {
@@ -184,7 +221,11 @@ impl Master {
         Ok(())
     }
 
-    fn spawn(self: &Arc<Self>, on_drop: impl FnOnce() + Send + 'static) -> Result<(), Failure> {
+    fn spawn(
+        self: &Arc<Self>,
+        options: &[String],
+        on_drop: impl FnOnce() + Send + 'static,
+    ) -> Result<(), Failure> {
         let log = fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -192,10 +233,15 @@ impl Master {
             .open(&self.log)
             .and_then(|log| log.set_len(0).map(|()| log))
             .map_err(Failure::other)?;
-        let mut command = super::command(&self.paths).map_err(Failure::other)?;
+        let command = match &self.askpass {
+            Some(askpass) => super::login_command(&self.paths, askpass),
+            None => super::command(&self.paths),
+        };
+        let mut command = command.map_err(Failure::other)?;
         command.args(["-N", "-T", "-S"]);
         command.arg(super::socket_argument(&self.socket));
-        OPTIONS.iter().for_each(|option| {
+        let options = options.iter().map(String::as_str);
+        OPTIONS.into_iter().chain(options).for_each(|option| {
             command.args(["-o", option]);
         });
         // The log and stderr are the same file: the ssh of a jump host writes to stderr.
@@ -217,7 +263,7 @@ impl Master {
         let watcher = thread::Builder::new().spawn(move || master.watch(pid, on_drop));
         if let Err(e) = watcher {
             // Nobody would notice its end.
-            self.signal(libc::SIGKILL);
+            self.kill();
             return Err(Failure::other(e));
         }
         Ok(())
@@ -227,7 +273,14 @@ impl Master {
     /// belong to another process yet.
     fn watch(&self, pid: u32, on_drop: impl FnOnce()) {
         wait_without_reaping(pid);
-        self.signal(libc::SIGTERM);
+        {
+            // Before the rest is killed: the end of a helper makes the daemon close the login,
+            // which must not count as the reason then.
+            let mut process = self.lock();
+            process.died = !process.closing;
+        }
+        // The ssh for a jump host can still be there, with a question open.
+        self.end_group();
         self.reap();
         let process = self.lock();
         let dropped = process.ready && !process.closing;
@@ -255,16 +308,36 @@ impl Master {
         }
     }
 
-    /// Asks it to end and does not wait. It will not start any more if it has not yet.
+    /// During a login, an ssh that loses its question sends an empty password, up to three
+    /// times, and servers block an address for that. So none of them may run on when the first
+    /// one, or a helper, is gone: they are all stopped before they are all killed.
+    fn kill(&self) {
+        self.signal(libc::SIGSTOP);
+        self.signal(libc::SIGKILL);
+    }
+
+    fn end_group(&self) {
+        let ready = self.lock().ready;
+        match ready {
+            true => self.signal(libc::SIGTERM),
+            false => self.kill(),
+        }
+    }
+
+    /// Asks it to end, or kills it during a login, and does not wait. It will not start any more
+    /// if it has not yet. After this returns, a login sends nothing more to a server.
     pub fn begin_close(&self) {
         let mut process = self.lock();
-        process.closing = true;
-        if matches!(process.phase, Phase::NotStarted) {
-            process.phase = Phase::Ended;
+        match process.phase {
+            Phase::Ended => return,
+            Phase::NotStarted => process.phase = Phase::Ended,
+            Phase::Preparing | Phase::Running(_) => {}
         }
+        // Why it ended counts, not that it would have been closed.
+        process.closing |= !process.died;
         self.changed.notify_all();
         drop(process);
-        self.signal(libc::SIGTERM);
+        self.end_group();
     }
 
     /// When this returns, the process is gone and its ports are closed.
@@ -313,12 +386,26 @@ impl Master {
         started.elapsed() / 2
     }
 
-    /// From what ssh wrote.
-    fn why(&self) -> Failure {
+    /// What ssh wrote. Only the end: a server can send a banner of any length.
+    pub fn text(&self) -> String {
         let text = fs::read(&self.log).unwrap_or_default();
-        // Only the end: a server can send a banner of any length.
         let end = &text[text.len().saturating_sub(64 * 1024)..];
-        why(&String::from_utf8_lossy(end))
+        String::from_utf8_lossy(end).into_owned()
+    }
+
+    fn why(&self) -> Failure {
+        let text = self.text();
+        match why(&text) {
+            // The user was there for every question, so it is not for lack of an answer.
+            Failure::NeedsLogin(foreign) if self.asks() => {
+                let reason = match is_about_host_key(&text) {
+                    true => ConnectFailure::Other,
+                    false => ConnectFailure::LoginRefused,
+                };
+                Failure::Failed(reason, foreign)
+            }
+            failure => failure,
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Process> {
@@ -326,11 +413,21 @@ impl Master {
     }
 }
 
+const BAD_HOST_KEY: &str = "Host key verification failed";
+
+/// Whether the last word is that the host key is not trusted, and not that the login failed.
+fn is_about_host_key(text: &str) -> bool {
+    let refused = ["Permission denied (", "Too many authentication failures"];
+    let last = (text.lines().rev()).find(|line| {
+        line.contains(BAD_HOST_KEY) || refused.iter().any(|words| line.contains(words))
+    });
+    last.is_some_and(|line| line.contains(BAD_HOST_KEY))
+}
+
 /// The last line that says something known counts: what comes after it only repeats that the
 /// connection is closed, and what comes before it can be a server's banner.
 fn why(text: &str) -> Failure {
     use ConnectFailure::*;
-    const BAD_HOST_KEY: &str = "Host key verification failed";
     let known = [
         ("Permission denied (", None),
         ("Too many authentication failures", None),
@@ -365,7 +462,7 @@ pub fn close_all<M: AsRef<Master>>(masters: &[M], limit: Duration) {
     let late: Vec<_> = (masters.iter())
         .filter(|m| !m.as_ref().wait_ended(deadline))
         .collect();
-    (late.iter()).for_each(|m| m.as_ref().signal(libc::SIGKILL));
+    (late.iter()).for_each(|m| m.as_ref().kill());
     let deadline = Instant::now() + KILL_LIMIT;
     late.iter().for_each(|m| {
         m.as_ref().wait_ended(deadline);

@@ -274,14 +274,20 @@ real_server() {
   printf 'It should have a web page on a port from 1024 up. The app logs in with your key and runs one\n'
   printf 'small command there, which lists the open ports. It changes nothing on the server.\n'
   printf 'This file never gets its name or its port: do not type them here.\n'
+  printf 'If a window asks for a password or anything else, click Cancel there: this first check needs no password.\n'
   wait_enter "Click the menu bar icon, then that host, then Connect. If macOS asks now whether Forward Port may find devices on your local network, click Allow."
   pick "Did macOS ask about devices on your local network just now?" "No, it did not ask" \
     "Yes, and I clicked Allow" "Yes, and I clicked Don't Allow"
   ask_plain "Is that server in the same network as this Mac, for example at home?"
+  # The daemon starts the login shell with its profile, so macOS may ask in Forward Port's name.
+  pick "Did macOS ask anything else, for example about a folder?" "No" \
+    "Yes, about a folder" "Yes, about something else"
   if ! ask_plain "Does the top right of the page say \"Connected\"? (If it says \"Unreachable\", click Try Again once first.)"; then
     pick "What does it say there?" "Needs login" "Unreachable" "Cannot connect" "Blocked" \
-      "Connecting, for more than half a minute" "Something else"
+      "Connecting, for more than half a minute" "A window asked for a password or something else" \
+      "Something else"
     [ "$picked" -ne 5 ] || printf '\nClick Cancel on that page.\n'
+    [ "$picked" -ne 6 ] || printf '\nClick Cancel in that window.\n'
     return 1
   fi
   pick "What is below \"Server Ports\"?" "A list of ports" \

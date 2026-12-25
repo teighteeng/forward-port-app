@@ -204,7 +204,7 @@ impl Reader<'_> {
             rest = &rest[place..];
             if let Some(after) = rest.strip_prefix("${") {
                 let (name, after) = after.split_once('}')?;
-                text.push_str(&std::env::var(name).ok()?);
+                text.push_str(&super::environment::variable(name)?);
                 rest = after;
             } else if let Some(after) = rest.strip_prefix('%') {
                 let letter = after.chars().next()?;

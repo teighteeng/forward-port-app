@@ -22,6 +22,21 @@ pub struct Settings {
     /// A `%` in them is doubled.
     pub identity_files: Vec<String>,
     pub identities_only: bool,
+    /// The name of the host's key in the known hosts, in place of its address.
+    pub host_key_alias: Option<String>,
+    /// Several files with a space in between, as ssh prints them.
+    pub user_known_hosts: String,
+    pub global_known_hosts: String,
+    /// As in `ConnectTimeout`.
+    pub connect_timeout: String,
+}
+
+/// One host of `ProxyJump`. What is left out there comes from the host's own settings.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Jump<'a> {
+    pub name: &'a str,
+    pub user: Option<&'a str>,
+    pub port: Option<u16>,
 }
 
 /// `command` is from [`super::command`]. The error is what ssh wrote.
@@ -53,6 +68,10 @@ fn parse(text: &str) -> Option<Settings> {
         has_proxy_command: one("proxycommand").is_some(),
         identity_files: all("identityfile").collect(),
         identities_only: one("identitiesonly").is_some_and(|value| value == "yes"),
+        host_key_alias: one("hostkeyalias"),
+        user_known_hosts: one("userknownhostsfile").unwrap_or_default(),
+        global_known_hosts: one("globalknownhostsfile").unwrap_or_default(),
+        connect_timeout: one("connecttimeout").unwrap_or_else(|| "none".into()),
     })
 }
 
@@ -64,15 +83,40 @@ impl Settings {
 
     /// The hosts of `ProxyJump`, without user and port.
     pub fn jump_names(&self) -> impl Iterator<Item = &str> {
+        self.jumps().map(|jump| jump.name)
+    }
+
+    /// The hosts of `ProxyJump` in the order of the way.
+    pub fn jumps(&self) -> impl DoubleEndedIterator<Item = Jump<'_>> {
         let jumps = self.jump_host.iter().flat_map(|hosts| hosts.split(','));
         jumps.map(|jump| {
             let jump = jump.strip_prefix("ssh://").unwrap_or(jump);
-            let host = jump.rsplit_once('@').map_or(jump, |(_, host)| host);
-            match host.strip_prefix('[') {
-                Some(address) => address.split(']').next().unwrap_or(address),
-                None => host.split(':').next().unwrap_or(host),
-            }
+            let (user, host) = match jump.rsplit_once('@') {
+                Some((user, host)) => (Some(user), host),
+                None => (None, jump),
+            };
+            let (name, port) = match host.strip_prefix('[') {
+                Some(address) => address.split_once(']').unwrap_or((address, "")),
+                None => host.split_at(host.find(':').unwrap_or(host.len())),
+            };
+            let port = port.strip_prefix(':').and_then(|port| port.parse().ok());
+            Jump { name, user, port }
         })
+    }
+
+    /// The name of the host's key in the known hosts, and in ssh's questions and errors.
+    pub fn key_name(&self) -> String {
+        match (&self.host_key_alias, self.port) {
+            (Some(alias), _) => alias.clone(),
+            (None, 22) => self.address.to_lowercase(),
+            (None, port) => format!("[{}]:{port}", self.address.to_lowercase()),
+        }
+    }
+
+    /// The host in ssh's questions about the user.
+    pub fn login_name(&self) -> String {
+        let alias = self.host_key_alias.clone();
+        alias.unwrap_or_else(|| self.address.to_lowercase())
     }
 
     pub fn target(&self) -> Target {
@@ -102,6 +146,16 @@ mod tests {
         assert!(!through.is_direct());
         let names: Vec<_> = through.jump_names().collect();
         assert_eq!(names, ["a", "b", "::1", "c"]);
+        let ways: Vec<_> = through.jumps().map(|jump| (jump.user, jump.port)).collect();
+        let expected = [(Some("me"), Some(22)), (None, None), (None, Some(22))];
+        assert_eq!(ways, [&expected[..], &[(None, None)]].concat());
+        assert_eq!(settings.key_name(), "[192.0.2.1]:2222");
+        assert_eq!(settings.login_name(), "192.0.2.1");
+        let alias = parse(&format!("{text}hostkeyalias box")).unwrap();
+        assert_eq!(
+            (alias.key_name(), alias.login_name()),
+            ("box".into(), "box".into())
+        );
         assert!(
             !parse(&format!("{text}proxycommand nc"))
                 .unwrap()

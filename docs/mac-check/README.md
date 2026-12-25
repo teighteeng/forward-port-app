@@ -34,9 +34,9 @@ start a tunnel. The app writes `hosts.json` in its state folder, `~/.local/state
 
 - **Exposing** a port of this Mac on a server, and the list "This Mac's Ports": it says that a
   tool is missing.
-- **Logins with a question:** a password, a passphrase, a code, or a server that ssh does not
-  know yet. The host then says "Needs login". "Try Again" helps only after ssh in Terminal logs in
-  to that host without a question.
+- **Logins with a question** (a password, a passphrase, a code, or a server that ssh does not
+  know yet): the app can ask now, in a window of its own, but this has never run on a Mac. In
+  the first check, click Cancel if such a window opens, and do not type a real password.
 - **Changing a setting**, except "Open Forward Port at login", which works already.
 - **Saving a tunnel**, starting it at login, and connecting again after sleep or a lost network.
 

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use app::proto::action::Action;
 use app::proto::reply::{Error, Field, ValueProblem};
 use app::proto::state::*;
-use app::proto::{ClientKind, HostId, Outcome, State};
+use app::proto::{ClientKind, DaemonMessage, HostId, Outcome, State};
 
 use crate::client::{Raw, is_done, signal, wait_until};
 use crate::rig::{HOST, Rig, StateDir, user, write_ssh_config};
@@ -478,7 +478,15 @@ Host about
     // The same one twice at once: only one of them gets the name.
     client.start("b1", web());
     client.start("b2", web());
-    let outcomes = [client.wait_for("b1"), client.wait_for("b2")];
+    // Each is tried out by itself, so either can be the first to end.
+    let mut outcomes = vec![];
+    while outcomes.len() < 2 {
+        match client.read() {
+            Some(DaemonMessage::Reply { outcome, .. }) => outcomes.push(outcome),
+            Some(DaemonMessage::State(_)) => {}
+            other => panic!("{other:?}"),
+        }
+    }
     assert_eq!(
         outcomes.iter().filter(|outcome| is_done(outcome)).count(),
         1
