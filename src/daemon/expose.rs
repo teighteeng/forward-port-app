@@ -22,7 +22,7 @@ use crate::proto::state::{
     WhoCanConnect,
 };
 use crate::proto::{ForeignText, HostId, Label, Outcome, TunnelId};
-use crate::scan::{addresses, who_still_can};
+use crate::scan::{addresses, is_complete_for, who_still_can};
 use crate::ssh::master::Master;
 
 /// What the daemon remembers of an expose while it runs.
@@ -65,6 +65,14 @@ impl Watch {
         let master = master.clone();
         // Without this thread, it only takes longer.
         let _ = thread::Builder::new().spawn(move || forwarded.cancel(&master));
+    }
+
+    /// For a port that the scan right after it opened did not show. One that is cut off can have
+    /// only the row of another program with the same port, which would then count as ours.
+    fn find_ours(&mut self, scan: &Scan, server_port: u16) {
+        if self.ours.is_empty() && is_complete_for(scan, server_port) {
+            self.ours = addresses(scan, server_port);
+        }
     }
 
     /// Whether a scan can say something about the open port.
@@ -330,10 +338,7 @@ impl Daemon {
             }
             // The last scan counts and no earlier one, also when it could not tell.
             if tunnel.status == TunnelStatus::Open && watch.counts(started) {
-                if watch.ours.is_empty() {
-                    // The scan after opening showed nothing, so this one has to tell.
-                    watch.ours = addresses(scan, tunnel.server_port);
-                }
+                watch.find_ours(scan, tunnel.server_port);
                 set_who(tunnel, who_still_can(scan, tunnel.server_port, &watch.ours));
             }
             if who(tunnel) != Some(WhoCanConnect::Nobody) {
@@ -414,4 +419,44 @@ impl Daemon {
 fn watch_of<'a>(runs: &'a mut super::hosts::Runs, id: &TunnelId) -> Option<&'a mut Watch> {
     runs.get_mut(id)
         .and_then(|run: &mut Run| run.watch.as_mut())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::state::ListeningPort;
+
+    #[test]
+    fn a_scan_that_is_cut_off_never_says_which_address_is_ours() {
+        let row = |program: &str, address: &str| ListeningPort {
+            port: 3000,
+            addresses: vec![address.into()],
+            program: Some(program.into()),
+            usually: None,
+            system: false,
+        };
+        let full = Scan::done(0, vec![row("nginx", "127.0.0.1"), row("sshd", "::")]);
+        let mut cut = full.clone();
+        let Scan::Done {
+            ports,
+            ports_left_out,
+            ..
+        } = &mut cut
+        else {
+            panic!("not done");
+        };
+        ports.truncate(1);
+        *ports_left_out = 1;
+
+        let mut watch = Watch::default();
+        watch.find_ours(&cut, 3000);
+        assert!(watch.ours.is_empty());
+        let who = |scan, watch: &Watch| who_still_can(scan, 3000, &watch.ours);
+        assert_eq!(who(&cut, &watch), WhoCanConnect::NotConfirmed);
+        watch.find_ours(&full, 3000);
+        assert_eq!(who(&full, &watch), WhoCanConnect::Anyone);
+        // Known once, it stays.
+        watch.find_ours(&Scan::done(0, vec![row("sshd", "::1")]), 3000);
+        assert_eq!(watch.ours, ["127.0.0.1".into(), "::".into()]);
+    }
 }

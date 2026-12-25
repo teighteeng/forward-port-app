@@ -180,7 +180,12 @@ pub fn addresses(scan: &Scan, port: u16) -> Vec<Label> {
 }
 
 /// Where the server opened a port for us: what was there in the scan `before` is not ours.
+/// Nothing when one of the scans does not have every row of the port: what is left of it can be
+/// another program.
 pub fn opened_since(before: &Scan, now: &Scan, port: u16) -> Vec<Label> {
+    if !is_complete_for(before, port) || !is_complete_for(now, port) {
+        return vec![];
+    }
     let others = addresses(before, port);
     let mut ours = addresses(now, port);
     ours.retain(|address| !others.contains(address));
@@ -346,5 +351,8 @@ mod tests {
         *ports_left_out = 1;
         assert_eq!(who_can_connect(&nothing, &cut, 3000), ServerOnly);
         assert_eq!(who_can_connect(&nothing, &cut, 3001), NotConfirmed);
+        assert_eq!(opened_since(&nothing, &cut, 3000).len(), 1);
+        assert!(opened_since(&nothing, &cut, 3001).is_empty());
+        assert!(opened_since(&cut, &now, 3001).is_empty());
     }
 }
