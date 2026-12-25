@@ -58,6 +58,7 @@ public struct Changed: Leaf { nonisolated init() {} }
     ) -> Binding<Subject> { fatalError() }
 }
 
+/// Up to Xcode 26. From Xcode 27 on `@State` is a macro, which cannot be checked here.
 @frozen @propertyWrapper public struct State<Value> {
     public init(wrappedValue value: Value) {}
     public var wrappedValue: Value {
