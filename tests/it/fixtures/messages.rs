@@ -237,8 +237,12 @@ fn list_actions() -> Body {
     let actions = [
         Action::ShowHost {
             host_id: Some(host_id()),
+            shows_list: None,
         },
-        Action::ShowHost { host_id: None },
+        Action::ShowHost {
+            host_id: None,
+            shows_list: None,
+        },
         Action::Connect { host_id: host_id() },
         Action::Disconnect { host_id: host_id() },
         Action::Scan {

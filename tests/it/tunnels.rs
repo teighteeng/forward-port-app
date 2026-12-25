@@ -22,7 +22,7 @@ use crate::rig::{HOST, Rig, StateDir, free_port};
 /// The daemon goes first, then its server.
 pub struct World {
     pub home: StateDir,
-    rig: Rig,
+    pub rig: Rig,
 }
 
 impl World {
@@ -32,7 +32,7 @@ impl World {
 
     /// `change` gets the block of `rig` in the config. The settings that keep every other host
     /// away from the real `~/.ssh` come after it by themselves.
-    fn with(rig: Rig, change: impl FnOnce(String) -> String) -> World {
+    pub fn with(rig: Rig, change: impl FnOnce(String) -> String) -> World {
         let home = StateDir::with_config(&change(rig.client_config()));
         World { home, rig }
     }
@@ -42,7 +42,7 @@ impl World {
     }
 
     /// Standard output of a command that has to work.
-    fn ok(&self, args: &[&str]) -> String {
+    pub fn ok(&self, args: &[&str]) -> String {
         let output = self.fwd(args);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{args:?}: {stderr}");
@@ -67,7 +67,7 @@ impl World {
 
     /// On any free local port. Another program can take the port before ssh does, then another
     /// one is tried.
-    fn forward(&self, server_port: u16) -> Tunnel {
+    pub fn forward(&self, server_port: u16) -> Tunnel {
         let server = server_port.to_string();
         for _ in 0..5 {
             let local = free_port().to_string();
@@ -671,6 +671,7 @@ fn a_shown_host_is_scanned_without_being_asked() {
     assert!(is_done(&screen.act("a1", connect())));
     let show = Action::ShowHost {
         host_id: Some(rig_id()),
+        shows_list: None,
     };
     assert!(is_done(&screen.act("a2", show)));
     let done = |scan: &Scan| matches!(scan, Scan::Done { .. });

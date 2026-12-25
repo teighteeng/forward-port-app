@@ -63,8 +63,8 @@ struct Case {
     title: &'static str,
     fixture: &'static str,
     keys: &'static str,
-    /// The design shows the ports of this machine (task 13), so of the open host only its
-    /// tunnels are compared.
+    /// The design shows the ports of this machine (task 13), or another message below the
+    /// tunnels, so of the open host only its tunnels are compared.
     other_tab: bool,
     /// More differences: the task, what the design has, and what is there now.
     differences: &'static [(u8, &'static str, &'static str)],
@@ -118,8 +118,10 @@ const CASES: &[Case] = &[
         "state-network-changed",
         "enter",
     ),
-    case("Dropped, automatic reconnect off", "state-dropped", "enter"),
-    case(
+    // The messages of these two say what does not work yet, until tasks 11 and 7. They are in
+    // `screens.txt`.
+    top("Dropped, automatic reconnect off", "state-dropped", "enter"),
+    top(
         "Needs login after a failed reconnect",
         "state-needs-login",
         "enter",

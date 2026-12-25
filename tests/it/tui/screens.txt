@@ -206,6 +206,32 @@
 └──────────────────────────────────────────────────────────────────────────────┘
  up/down move  enter open  / filter  d disconnect  q quit, tunnels stay
 
+## Added hosts need a newer build
+┌─ * Hosts 11 ─────────────────────────────────────────────────────────────────┐
+│! Your list of added hosts is from a newer version of Forward Port, so the    │
+│  hosts you added are not listed and hidden hosts show again. It is safe.     │
+│  Use the newer fwd to see them.                                              │
+│                                                                              │
+│ Connected                                                                    │
+│> atlas-staging                                                     3 tunnels │
+│  pine-metrics                                                       1 tunnel │
+│                                                                              │
+│ Other hosts                                                                  │
+│  birch-web-1                                                       reachable │
+│  birch-web-2                                                       reachable │
+│  cedar-build                                                       reachable │
+│  edge-gate                                                         reachable │
+│  maple-db                                                        not checked │
+│  maple-cache                                                     not checked │
+│  old-wiki                                                        unreachable │
+│  code-forge                                                        reachable │
+│  old-forge                                                       not checked │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter open  / filter  d disconnect  q quit, tunnels stay
+
 ## Expose, confirming
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
 │ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
@@ -268,21 +294,47 @@
 │                          ││  3000 node       <- 3000               ! stopped │
 │ Connected                │├──────────────────────────────────────────────────┤
 │  birch-web-1    1 tunnel ││*[ 1 Server ports ]                               │
-│                          ││                                                  │
+│                          ││  atlas-staging needs you to log in               │
 │ Other hosts              ││                                                  │
-│  birch-web-2   reachable ││  atlas-staging needs you to log in               │
-│  cedar-build   reachable ││                                                  │
-│  edge-gate     reachable ││  The connection dropped, and reconnecting needs  │
-│  maple-db    not checked ││  your passphrase, password or a code. The        │
-│  maple-cache not checked ││  tunnels are stopped until then.                 │
-│  old-wiki    unreachable ││                                                  │
-│                          ││                                                  │
+│  birch-web-2   reachable ││  The connection dropped, and reconnecting needs  │
+│  cedar-build   reachable ││  your passphrase, a password, a code, or your    │
+│  edge-gate     reachable ││  OK for a new host key. This version of Forward  │
+│  maple-db    not checked ││  Port cannot ask you yet. It can connect when    │
+│  maple-cache not checked ││  ssh in a terminal logs in to this host without  │
+│  old-wiki    unreachable ││  a question. The tunnels are stopped until you   │
+│                          ││  start them again.                               │
 │                          ││                                                  │
 │                          ││                                                  │
 │                          │├──────────────────────────────────────────────────┤
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
  enter log in  tab next pane  q quit, tunnels stay
+
+## Dropped
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Disconnected             ││ deploy@192.0.2.17                 ! disconnected │
+│>!atlas-staging 3 stopped │├─ Tunnels 3 ──────────────────────────────────────┤
+│                          ││  This machine       Server                Tunnel │
+│ Connected                ││  localhost:5432  -> 5432  postgres     ! stopped │
+│  pine-metrics   1 tunnel ││  localhost:6379  -> 6379  redis-server ! stopped │
+│                          ││  3000 node       <- 3000               ! stopped │
+│ Other hosts              │├──────────────────────────────────────────────────┤
+│  birch-web-1   reachable ││*[ 1 Server ports ]                               │
+│  birch-web-2   reachable ││                                                  │
+│  cedar-build   reachable ││                                                  │
+│  edge-gate     reachable ││  The connection dropped                          │
+│  maple-db    not checked ││                                                  │
+│  maple-cache not checked ││  This version of Forward Port does not           │
+│  old-wiki    unreachable ││  reconnect by itself yet. The tunnels are        │
+│                          ││  stopped until you start them again.             │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ enter reconnect  tab next pane  q quit, tunnels stay
 
 ## Several problems
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐

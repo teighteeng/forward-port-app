@@ -185,6 +185,7 @@ mod tests {
                 auto_reconnect: true,
             },
             warnings: vec![],
+            hosts_file_problem: None,
         })
     }
 

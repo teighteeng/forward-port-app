@@ -5,6 +5,7 @@
 
 mod claim;
 mod connection;
+mod directory;
 mod hosts;
 mod link;
 mod outbox;
@@ -30,8 +31,10 @@ use crate::proto::{
     ActionId, ClientId, ClientKind, ClientMessage, ClosingReason, DaemonMessage, ForeignText,
     Hello, HostId, Outcome, PROTOCOL, State, Verdict, Welcome,
 };
+use crate::ssh::added::AddedHost;
 use crate::ssh::master::Masters;
 use claim::Claim;
+use directory::{Directory, Found};
 use hosts::{Links, Runs, Scans, done, failed};
 use outbox::{LAST_WORDS, Outbox};
 
@@ -68,6 +71,8 @@ pub enum Event {
         report: link::Report,
     },
     LocalScan(Scan),
+    /// About the hosts, without a connection.
+    Found(Found),
     /// The connections that this action closes are gone.
     Disconnected {
         asker: Asker,
@@ -149,6 +154,8 @@ struct Client {
     kind: ClientKind,
     /// The host on its screen.
     shows: Option<HostId>,
+    /// The list of hosts is on it too.
+    shows_list: bool,
 }
 
 struct Daemon {
@@ -161,6 +168,7 @@ struct Daemon {
     clients: BTreeMap<ClientId, Client>,
     /// Go out after the state that shows their result.
     replies: Vec<(Asker, Outcome)>,
+    directory: Directory,
     links: Links,
     masters: Masters,
     runs: Runs,
@@ -182,6 +190,7 @@ impl Daemon {
                 auto_reconnect: true,
             },
             warnings: vec![],
+            hosts_file_problem: None,
         };
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         Self {
@@ -191,6 +200,7 @@ impl Daemon {
             state,
             clients: BTreeMap::new(),
             replies: vec![],
+            directory: Directory::default(),
             links: BTreeMap::new(),
             masters: Masters::default(),
             runs: BTreeMap::new(),
@@ -228,6 +238,7 @@ impl Daemon {
                     return ClosingReason::Stopping;
                 }
                 self.scan_what_is_due();
+                self.look_up_hosts();
                 self.publish();
             }
         }
@@ -243,6 +254,7 @@ impl Daemon {
 
     /// Sends what changed: the state first, then the replies.
     fn publish(&mut self) {
+        self.drop_gone_hosts();
         (self.state.tunnels.iter_mut()).for_each(|tunnel| tunnel.update_needs_look());
         if self.state != self.sent {
             let line = outbox::state_line(&self.state);
@@ -282,9 +294,11 @@ impl Daemon {
                         outbox,
                         kind: hello.client,
                         shows: None,
+                        shows_list: true,
                     };
                     self.clients.insert(id, client);
                     self.scan_what_is_due();
+                    self.look_up_hosts();
                     return None;
                 }
                 outbox.close();
@@ -314,6 +328,7 @@ impl Daemon {
             }
             Event::Gone { id } => {
                 self.clients.remove(&id);
+                self.look_up_hosts();
             }
             Event::Link {
                 host_id,
@@ -321,6 +336,7 @@ impl Daemon {
                 report,
             } => self.on_report(&host_id, number, report),
             Event::LocalScan(scan) => self.scanned_this_machine(scan),
+            Event::Found(found) => self.on_found(found),
             Event::Disconnected { asker } => self.reply(asker, done()),
             Event::Signal(signal) => {
                 log(&format!("ending on signal {signal}"));
@@ -344,7 +360,30 @@ impl Daemon {
             Action::Start { tunnel_id } => return self.start_tunnel(tunnel_id, asker),
             Action::Stop { tunnel_id } => return self.stop_tunnel(tunnel_id, asker),
             Action::StopAll => return self.stop_all(asker),
-            Action::ShowHost { host_id } => self.show(host_id, &asker.0),
+            Action::ShowHost {
+                host_id,
+                shows_list,
+            } => self.show(host_id, shows_list.unwrap_or(true), &asker.0),
+            Action::AddHost {
+                name,
+                address,
+                port,
+                user,
+                key_file,
+                jump_host,
+            } => {
+                let host = AddedHost {
+                    name,
+                    address,
+                    port,
+                    user,
+                    key_file,
+                    jump_host,
+                };
+                return self.add_host(host, asker);
+            }
+            Action::RemoveHost { host_id } => self.remove_host(&host_id),
+            Action::HideHost { host_id, hidden } => self.hide_host(&host_id, hidden),
             // The daemon does not use them yet (plan, tasks 7 and 11).
             Action::ReportEnvironment { .. } | Action::CheckConnections { .. } => done(),
             // Not built yet.
@@ -352,24 +391,25 @@ impl Daemon {
             | Action::AllowAnyone { .. }
             | Action::ChangePort { .. }
             | Action::ChangeTunnel { .. }
-            | Action::AddHost { .. }
-            | Action::RemoveHost { .. }
-            | Action::HideHost { .. }
             | Action::ChangeSettings { .. } => failed(Error::NotPossible, ForeignText::default()),
         };
         self.reply(asker, outcome);
     }
 
-    fn show(&mut self, host_id: Option<HostId>, client: &ClientId) -> Outcome {
-        let is_known = |id: &HostId| self.state.hosts.iter().any(|host| host.id == *id);
-        if !host_id.as_ref().is_none_or(is_known) {
-            return failed(Error::NotFound, ForeignText::default());
-        }
+    fn show(&mut self, host_id: Option<HostId>, shows_list: bool, client: &ClientId) -> Outcome {
+        let is_known = host_id.as_ref().is_none_or(|id| self.knows(id));
         if let Some(client) = self.clients.get_mut(client) {
-            client.shows = host_id;
+            client.shows_list = shows_list;
+            if is_known {
+                client.shows = host_id;
+            }
         }
         self.scan_what_is_due();
-        done()
+        self.look_up_hosts();
+        match is_known {
+            true => done(),
+            false => failed(Error::NotFound, ForeignText::default()),
+        }
     }
 
     /// The one way out. A daemon cannot adopt connections yet (plan, task 10), so the ones

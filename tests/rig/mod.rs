@@ -21,9 +21,11 @@ pub use state::StateDir;
 pub const HOST: &str = "rig";
 
 /// The end of every config, for hosts that do not say it themselves. Else ssh takes the key,
-/// the agent and the known hosts of the person who runs the tests.
+/// the agent and the known hosts of the person who runs the tests, and the daemon checks which
+/// hosts answer: a name without an address must not be looked up.
 const EVERY_HOST: &str = "
 Host *
+  HostName 127.0.0.1
   IdentityFile none
   IdentityAgent none
   UserKnownHostsFile /dev/null
@@ -95,6 +97,7 @@ impl Rig {
         let paths = self.paths();
         paths.make_state_dir().expect("make the state folder");
         let mut command = app::ssh::command(&paths).expect("write our own ssh config");
+        command.env("HOME", home_of(&paths.state_dir));
         command.arg(HOST).stdin(Stdio::null());
         command
     }
@@ -245,14 +248,16 @@ fn keygen(path: &Path) {
 
 /// The only way a test writes an SSH config. Every host in it is checked: none may use a file in
 /// the `~/.ssh` of the person who runs the tests. `ssh -G` prints the final settings and opens
-/// none of the files.
+/// none of the files. `Include` starts in the folder `home` next to the config, so files for it
+/// have to be there already: they are checked along with the config.
 pub fn write_ssh_config(path: &Path, text: &str) {
     write_private(path, &format!("{text}{EVERY_HOST}"));
     let paths = Paths {
         ssh_config: Some(path.to_path_buf()),
         state_dir: PathBuf::new(),
     };
-    let mut names = app::ssh::hosts::names(&paths);
+    let home = home_of(path);
+    let mut names = app::ssh::hosts::read_with_home(&paths, Some(&home)).names;
     // One test has thousands of hosts that are all alike.
     names.retain(|name| !name.starts_with("another-host-"));
     names.extend(["another-host-0".into(), "any-other".into()]);
@@ -261,6 +266,7 @@ pub fn write_ssh_config(path: &Path, text: &str) {
             .arg("-F")
             .arg(path)
             .args(["-G", "--", &name])
+            .env("HOME", &home)
             .stdin(Stdio::null())
             .output()
             .expect("run ssh -G");
@@ -269,6 +275,12 @@ pub fn write_ssh_config(path: &Path, text: &str) {
         assert!(output.status.success(), "{name}: {problem}");
         let own = settings.lines().find(|line| line.contains("/.ssh"));
         assert_eq!(own, None, "the test host {name} would use the real ~/.ssh");
+        // A name in `.invalid` never has an address.
+        let mut lines = settings.lines();
+        let address = lines.find_map(|line| line.strip_prefix("hostname "));
+        let is_here = address
+            .is_some_and(|address| address.starts_with("127.") || address.ends_with(".invalid"));
+        assert!(is_here, "the test host {name} is not on this machine");
     }
 }
 
@@ -284,7 +296,13 @@ pub fn write_private(path: &Path, text: &str) {
         .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
 }
 
-/// The program with this config and state folder.
+/// The throwaway home folder next to a config or a state folder.
+fn home_of(path: &Path) -> PathBuf {
+    path.with_file_name("home")
+}
+
+/// The program with this config and state folder, and a home folder of its own. The daemon that
+/// it starts has the same.
 pub fn fwd(paths: &Paths, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
     command
@@ -298,6 +316,7 @@ pub fn fwd(paths: &Paths, args: &[&str]) -> Command {
         .arg("--state-dir")
         .arg(&paths.state_dir)
         .args(args)
+        .env("HOME", home_of(&paths.state_dir))
         .stdin(Stdio::null());
     command
 }
@@ -309,7 +328,7 @@ pub fn free_port() -> u16 {
         .port()
 }
 
-fn user() -> String {
+pub fn user() -> String {
     let output = Command::new("id").arg("-un").output().expect("run id");
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }

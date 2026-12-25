@@ -526,6 +526,7 @@ impl App {
         self.told = self.opened.clone();
         vec![Effect::Send(Action::ShowHost {
             host_id: self.opened.clone(),
+            shows_list: None,
         })]
     }
 

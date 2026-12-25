@@ -12,8 +12,8 @@ use super::link::{self, Job, Report, Reporter, Spec};
 use super::{Asker, Daemon, Event, log};
 use crate::proto::reply::Error;
 use crate::proto::state::{
-    Answering, ConnectFailure, Connection, Direction, DropCause, Host, HostSource, PortUser, Reach,
-    Refusal, Scan, Tunnel, TunnelStatus,
+    Answering, ConnectFailure, Connection, Direction, DropCause, Host, PortUser, Refusal, Scan,
+    Tunnel, TunnelStatus,
 };
 use crate::proto::{ClientKind, ForeignText, HostId, Label, Outcome, TunnelId};
 use crate::scan::{self, local::free_port};
@@ -104,39 +104,12 @@ fn shut(tunnel: &mut Tunnel, status: TunnelStatus) {
 }
 
 impl Daemon {
-    /// A host that left the config stays for as long as something of it is there.
-    pub fn read_hosts(&mut self) {
-        let mut old = std::mem::take(&mut self.state.hosts);
-        for name in crate::ssh::hosts::names(&self.paths) {
-            let id = HostId(name.clone());
-            let known = old.iter().position(|host| host.id == id);
-            self.state.hosts.push(match known {
-                Some(place) => old.remove(place),
-                None => Host {
-                    id,
-                    name: Label::new(&name),
-                    source: HostSource::SshConfig,
-                    hidden: false,
-                    target: None,
-                    reach: Reach::NotChecked,
-                    connection: Connection::NotConnected,
-                    scan: Scan::NotScanned,
-                },
-            });
-        }
-        old.retain(|host| {
-            self.links.contains_key(&host.id)
-                || self.state.tunnels.iter().any(|t| t.host_id == host.id)
-        });
-        self.state.hosts.extend(old);
-    }
-
     fn host(&mut self, id: &HostId) -> &mut Host {
         let host = self.state.hosts.iter_mut().find(|host| host.id == *id);
         host.expect("a host with a connection or a tunnel stays in the list")
     }
 
-    fn knows(&self, id: &HostId) -> bool {
+    pub fn knows(&self, id: &HostId) -> bool {
         self.state.hosts.iter().any(|host| host.id == *id)
     }
 
@@ -163,6 +136,18 @@ impl Daemon {
     }
 
     fn start_link(&mut self, host_id: &HostId, connection: Connection, askers: Vec<Asker>) {
+        self.read_hosts();
+        if !self.is_listed(host_id) {
+            // It has left the config, so ssh would take its name for an address.
+            let reason = ConnectFailure::NameNotFound;
+            let ssh_text = ForeignText::default();
+            let outcome = failed(Error::NotConnected { reason }, ssh_text.clone());
+            reply_all(&mut self.replies, askers, &outcome);
+            if self.knows(host_id) {
+                self.end_link(host_id, Connection::Failed { reason, ssh_text }, &outcome);
+            }
+            return;
+        }
         let master = Master::new(&self.paths, &host_id.0);
         let earlier = self.masters.of(&host_id.0);
         self.last_number += 1;
@@ -350,6 +335,7 @@ impl Daemon {
     }
 
     pub fn scan(&mut self, host_id: Option<HostId>, asker: Asker) {
+        self.look_again();
         let Some(id) = host_id else {
             return self.scan_this_machine(Some(asker));
         };
@@ -546,6 +532,7 @@ impl Daemon {
     fn connected(&mut self, id: &HostId, response_ms: u32) {
         log("connected");
         self.host(id).connection = Connection::Connected { response_ms };
+        self.is_reached(id);
         let Some(link) = self.links.get_mut(id) else {
             return;
         };

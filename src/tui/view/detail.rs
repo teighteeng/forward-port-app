@@ -84,8 +84,11 @@ pub struct PortRow {
 /// In place of the ports, or of the tunnels too. For the keys as well.
 pub(super) fn message(app: &App, host: &Host) -> Option<Message> {
     let state = app.state.as_ref()?;
-    let has_tunnels = !lists::tunnels(state, &host.id).is_empty();
-    words::connection(host, has_tunnels, app.client_id.as_ref())
+    let tunnels = lists::tunnels(state, &host.id);
+    let stopped = tunnels
+        .iter()
+        .filter(|tunnel| tunnel.status == TunnelStatus::Stopped);
+    words::connection(host, stopped.count(), app.client_id.as_ref())
         .or_else(|| words::scan(host, state.settings.scan_every_seconds))
 }
 

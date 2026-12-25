@@ -80,8 +80,23 @@ impl Raw {
 
     /// Accepted, with the first state already read.
     pub fn join(home: &StateDir) -> Raw {
+        Self::join_as(home, ClientKind::Command)
+    }
+
+    pub fn join_as(home: &StateDir, client: ClientKind) -> Raw {
         let mut raw = Raw::connect(home);
-        assert_eq!(raw.hello(PROTOCOL, 0, true).verdict, Verdict::Accepted);
+        raw.send(&ClientMessage::Hello(Hello {
+            protocol: PROTOCOL,
+            build: 0,
+            client,
+            can_take_over: true,
+        }));
+        match raw.read() {
+            Some(DaemonMessage::Welcome(welcome)) => {
+                assert_eq!(welcome.verdict, Verdict::Accepted);
+            }
+            other => panic!("not a welcome: {other:?}"),
+        }
         match raw.read() {
             Some(DaemonMessage::State(state)) => raw.state = Some(state),
             other => panic!("not a state: {other:?}"),

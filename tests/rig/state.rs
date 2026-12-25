@@ -21,7 +21,17 @@ impl StateDir {
     /// The text of the SSH config. There always is one: without it, the daemon would read the
     /// real one.
     pub fn with_config(ssh_config: &str) -> StateDir {
+        Self::with_files(ssh_config, &[])
+    }
+
+    /// Also with files for `Include`, in the `.ssh` of the throwaway home folder.
+    pub fn with_files(ssh_config: &str, files: &[(&str, &str)]) -> StateDir {
         let dir = super::new_dir();
+        let ssh = dir.join("home/.ssh");
+        std::fs::create_dir_all(&ssh).expect("make the home folder");
+        for (name, text) in files {
+            super::write_private(&ssh.join(name), text);
+        }
         super::write_ssh_config(&dir.join("ssh_config"), ssh_config);
         let watcher = Command::new("/bin/sh")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rig/watch-state.sh"))
