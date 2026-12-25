@@ -1,0 +1,547 @@
+{
+  "type": "flow",
+  "steps": [
+    {
+      "type": "message",
+      "from": "tui",
+      "to": "daemon",
+      "message": {
+        "type": "hello",
+        "protocol": 1,
+        "build": 1798100000,
+        "client": "tui",
+        "can_take_over": true
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "welcome",
+        "protocol": 1,
+        "build": 1798100000,
+        "client_id": "c1",
+        "verdict": "accepted"
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "state",
+        "hosts": [
+          {
+            "id": "h1",
+            "name": "atlas-staging",
+            "source": "ssh_config",
+            "hidden": false,
+            "target": {
+              "user": "deploy",
+              "address": "192.0.2.17",
+              "port": 22
+            },
+            "reach": "reachable",
+            "connection": {
+              "type": "not_connected"
+            },
+            "scan": {
+              "type": "not_scanned"
+            }
+          }
+        ],
+        "tunnels": [],
+        "local_scan": {
+          "type": "done",
+          "scanned_at": 1798199992,
+          "ports": [
+            {
+              "port": 4000,
+              "addresses": [
+                "127.0.0.1"
+              ],
+              "program": "python3",
+              "system": false
+            }
+          ],
+          "ports_left_out": 0
+        },
+        "settings": {
+          "scan_every_seconds": 10,
+          "auto_reconnect": true
+        },
+        "warnings": []
+      }
+    },
+    {
+      "type": "message",
+      "from": "tui",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a1",
+        "action": {
+          "type": "connect",
+          "host_id": "h1"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "state",
+        "hosts": [
+          {
+            "id": "h1",
+            "name": "atlas-staging",
+            "source": "ssh_config",
+            "hidden": false,
+            "target": {
+              "user": "deploy",
+              "address": "192.0.2.17",
+              "port": 22
+            },
+            "reach": "reachable",
+            "connection": {
+              "type": "connecting"
+            },
+            "scan": {
+              "type": "not_scanned"
+            }
+          }
+        ],
+        "tunnels": [],
+        "local_scan": {
+          "type": "done",
+          "scanned_at": 1798199992,
+          "ports": [
+            {
+              "port": 4000,
+              "addresses": [
+                "127.0.0.1"
+              ],
+              "program": "python3",
+              "system": false
+            }
+          ],
+          "ports_left_out": 0
+        },
+        "settings": {
+          "scan_every_seconds": 10,
+          "auto_reconnect": true
+        },
+        "warnings": []
+      }
+    },
+    {
+      "type": "message",
+      "from": "askpass",
+      "to": "daemon",
+      "message": {
+        "type": "askpass",
+        "token": "made-up-token",
+        "text": "The authenticity of host '192.0.2.17 (192.0.2.17)' can't be established.\nED25519 key fingerprint is SHA256:q7VxN2mPzR4tYb8KcLw0HsJd5fGa1eUo9iXn3vTyMkE.\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ",
+        "kind": ""
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "state",
+        "hosts": [
+          {
+            "id": "h1",
+            "name": "atlas-staging",
+            "source": "ssh_config",
+            "hidden": false,
+            "target": {
+              "user": "deploy",
+              "address": "192.0.2.17",
+              "port": 22
+            },
+            "reach": "reachable",
+            "connection": {
+              "type": "logging_in",
+              "client_id": "c1",
+              "client": "tui"
+            },
+            "scan": {
+              "type": "not_scanned"
+            }
+          }
+        ],
+        "tunnels": [],
+        "local_scan": {
+          "type": "done",
+          "scanned_at": 1798199992,
+          "ports": [
+            {
+              "port": 4000,
+              "addresses": [
+                "127.0.0.1"
+              ],
+              "program": "python3",
+              "system": false
+            }
+          ],
+          "ports_left_out": 0
+        },
+        "settings": {
+          "scan_every_seconds": 10,
+          "auto_reconnect": true
+        },
+        "warnings": []
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "prompt",
+        "id": "p1",
+        "action_id": "a1",
+        "host_id": "h1",
+        "login_host": "atlas-staging",
+        "login_user": "deploy",
+        "wrong_answer": false,
+        "question": {
+          "type": "new_host_key",
+          "address": "192.0.2.17",
+          "key_type": "ED25519",
+          "fingerprint": "SHA256:q7VxN2mPzR4tYb8KcLw0HsJd5fGa1eUo9iXn3vTyMkE",
+          "known_hosts_file": "~/.ssh/known_hosts"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "tui",
+      "to": "daemon",
+      "message": {
+        "type": "answer",
+        "prompt_id": "p1",
+        "answer": {
+          "type": "cancel"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "askpass",
+      "message": {
+        "type": "askpass_cancel"
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "state",
+        "hosts": [
+          {
+            "id": "h1",
+            "name": "atlas-staging",
+            "source": "ssh_config",
+            "hidden": false,
+            "target": {
+              "user": "deploy",
+              "address": "192.0.2.17",
+              "port": 22
+            },
+            "reach": "reachable",
+            "connection": {
+              "type": "not_connected"
+            },
+            "scan": {
+              "type": "not_scanned"
+            }
+          }
+        ],
+        "tunnels": [],
+        "local_scan": {
+          "type": "done",
+          "scanned_at": 1798199992,
+          "ports": [
+            {
+              "port": 4000,
+              "addresses": [
+                "127.0.0.1"
+              ],
+              "program": "python3",
+              "system": false
+            }
+          ],
+          "ports_left_out": 0
+        },
+        "settings": {
+          "scan_every_seconds": 10,
+          "auto_reconnect": true
+        },
+        "warnings": []
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "reply",
+        "id": "a1",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "login_cancelled"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "tui",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a2",
+        "action": {
+          "type": "connect",
+          "host_id": "h1"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "state",
+        "hosts": [
+          {
+            "id": "h1",
+            "name": "atlas-staging",
+            "source": "ssh_config",
+            "hidden": false,
+            "target": {
+              "user": "deploy",
+              "address": "192.0.2.17",
+              "port": 22
+            },
+            "reach": "reachable",
+            "connection": {
+              "type": "connecting"
+            },
+            "scan": {
+              "type": "not_scanned"
+            }
+          }
+        ],
+        "tunnels": [],
+        "local_scan": {
+          "type": "done",
+          "scanned_at": 1798199992,
+          "ports": [
+            {
+              "port": 4000,
+              "addresses": [
+                "127.0.0.1"
+              ],
+              "program": "python3",
+              "system": false
+            }
+          ],
+          "ports_left_out": 0
+        },
+        "settings": {
+          "scan_every_seconds": 10,
+          "auto_reconnect": true
+        },
+        "warnings": []
+      }
+    },
+    {
+      "type": "message",
+      "from": "askpass",
+      "to": "daemon",
+      "message": {
+        "type": "askpass",
+        "token": "made-up-token",
+        "text": "The authenticity of host '192.0.2.17 (192.0.2.17)' can't be established.\nED25519 key fingerprint is SHA256:q7VxN2mPzR4tYb8KcLw0HsJd5fGa1eUo9iXn3vTyMkE.\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ",
+        "kind": ""
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "state",
+        "hosts": [
+          {
+            "id": "h1",
+            "name": "atlas-staging",
+            "source": "ssh_config",
+            "hidden": false,
+            "target": {
+              "user": "deploy",
+              "address": "192.0.2.17",
+              "port": 22
+            },
+            "reach": "reachable",
+            "connection": {
+              "type": "logging_in",
+              "client_id": "c1",
+              "client": "tui"
+            },
+            "scan": {
+              "type": "not_scanned"
+            }
+          }
+        ],
+        "tunnels": [],
+        "local_scan": {
+          "type": "done",
+          "scanned_at": 1798199992,
+          "ports": [
+            {
+              "port": 4000,
+              "addresses": [
+                "127.0.0.1"
+              ],
+              "program": "python3",
+              "system": false
+            }
+          ],
+          "ports_left_out": 0
+        },
+        "settings": {
+          "scan_every_seconds": 10,
+          "auto_reconnect": true
+        },
+        "warnings": []
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "prompt",
+        "id": "p2",
+        "action_id": "a2",
+        "host_id": "h1",
+        "login_host": "atlas-staging",
+        "login_user": "deploy",
+        "wrong_answer": false,
+        "question": {
+          "type": "new_host_key",
+          "address": "192.0.2.17",
+          "key_type": "ED25519",
+          "fingerprint": "SHA256:q7VxN2mPzR4tYb8KcLw0HsJd5fGa1eUo9iXn3vTyMkE",
+          "known_hosts_file": "~/.ssh/known_hosts"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "tui",
+      "to": "daemon",
+      "message": {
+        "type": "answer",
+        "prompt_id": "p2",
+        "answer": {
+          "type": "trust_host_key"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "askpass",
+      "message": {
+        "type": "askpass_answer",
+        "answer": "yes"
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "state",
+        "hosts": [
+          {
+            "id": "h1",
+            "name": "atlas-staging",
+            "source": "ssh_config",
+            "hidden": false,
+            "target": {
+              "user": "deploy",
+              "address": "192.0.2.17",
+              "port": 22
+            },
+            "reach": "reachable",
+            "connection": {
+              "type": "connected",
+              "response_ms": 24
+            },
+            "scan": {
+              "type": "done",
+              "scanned_at": 1798199992,
+              "ports": [
+                {
+                  "port": 5432,
+                  "addresses": [
+                    "127.0.0.1"
+                  ],
+                  "program": "postgres",
+                  "system": false
+                }
+              ],
+              "ports_left_out": 0
+            }
+          }
+        ],
+        "tunnels": [],
+        "local_scan": {
+          "type": "done",
+          "scanned_at": 1798199992,
+          "ports": [
+            {
+              "port": 4000,
+              "addresses": [
+                "127.0.0.1"
+              ],
+              "program": "python3",
+              "system": false
+            }
+          ],
+          "ports_left_out": 0
+        },
+        "settings": {
+          "scan_every_seconds": 10,
+          "auto_reconnect": true
+        },
+        "warnings": []
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "reply",
+        "id": "a2",
+        "outcome": {
+          "type": "done"
+        }
+      }
+    }
+  ]
+}

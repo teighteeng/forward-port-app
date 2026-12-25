@@ -1,0 +1,34 @@
+{
+  "type": "flow",
+  "steps": [
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "hello",
+        "protocol": 1,
+        "build": 1798100000,
+        "client": "menu_bar",
+        "can_take_over": true
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "welcome",
+        "protocol": 2,
+        "build": 1798190000,
+        "client_id": "c1",
+        "verdict": "update_needed"
+      }
+    },
+    {
+      "type": "disconnect",
+      "from": "daemon",
+      "to": "menu_bar"
+    }
+  ]
+}

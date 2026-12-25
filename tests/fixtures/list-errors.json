@@ -1,0 +1,402 @@
+{
+  "type": "flow",
+  "steps": [
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a1",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "not_connected",
+            "reason": "unreachable"
+          },
+          "ssh_text": [
+            "ssh: connect to host 198.51.100.80 port 22: Connection timed out"
+          ]
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a2",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "not_connected",
+            "reason": "port_closed"
+          },
+          "ssh_text": [
+            "ssh: connect to host 198.51.100.80 port 22: Connection refused"
+          ]
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a3",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "not_connected",
+            "reason": "name_not_found"
+          },
+          "ssh_text": [
+            "ssh: Could not resolve hostname build.example.net: Name or service not known"
+          ]
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a4",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "not_connected",
+            "reason": "login_refused"
+          },
+          "ssh_text": [
+            "deploy@192.0.2.17: Permission denied (publickey,password)."
+          ]
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a5",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "not_connected",
+            "reason": "host_key_changed"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a6",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "not_connected",
+            "reason": "other"
+          },
+          "ssh_text": [
+            "kex_exchange_identification: Connection closed by remote host"
+          ]
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a7",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "login_cancelled"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a8",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "login_elsewhere",
+            "client_id": "c2",
+            "client": "command"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a9",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "needs_login"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a10",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "not_found"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a11",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "not_possible"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a12",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "refused",
+            "reason": {
+              "type": "server_said_no"
+            },
+            "tunnel_id": "t3"
+          },
+          "ssh_text": [
+            "Error: remote port forwarding failed for listen port 3000"
+          ]
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a13",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "closed",
+            "reason": {
+              "type": "opened_to_anyone"
+            },
+            "tunnel_id": "t3"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a14",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "invalid_value",
+            "field": "name",
+            "problem": "taken"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a15",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "invalid_value",
+            "field": "address",
+            "problem": "empty"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a16",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "invalid_value",
+            "field": "port",
+            "problem": "not_allowed"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a17",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "invalid_value",
+            "field": "user",
+            "problem": "not_allowed"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a18",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "invalid_value",
+            "field": "key_file",
+            "problem": "not_found"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a19",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "invalid_value",
+            "field": "jump_host",
+            "problem": "not_found"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a20",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "invalid_value",
+            "field": "scan_every_seconds",
+            "problem": "not_allowed"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a30",
+        "outcome": {
+          "type": "done",
+          "host_id": "h12"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "closing",
+        "reason": "stopping"
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "closing",
+        "reason": "bad_message"
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "closing",
+        "reason": "line_too_long"
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "closing",
+        "reason": "state_too_long"
+      }
+    }
+  ]
+}

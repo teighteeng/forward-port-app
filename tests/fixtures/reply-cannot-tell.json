@@ -1,0 +1,14 @@
+{
+  "type": "reply",
+  "id": "a1",
+  "outcome": {
+    "type": "failed",
+    "error": {
+      "type": "closed",
+      "reason": {
+        "type": "cannot_tell",
+        "cause": "unclear_scan"
+      }
+    }
+  }
+}

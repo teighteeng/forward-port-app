@@ -1,0 +1,16 @@
+{
+  "type": "prompt",
+  "id": "p1",
+  "action_id": "a1",
+  "host_id": "h1",
+  "login_host": "atlas-staging",
+  "login_user": "deploy",
+  "wrong_answer": false,
+  "question": {
+    "type": "new_host_key",
+    "address": "192.0.2.17",
+    "key_type": "ED25519",
+    "fingerprint": "SHA256:q7VxN2mPzR4tYb8KcLw0HsJd5fGa1eUo9iXn3vTyMkE",
+    "known_hosts_file": "~/.ssh/known_hosts"
+  }
+}

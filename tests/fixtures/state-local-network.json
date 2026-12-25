@@ -1,0 +1,201 @@
+{
+  "type": "state",
+  "hosts": [
+    {
+      "id": "h21",
+      "name": "studio-nas",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "home",
+        "address": "studio-nas.local",
+        "port": 22
+      },
+      "reach": "not_checked",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    },
+    {
+      "id": "h22",
+      "name": "lab-pi",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "home",
+        "address": "lab-pi.local",
+        "port": 22
+      },
+      "reach": "not_checked",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    },
+    {
+      "id": "h23",
+      "name": "print-box",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "home",
+        "address": "print-box.local",
+        "port": 22
+      },
+      "reach": "not_checked",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    },
+    {
+      "id": "h3",
+      "name": "birch-web-1",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "deploy",
+        "address": "198.51.100.11",
+        "port": 22
+      },
+      "reach": "reachable",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    },
+    {
+      "id": "h4",
+      "name": "birch-web-2",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "deploy",
+        "address": "198.51.100.12",
+        "port": 22
+      },
+      "reach": "reachable",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    },
+    {
+      "id": "h5",
+      "name": "cedar-build",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "ci",
+        "address": "build.example.net",
+        "port": 22
+      },
+      "reach": "reachable",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    },
+    {
+      "id": "h6",
+      "name": "edge-gate",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "jump",
+        "address": "203.0.113.5",
+        "port": 22
+      },
+      "reach": "reachable",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    }
+  ],
+  "tunnels": [],
+  "local_scan": {
+    "type": "done",
+    "scanned_at": 1798199992,
+    "ports": [
+      {
+        "port": 3000,
+        "addresses": [
+          "127.0.0.1"
+        ],
+        "program": "node",
+        "system": false
+      },
+      {
+        "port": 4000,
+        "addresses": [
+          "127.0.0.1"
+        ],
+        "program": "python3",
+        "system": false
+      },
+      {
+        "port": 7000,
+        "addresses": [
+          "0.0.0.0"
+        ],
+        "program": "ControlCenter",
+        "system": true
+      },
+      {
+        "port": 8025,
+        "addresses": [
+          "127.0.0.1"
+        ],
+        "program": "mailpit",
+        "system": false
+      },
+      {
+        "port": 8080,
+        "addresses": [
+          "0.0.0.0"
+        ],
+        "program": "java",
+        "system": false
+      },
+      {
+        "port": 49152,
+        "addresses": [
+          "0.0.0.0"
+        ],
+        "program": "rapportd",
+        "system": true
+      }
+    ],
+    "ports_left_out": 0
+  },
+  "settings": {
+    "scan_every_seconds": 10,
+    "auto_reconnect": true
+  },
+  "warnings": [
+    {
+      "type": "local_network",
+      "host_ids": [
+        "h21",
+        "h22",
+        "h23"
+      ]
+    }
+  ]
+}

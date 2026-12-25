@@ -1,0 +1,65 @@
+{
+  "type": "state",
+  "hosts": [],
+  "tunnels": [],
+  "local_scan": {
+    "type": "done",
+    "scanned_at": 1798199992,
+    "ports": [
+      {
+        "port": 3000,
+        "addresses": [
+          "127.0.0.1"
+        ],
+        "program": "node",
+        "system": false
+      },
+      {
+        "port": 4000,
+        "addresses": [
+          "127.0.0.1"
+        ],
+        "program": "python3",
+        "system": false
+      },
+      {
+        "port": 7000,
+        "addresses": [
+          "0.0.0.0"
+        ],
+        "program": "ControlCenter",
+        "system": true
+      },
+      {
+        "port": 8025,
+        "addresses": [
+          "127.0.0.1"
+        ],
+        "program": "mailpit",
+        "system": false
+      },
+      {
+        "port": 8080,
+        "addresses": [
+          "0.0.0.0"
+        ],
+        "program": "java",
+        "system": false
+      },
+      {
+        "port": 49152,
+        "addresses": [
+          "0.0.0.0"
+        ],
+        "program": "rapportd",
+        "system": true
+      }
+    ],
+    "ports_left_out": 0
+  },
+  "settings": {
+    "scan_every_seconds": 10,
+    "auto_reconnect": true
+  },
+  "warnings": []
+}

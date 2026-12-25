@@ -1,0 +1,333 @@
+{
+  "type": "flow",
+  "steps": [
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a1",
+        "action": {
+          "type": "show_host",
+          "host_id": "h1"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a2",
+        "action": {
+          "type": "show_host"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a3",
+        "action": {
+          "type": "connect",
+          "host_id": "h1"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a4",
+        "action": {
+          "type": "disconnect",
+          "host_id": "h1"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a5",
+        "action": {
+          "type": "scan",
+          "host_id": "h1"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a6",
+        "action": {
+          "type": "scan"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a7",
+        "action": {
+          "type": "forward",
+          "host_id": "h1",
+          "server_port": 3100,
+          "local_port": 3100
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a8",
+        "action": {
+          "type": "expose",
+          "host_id": "h1",
+          "local_port": 4000,
+          "server_port": 4000,
+          "open_to": "server_only"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a9",
+        "action": {
+          "type": "start",
+          "tunnel_id": "t5"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a10",
+        "action": {
+          "type": "stop",
+          "tunnel_id": "t2"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a11",
+        "action": {
+          "type": "allow_anyone",
+          "tunnel_id": "t3"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a12",
+        "action": {
+          "type": "change_port",
+          "tunnel_id": "t3",
+          "port": 3001
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a13",
+        "action": {
+          "type": "change_tunnel",
+          "tunnel_id": "t2",
+          "saved": true
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a14",
+        "action": {
+          "type": "change_tunnel",
+          "tunnel_id": "t1",
+          "auto_reconnect": false,
+          "start_at_login": false
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a15",
+        "action": {
+          "type": "add_host",
+          "name": "spruce-api",
+          "address": "203.0.113.24",
+          "port": 22,
+          "user": "deploy"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a16",
+        "action": {
+          "type": "add_host",
+          "name": "maple-db",
+          "address": "maple-db",
+          "port": 22,
+          "user": "admin",
+          "key_file": "~/.ssh/id_ed25519",
+          "jump_host": "edge-gate"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a17",
+        "action": {
+          "type": "remove_host",
+          "host_id": "h12"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a18",
+        "action": {
+          "type": "hide_host",
+          "host_id": "h10",
+          "hidden": false
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a19",
+        "action": {
+          "type": "change_settings",
+          "scan_every_seconds": 30
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a20",
+        "action": {
+          "type": "change_settings",
+          "auto_reconnect": false
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a21",
+        "action": {
+          "type": "stop_all"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a22",
+        "action": {
+          "type": "check_connections",
+          "cause": "network_changed"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a23",
+        "action": {
+          "type": "check_connections",
+          "cause": "woke_up"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a24",
+        "action": {
+          "type": "report_environment",
+          "path": "/usr/local/bin:/usr/bin:/bin",
+          "ssh_auth_sock": "/tmp/made-up-agent.sock"
+        }
+      }
+    }
+  ]
+}

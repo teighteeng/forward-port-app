@@ -1,0 +1,13 @@
+{
+  "type": "prompt",
+  "id": "p1",
+  "action_id": "a1",
+  "host_id": "h1",
+  "login_host": "atlas-staging",
+  "login_user": "deploy",
+  "wrong_answer": false,
+  "question": {
+    "type": "key_passphrase",
+    "key_file": "~/.ssh/id_ed25519"
+  }
+}

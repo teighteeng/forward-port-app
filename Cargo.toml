@@ -9,7 +9,14 @@ publish = false
 [lib]
 name = "app"
 
+# Writes tests/fixtures/: cargo run --example write-fixtures
+[[example]]
+name = "write-fixtures"
+path = "tests/it/fixtures/write.rs"
+
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [profile.release]
 opt-level = 3

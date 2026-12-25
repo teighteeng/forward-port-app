@@ -1,0 +1,18 @@
+{
+  "type": "reply",
+  "id": "a1",
+  "outcome": {
+    "type": "failed",
+    "error": {
+      "type": "refused",
+      "reason": {
+        "type": "local_port_taken",
+        "used_by": {
+          "type": "tunnel",
+          "tunnel_id": "t1"
+        },
+        "free_port": 15432
+      }
+    }
+  }
+}

@@ -1,0 +1,465 @@
+{
+  "type": "flow",
+  "steps": [
+    {
+      "type": "message",
+      "from": "tui",
+      "to": "daemon",
+      "message": {
+        "type": "hello",
+        "protocol": 1,
+        "build": 1798100000,
+        "client": "tui",
+        "can_take_over": true
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "welcome",
+        "protocol": 1,
+        "build": 1798100000,
+        "client_id": "c1",
+        "verdict": "accepted"
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "state",
+        "hosts": [
+          {
+            "id": "h1",
+            "name": "atlas-staging",
+            "source": "ssh_config",
+            "hidden": false,
+            "target": {
+              "user": "deploy",
+              "address": "192.0.2.17",
+              "port": 22
+            },
+            "reach": "reachable",
+            "connection": {
+              "type": "connected",
+              "response_ms": 24
+            },
+            "scan": {
+              "type": "done",
+              "scanned_at": 1798199992,
+              "ports": [
+                {
+                  "port": 5432,
+                  "addresses": [
+                    "127.0.0.1"
+                  ],
+                  "program": "postgres",
+                  "system": false
+                }
+              ],
+              "ports_left_out": 0
+            }
+          }
+        ],
+        "tunnels": [],
+        "local_scan": {
+          "type": "done",
+          "scanned_at": 1798199992,
+          "ports": [
+            {
+              "port": 4000,
+              "addresses": [
+                "127.0.0.1"
+              ],
+              "program": "python3",
+              "system": false
+            }
+          ],
+          "ports_left_out": 0
+        },
+        "settings": {
+          "scan_every_seconds": 10,
+          "auto_reconnect": true
+        },
+        "warnings": []
+      }
+    },
+    {
+      "type": "message",
+      "from": "tui",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a1",
+        "action": {
+          "type": "expose",
+          "host_id": "h1",
+          "local_port": 4000,
+          "server_port": 4000,
+          "open_to": "server_only"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "state",
+        "hosts": [
+          {
+            "id": "h1",
+            "name": "atlas-staging",
+            "source": "ssh_config",
+            "hidden": false,
+            "target": {
+              "user": "deploy",
+              "address": "192.0.2.17",
+              "port": 22
+            },
+            "reach": "reachable",
+            "connection": {
+              "type": "connected",
+              "response_ms": 24
+            },
+            "scan": {
+              "type": "done",
+              "scanned_at": 1798199992,
+              "ports": [
+                {
+                  "port": 5432,
+                  "addresses": [
+                    "127.0.0.1"
+                  ],
+                  "program": "postgres",
+                  "system": false
+                }
+              ],
+              "ports_left_out": 0
+            }
+          }
+        ],
+        "tunnels": [
+          {
+            "id": "t1",
+            "host_id": "h1",
+            "direction": {
+              "type": "expose",
+              "asked_for": "server_only",
+              "who_can_connect": "nobody"
+            },
+            "local_port": 4000,
+            "server_port": 4000,
+            "status": {
+              "type": "checking"
+            },
+            "answering": "not_checked",
+            "program": "python3",
+            "saved": false,
+            "auto_reconnect": true,
+            "start_at_login": false,
+            "needs_look": false
+          }
+        ],
+        "local_scan": {
+          "type": "done",
+          "scanned_at": 1798199992,
+          "ports": [
+            {
+              "port": 4000,
+              "addresses": [
+                "127.0.0.1"
+              ],
+              "program": "python3",
+              "system": false
+            }
+          ],
+          "ports_left_out": 0
+        },
+        "settings": {
+          "scan_every_seconds": 10,
+          "auto_reconnect": true
+        },
+        "warnings": []
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "state",
+        "hosts": [
+          {
+            "id": "h1",
+            "name": "atlas-staging",
+            "source": "ssh_config",
+            "hidden": false,
+            "target": {
+              "user": "deploy",
+              "address": "192.0.2.17",
+              "port": 22
+            },
+            "reach": "reachable",
+            "connection": {
+              "type": "connected",
+              "response_ms": 24
+            },
+            "scan": {
+              "type": "done",
+              "scanned_at": 1798199992,
+              "ports": [
+                {
+                  "port": 5432,
+                  "addresses": [
+                    "127.0.0.1"
+                  ],
+                  "program": "postgres",
+                  "system": false
+                }
+              ],
+              "ports_left_out": 0
+            }
+          }
+        ],
+        "tunnels": [],
+        "local_scan": {
+          "type": "done",
+          "scanned_at": 1798199992,
+          "ports": [
+            {
+              "port": 4000,
+              "addresses": [
+                "127.0.0.1"
+              ],
+              "program": "python3",
+              "system": false
+            }
+          ],
+          "ports_left_out": 0
+        },
+        "settings": {
+          "scan_every_seconds": 10,
+          "auto_reconnect": true
+        },
+        "warnings": []
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "reply",
+        "id": "a1",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "closed",
+            "reason": {
+              "type": "would_open_to_anyone"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "tui",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a2",
+        "action": {
+          "type": "expose",
+          "host_id": "h1",
+          "local_port": 4000,
+          "server_port": 4000,
+          "open_to": "anyone"
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "state",
+        "hosts": [
+          {
+            "id": "h1",
+            "name": "atlas-staging",
+            "source": "ssh_config",
+            "hidden": false,
+            "target": {
+              "user": "deploy",
+              "address": "192.0.2.17",
+              "port": 22
+            },
+            "reach": "reachable",
+            "connection": {
+              "type": "connected",
+              "response_ms": 24
+            },
+            "scan": {
+              "type": "done",
+              "scanned_at": 1798199992,
+              "ports": [
+                {
+                  "port": 5432,
+                  "addresses": [
+                    "127.0.0.1"
+                  ],
+                  "program": "postgres",
+                  "system": false
+                }
+              ],
+              "ports_left_out": 0
+            }
+          }
+        ],
+        "tunnels": [
+          {
+            "id": "t2",
+            "host_id": "h1",
+            "direction": {
+              "type": "expose",
+              "asked_for": "anyone",
+              "who_can_connect": "nobody"
+            },
+            "local_port": 4000,
+            "server_port": 4000,
+            "status": {
+              "type": "checking"
+            },
+            "answering": "not_checked",
+            "program": "python3",
+            "saved": false,
+            "auto_reconnect": true,
+            "start_at_login": false,
+            "needs_look": false
+          }
+        ],
+        "local_scan": {
+          "type": "done",
+          "scanned_at": 1798199992,
+          "ports": [
+            {
+              "port": 4000,
+              "addresses": [
+                "127.0.0.1"
+              ],
+              "program": "python3",
+              "system": false
+            }
+          ],
+          "ports_left_out": 0
+        },
+        "settings": {
+          "scan_every_seconds": 10,
+          "auto_reconnect": true
+        },
+        "warnings": []
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "state",
+        "hosts": [
+          {
+            "id": "h1",
+            "name": "atlas-staging",
+            "source": "ssh_config",
+            "hidden": false,
+            "target": {
+              "user": "deploy",
+              "address": "192.0.2.17",
+              "port": 22
+            },
+            "reach": "reachable",
+            "connection": {
+              "type": "connected",
+              "response_ms": 24
+            },
+            "scan": {
+              "type": "done",
+              "scanned_at": 1798199992,
+              "ports": [
+                {
+                  "port": 5432,
+                  "addresses": [
+                    "127.0.0.1"
+                  ],
+                  "program": "postgres",
+                  "system": false
+                }
+              ],
+              "ports_left_out": 0
+            }
+          }
+        ],
+        "tunnels": [
+          {
+            "id": "t2",
+            "host_id": "h1",
+            "direction": {
+              "type": "expose",
+              "asked_for": "anyone",
+              "who_can_connect": "anyone"
+            },
+            "local_port": 4000,
+            "server_port": 4000,
+            "status": {
+              "type": "open"
+            },
+            "answering": "yes",
+            "program": "python3",
+            "saved": false,
+            "auto_reconnect": true,
+            "start_at_login": false,
+            "needs_look": true
+          }
+        ],
+        "local_scan": {
+          "type": "done",
+          "scanned_at": 1798199992,
+          "ports": [
+            {
+              "port": 4000,
+              "addresses": [
+                "127.0.0.1"
+              ],
+              "program": "python3",
+              "system": false
+            }
+          ],
+          "ports_left_out": 0
+        },
+        "settings": {
+          "scan_every_seconds": 10,
+          "auto_reconnect": true
+        },
+        "warnings": []
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "reply",
+        "id": "a2",
+        "outcome": {
+          "type": "done",
+          "tunnel_id": "t2"
+        }
+      }
+    }
+  ]
+}

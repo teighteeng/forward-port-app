@@ -1,0 +1,14 @@
+{
+  "type": "reply",
+  "id": "a1",
+  "outcome": {
+    "type": "failed",
+    "error": {
+      "type": "refused",
+      "reason": {
+        "type": "local_port_needs_admin",
+        "free_port": 8081
+      }
+    }
+  }
+}

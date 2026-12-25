@@ -1,0 +1,111 @@
+{
+  "from_the_future": "ignore me",
+  "hosts": [
+    {
+      "connection": {
+        "from_the_future": true,
+        "type": "not_connected"
+      },
+      "from_the_future": 1,
+      "hidden": false,
+      "id": "h1",
+      "name": "atlas-staging",
+      "reach": "reachable",
+      "scan": {
+        "type": "not_scanned"
+      },
+      "source": "ssh_config",
+      "target": {
+        "address": "192.0.2.17",
+        "port": 22,
+        "user": "deploy"
+      }
+    }
+  ],
+  "local_scan": {
+    "ports": [
+      {
+        "addresses": [
+          "127.0.0.1"
+        ],
+        "port": 3000,
+        "program": "node",
+        "system": false
+      },
+      {
+        "addresses": [
+          "127.0.0.1"
+        ],
+        "port": 4000,
+        "program": "python3",
+        "system": false
+      },
+      {
+        "addresses": [
+          "0.0.0.0"
+        ],
+        "port": 7000,
+        "program": "ControlCenter",
+        "system": true
+      },
+      {
+        "addresses": [
+          "127.0.0.1"
+        ],
+        "port": 8025,
+        "program": "mailpit",
+        "system": false
+      },
+      {
+        "addresses": [
+          "0.0.0.0"
+        ],
+        "port": 8080,
+        "program": "java",
+        "system": false
+      },
+      {
+        "addresses": [
+          "0.0.0.0"
+        ],
+        "port": 49152,
+        "program": "rapportd",
+        "system": true
+      }
+    ],
+    "ports_left_out": 0,
+    "scanned_at": 1798199992,
+    "type": "done"
+  },
+  "settings": {
+    "auto_reconnect": true,
+    "scan_every_seconds": 10
+  },
+  "tunnels": [
+    {
+      "answering": "yes",
+      "auto_reconnect": true,
+      "direction": {
+        "asked_for": "anyone",
+        "type": "expose",
+        "who_can_connect": "friends_only"
+      },
+      "from_the_future": {
+        "type": "something_new"
+      },
+      "host_id": "h1",
+      "id": "t1",
+      "local_port": 4000,
+      "needs_look": true,
+      "program": "python3",
+      "saved": false,
+      "server_port": 4000,
+      "start_at_login": false,
+      "status": {
+        "type": "open"
+      }
+    }
+  ],
+  "type": "state",
+  "warnings": []
+}

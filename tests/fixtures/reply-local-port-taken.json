@@ -1,0 +1,18 @@
+{
+  "type": "reply",
+  "id": "a1",
+  "outcome": {
+    "type": "failed",
+    "error": {
+      "type": "refused",
+      "reason": {
+        "type": "local_port_taken",
+        "used_by": {
+          "type": "program",
+          "name": "java"
+        },
+        "free_port": 18080
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "type": "reply",
+  "id": "a1",
+  "outcome": {
+    "type": "failed",
+    "error": {
+      "type": "closed",
+      "reason": {
+        "type": "would_open_to_anyone"
+      }
+    }
+  }
+}
