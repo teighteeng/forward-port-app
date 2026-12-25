@@ -173,6 +173,14 @@ pub fn count(number: usize, what: &str) -> String {
     }
 }
 
+/// Rows of a list that are out of sight. The sign stands for one that needs a look.
+pub fn hidden_hosts(number: usize, what: &str, marked: bool) -> Status {
+    match marked {
+        true => status(format!("! {number} {what}"), Tone::Warning),
+        false => status(format!("{number} {what}"), Tone::Plain),
+    }
+}
+
 /// Long enough for the names people use, short enough for a sentence.
 fn short(name: &str) -> String {
     cut_middle(name, 60)
@@ -849,7 +857,31 @@ pub fn by_number(host: &Host) -> (String, String) {
 
 pub const WRONG_PORT: &str = "! Type a port number from 1 to 65535.";
 
+pub fn disconnect(host: &Host, tunnels: usize) -> (String, String) {
+    let text = match tunnels {
+        0 => "It has no tunnels now.".into(),
+        1 => "Its 1 tunnel stops.".into(),
+        _ => format!("Its {tunnels} tunnels stop."),
+    };
+    // Cut here, so that the question mark stays.
+    let name = cut_middle(host.name.as_str(), 28);
+    (format!("! Disconnect {name}?"), text)
+}
+
 // Notices
+
+pub const DIALOG_CLOSED: &str = "The connection to the background program ended, so the question \
+                                 was closed. Nothing was done.";
+
+pub fn host_gone(name: Option<&Label>) -> String {
+    let name = name.map_or_else(|| "The host".into(), label);
+    format!("{name} is no longer in the list of hosts.")
+}
+
+pub fn not_connected_any_more(name: Option<&Label>) -> String {
+    let name = name.map_or_else(|| "The host".into(), label);
+    format!("{name} is not connected any more.")
+}
 
 /// After the connection to the daemon ended while a key was still being carried out.
 pub const NOT_DONE: &str = "The connection to the background program ended before this was done.";

@@ -187,7 +187,7 @@ pub fn panes(app: &App, size: (u16, u16)) -> View {
     };
     let hosts = hosts::build(app, left, high, &mut view.first);
     let detail = detail::build(app, left, wide - left, high, &mut view.first);
-    view.dialog = detail.as_ref().and_then(|_| dialog::build(app, left, wide));
+    view.dialog = dialog::build(app, left, wide);
     view.body = Body::Panes { hosts, detail };
     view
 }

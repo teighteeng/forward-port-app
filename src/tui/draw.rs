@@ -169,8 +169,8 @@ impl Canvas<'_> {
     }
 
     /// Text in a line of the frame, at its right end.
-    fn in_rule(&mut self, frame: &Frame, y: usize, text: &str) {
-        self.put_right(frame.end(), y, &format!(" {text} "), Style::new());
+    fn in_rule(&mut self, frame: &Frame, y: usize, text: &str, style: Style) {
+        self.put_right(frame.end(), y, &format!(" {text} "), style);
     }
 
     fn block(&mut self, block: &Block, x: usize, y: usize) {
@@ -245,10 +245,11 @@ impl Canvas<'_> {
             self.host(&frame, y + number, row);
         }
         if let Some(above) = &pane.above {
-            self.in_rule(&frame, 0, above);
+            self.in_rule(&frame, 0, &above.text, self.tone(above.tone));
         }
         if let Some(below) = &pane.below {
-            self.in_rule(&frame, pane.height.saturating_sub(1), below);
+            let y = pane.height.saturating_sub(1);
+            self.in_rule(&frame, y, &below.text, self.tone(below.tone));
         }
     }
 
@@ -392,7 +393,7 @@ impl Canvas<'_> {
         let rule = frame.height.saturating_sub(3);
         self.rule(frame, rule, ["├", "┤"]);
         if let Some(range) = &ports.range {
-            self.in_rule(frame, rule, range);
+            self.in_rule(frame, rule, range, Style::new());
         }
         let footer = cut_middle(&ports.footer, frame.width.saturating_sub(6));
         self.put(frame.x + 3, rule + 1, &footer, Style::new());

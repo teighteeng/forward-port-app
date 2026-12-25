@@ -41,6 +41,12 @@ const SCREENS: &[(&str, &str, &str)] = &[
     ("Before any host is open", "state-main", ""),
     ("60 hosts before any is open", "state-worst", "down*30"),
     (
+        "Disconnect with tunnels, beside a host",
+        "state-main",
+        "enter tab d",
+    ),
+    ("Disconnect with tunnels, no host open", "state-main", "d"),
+    (
         "A wrong port number",
         "state-no-scan-tool",
         "down*2 enter p 70000! enter",

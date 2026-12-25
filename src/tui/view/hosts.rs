@@ -17,8 +17,8 @@ pub struct HostsPane {
     pub rows: Vec<HostLine>,
     /// In place of rows.
     pub message: Option<Block>,
-    pub above: Option<String>,
-    pub below: Option<String>,
+    pub above: Option<Status>,
+    pub below: Option<Status>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,12 +108,16 @@ pub(super) fn build(app: &App, width: usize, height: usize, first: &mut First) -
         first.hosts -= usize::from(matches!(before, HostLine::Heading(_)) && room > 1);
     }
     let end = (first.hosts + room).min(lines.len());
-    let count = |lines: &[HostLine]| {
-        let hosts = (lines.iter()).filter(|line| matches!(line, HostLine::Host { .. }));
-        Some(hosts.count()).filter(|&number| number > 0)
+    let hidden = |lines: &[HostLine], what| {
+        let marks = lines.iter().filter_map(|line| match line {
+            HostLine::Host { marked, .. } => Some(*marked),
+            _ => None,
+        });
+        let marks: Vec<_> = marks.collect();
+        (!marks.is_empty()).then(|| words::hidden_hosts(marks.len(), what, marks.contains(&true)))
     };
-    pane.above = count(&lines[..first.hosts]).map(|number| format!("{number} above"));
-    pane.below = count(&lines[end..]).map(|number| format!("{number} more below"));
+    pane.above = hidden(&lines[..first.hosts], "above");
+    pane.below = hidden(&lines[end..], "more below");
     pane.rows = lines.drain(first.hosts..end).collect();
     pane
 }

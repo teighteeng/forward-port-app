@@ -7,10 +7,13 @@ mod odd_data;
 mod pty;
 mod screens;
 mod session;
+mod surprises;
 mod terminal;
 
+use std::time::{Duration, Instant};
+
 use app::client;
-use app::proto::{ClientId, DaemonMessage, State};
+use app::proto::{Action, ActionId, ClientId, DaemonMessage, State};
 use app::tui::app::{App, Effect};
 use app::tui::draw::{Colors, draw};
 use app::tui::keyboard;
@@ -46,6 +49,8 @@ pub struct Screen {
     pub app: App,
     pub size: (u16, u16),
     pub effects: Vec<Effect>,
+    /// Stands still unless the test moves it.
+    pub now: Instant,
 }
 
 impl Screen {
@@ -55,6 +60,7 @@ impl Screen {
             app: App::default(),
             size: (80, 24),
             effects: vec![],
+            now: Instant::now(),
         };
         screen.app.connected(ClientId::from("me"));
         screen.state(state);
@@ -76,6 +82,23 @@ impl Screen {
         self.state(state);
     }
 
+    /// The daemon refuses the forward that the last key asked for.
+    pub fn refuse(&mut self, reply: &str) {
+        let DaemonMessage::Reply { outcome, .. } = message(reply) else {
+            panic!("{reply} is not a reply");
+        };
+        let effect = self.take_effects().pop();
+        let Some(Effect::Send(action @ Action::Forward { .. })) = effect else {
+            panic!("no forward but {effect:?}");
+        };
+        self.app.sent(ActionId::from("a1"), action);
+        self.app.reply(&ActionId::from("a1"), outcome, self.now);
+    }
+
+    pub fn wait(&mut self, time: Duration) {
+        self.now += time;
+    }
+
     /// In any size, also one that the program does not draw yet.
     pub fn view(&mut self) -> View {
         let view = view::panes(&self.app, self.size);
@@ -92,7 +115,7 @@ impl Screen {
     pub fn press_on(&mut self, view: &View, code: KeyCode) {
         let key = KeyEvent::new(code, KeyModifiers::NONE);
         if let Some(command) = keyboard::command(view, key) {
-            let effects = self.app.perform(command);
+            let effects = self.app.perform(command, self.now);
             self.effects.extend(effects);
         }
     }

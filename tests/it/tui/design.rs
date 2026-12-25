@@ -7,8 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{Screen, message};
-use app::proto::{Action, ActionId, DaemonMessage};
+use super::Screen;
 
 /// Keys of the design that do not work yet, by what the key line says, and their tasks.
 const KEYS_LATER: &[(&str, &str, u8)] = &[
@@ -307,16 +306,7 @@ fn run_case(case: &Case, expected: &[String]) -> Vec<String> {
             screen.keys(word);
             continue;
         };
-        // The daemon refuses what the last key asked for.
-        let DaemonMessage::Reply { outcome, .. } = message(&format!("reply-{name}")) else {
-            panic!("{name} is not a reply");
-        };
-        let effect = screen.take_effects().pop();
-        let Some(app::tui::app::Effect::Send(action @ Action::Forward { .. })) = effect else {
-            panic!("{}: no forward but {effect:?}", case.title);
-        };
-        screen.app.sent(ActionId::from("a1"), action);
-        screen.app.reply(&ActionId::from("a1"), outcome);
+        screen.refuse(&format!("reply-{name}"));
     }
 
     let (design_keys, design_rows) = keys_of(expected);

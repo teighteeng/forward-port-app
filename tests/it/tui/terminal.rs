@@ -57,6 +57,8 @@ fn a_port_is_forwarded_and_stopped_by_keys() {
     // The same port, where the program itself is in the way.
     pty.send("\r");
     pty.wait_for(&format!("Port {server_port} is taken"));
+    // An enter right away would not count: the dialog opened by itself.
+    thread::sleep(Duration::from_millis(1100));
     pty.send("\r");
     pty.wait_for("Tunnels 1");
     pty.wait_for("listening");

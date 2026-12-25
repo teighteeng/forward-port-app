@@ -56,6 +56,11 @@ pub(super) fn quit() -> Hint {
 
 pub(super) fn of(app: &App) -> KeySet {
     let mut set = KeySet::default();
+    if app.interrupted {
+        set.hints.push(hint("enter", "continue", Command::Continue));
+        set.more.push((KeyCode::Esc, Command::Continue));
+        return set;
+    }
     let Some(state) = &app.state else {
         let label = match app.down {
             Down::Ended => "start again",
@@ -80,6 +85,13 @@ pub(super) fn of(app: &App) -> KeySet {
         }
         set.hints.push(hint("enter", "forward", Command::Submit));
         set.hints.push(hint("esc", "cancel", Command::Cancel));
+        return set;
+    }
+    if let Some(Dialog::Disconnect(id)) = &app.dialog {
+        let disconnect = Command::DisconnectNow(id.clone());
+        set.hints.push(hint("enter", "cancel", Command::Cancel));
+        set.hints.push(hint("y", "disconnect", disconnect));
+        set.more.push((KeyCode::Esc, Command::Cancel));
         return set;
     }
     let filter = match app.pane {
@@ -151,13 +163,9 @@ fn hosts(app: &App, state: &State, hints: &mut Vec<Hint>) {
     }
     hints.push(hint("/", "filter", Command::StartFilter));
     if let Some(host) = selected
-        && matches!(
-            host.connection,
-            Connection::Connected { .. } | Connection::Connecting | Connection::Reconnecting { .. }
-        )
+        && lists::can_disconnect(host)
     {
-        let host_id = host.id.clone();
-        let disconnect = Command::Send(Action::Disconnect { host_id });
+        let disconnect = Command::Disconnect(host.id.clone());
         hints.push(hint("d", "disconnect", disconnect));
     }
 }
@@ -209,7 +217,7 @@ fn ports(app: &App, state: &State, host: &Host, hints: &mut Vec<Hint>) {
             return hints.push(hint("r", "try again", connect));
         }
         Connection::Connecting => {
-            let cancel = Command::Send(Action::Disconnect { host_id: id() });
+            let cancel = Command::Disconnect(id());
             return hints.push(hint("x", "cancel", cancel));
         }
         Connection::LoggingIn { .. } | Connection::Reconnecting { .. } => return,

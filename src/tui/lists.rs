@@ -59,6 +59,14 @@ pub fn maybe_anyone(tunnel: &Tunnel) -> bool {
     }
 }
 
+/// Whether there is a connection to end, also one that is still being made.
+pub fn can_disconnect(host: &Host) -> bool {
+    matches!(
+        host.connection,
+        Connection::Connected { .. } | Connection::Connecting | Connection::Reconnecting { .. }
+    )
+}
+
 /// `None` for a forward.
 pub fn who(tunnel: &Tunnel) -> Option<WhoCanConnect> {
     match tunnel.direction {

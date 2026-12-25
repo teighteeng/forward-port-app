@@ -20,6 +20,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
+use std::time::Instant;
 
 use crossterm::event::Event as Input;
 use signal_hook::consts::{SIGCONT, SIGHUP, SIGINT, SIGTERM};
@@ -185,7 +186,7 @@ impl Program {
             Event::Daemon(message) => match message {
                 DaemonMessage::State(state) => self.app.new_state(state),
                 DaemonMessage::Reply { id, outcome } => {
-                    self.app.reply(&id, outcome);
+                    self.app.reply(&id, outcome, Instant::now());
                     vec![]
                 }
                 DaemonMessage::Prompt(prompt) => self.app.prompt(prompt),
@@ -204,7 +205,7 @@ impl Program {
                 let Some(command) = command else {
                     return Ok(None);
                 };
-                let effects = self.app.perform(command);
+                let effects = self.app.perform(command, Instant::now());
                 let end = self.carry_out(effects)?;
                 if end.is_none() {
                     self.draw()?;
@@ -214,7 +215,7 @@ impl Program {
             Input::Paste(text) => {
                 if let Some(view) = &self.shown {
                     for command in text.chars().filter_map(|c| keyboard::typed(view, c)) {
-                        self.app.perform(command);
+                        self.app.perform(command, Instant::now());
                     }
                 }
             }

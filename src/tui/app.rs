@@ -1,6 +1,8 @@
 //! Everything the terminal screen knows, and what happens to it. Nothing here draws, reads keys
 //! or talks to the daemon: what has to be done comes back as an [`Effect`].
 
+use std::time::{Duration, Instant};
+
 use super::lists::{self, PortId};
 use super::words::{self, Down, Notice};
 use crate::proto::reply::Error;
@@ -147,6 +149,8 @@ pub struct PortForm {
     pub server: Option<Number>,
     server_port: u16,
     pub local: Number,
+    /// When it opened without a key of the user, see [`TOO_SOON`].
+    opened_by_itself: Option<Instant>,
     /// Which of the two gets the keys.
     pub on_local: bool,
     pub problem: Option<&'static str>,
@@ -187,7 +191,12 @@ impl PortForm {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dialog {
     Port(PortForm),
+    /// Whether to disconnect this host, with its tunnels.
+    Disconnect(HostId),
 }
+
+/// An enter this soon after a dialog opened by itself was meant for what was there before.
+const TOO_SOON: Duration = Duration::from_secs(1);
 
 /// What a key means. The view gives every key its command, so it carries the ids of what the
 /// user saw when they pressed it.
@@ -203,6 +212,12 @@ pub enum Command {
     FocusPorts,
     OpenHost(HostId),
     Send(Action),
+    /// Asks first if tunnels stop with it.
+    Disconnect(HostId),
+    /// The answer to that question.
+    DisconnectNow(HostId),
+    /// The user has seen that the list or dialog they used is gone.
+    Continue,
     /// Ask for the local port.
     PickPort(HostId, PortId),
     /// Ask for both ports.
@@ -246,6 +261,9 @@ pub struct App {
     pub dialog: Option<Dialog>,
     /// Until the next key.
     pub notice: Option<Notice>,
+    /// The list or dialog that had the keys is gone. The next keys were meant for it, so none
+    /// does anything until the user presses enter.
+    pub interrupted: bool,
     /// The host that the daemon thinks is on the screen.
     told: Option<HostId>,
     pending: Vec<(ActionId, Action)>,
@@ -268,6 +286,7 @@ impl Default for App {
             port_filter: Filter::default(),
             dialog: None,
             notice: None,
+            interrupted: false,
             told: None,
             pending: vec![],
             was_lost: false,
@@ -316,14 +335,38 @@ impl App {
 
     pub fn new_state(&mut self, state: State) -> Vec<Effect> {
         let is_first = self.state.is_none();
+        // The connection was gone for a moment, and typing goes on where it was.
+        if is_first && self.filter().typing {
+            self.interrupted = false;
+        }
+        let names = |id: &HostId| {
+            let known = lists::host(&state, id).or(lists::host(self.state.as_ref()?, id))?;
+            Some(known.name.clone())
+        };
+        let opened_name = self.opened.as_ref().and_then(names);
+        let asked = match &self.dialog {
+            Some(Dialog::Disconnect(id)) => Some((id.clone(), names(id))),
+            _ => None,
+        };
         self.state = Some(state);
         if is_first && std::mem::take(&mut self.was_lost) {
             self.notice = Some(Notice::new(words::STARTED_AGAIN));
         }
         if self.opened.is_some() && self.opened_host().is_none() {
             self.opened = None;
-            self.dialog = None;
-            self.pane = Pane::Hosts;
+            self.port_filter = Filter::default();
+            if self.pane != Pane::Hosts {
+                self.dialog = None;
+                self.pane = Pane::Hosts;
+                self.interrupt(words::host_gone(opened_name.as_ref()));
+            }
+        }
+        if let Some((id, name)) = asked {
+            let state = self.state.as_ref().expect("just set");
+            if !lists::host(state, &id).is_some_and(lists::can_disconnect) {
+                self.dialog = None;
+                self.interrupt(words::not_connected_any_more(name.as_ref()));
+            }
         }
         let hosts = self.host_ids();
         self.hosts.follow(&hosts);
@@ -334,12 +377,23 @@ impl App {
         self.tunnels.follow(&tunnels);
         if self.pane == Pane::Tunnels && tunnels.is_empty() {
             self.pane = Pane::Ports;
+            // The next enter was meant for a tunnel.
+            self.ports.selected = None;
         }
         self.ports.follow(&self.port_ids());
         self.tell_shown_host()
     }
 
+    fn interrupt(&mut self, text: String) {
+        self.interrupted = true;
+        self.notice = Some(Notice::new(text));
+    }
+
     pub fn went_down(&mut self, down: Down) {
+        if self.dialog.is_some() {
+            self.interrupt(words::DIALOG_CLOSED.into());
+        }
+        self.interrupted |= self.filter().typing;
         self.state = None;
         self.client_id = None;
         self.told = None;
@@ -363,7 +417,7 @@ impl App {
         self.pending.push((id, action));
     }
 
-    pub fn reply(&mut self, id: &ActionId, outcome: Outcome) {
+    pub fn reply(&mut self, id: &ActionId, outcome: Outcome, now: Instant) {
         let Some(place) = self.pending.iter().position(|(ours, _)| ours == id) else {
             return;
         };
@@ -376,9 +430,9 @@ impl App {
         if matches!(action, Action::ShowHost { .. }) {
             return;
         }
-        // Never in place of what the user is typing, or about a host that is out of sight.
-        let is_free = self.dialog.is_none() && !self.host_filter.typing && !self.port_filter.typing;
-        if let Some(form) = other_port(state, &action, &error)
+        // Never in place of what the user does elsewhere, or about a host that is out of sight.
+        let is_free = self.pane == Pane::Ports && self.dialog.is_none() && !self.port_filter.typing;
+        if let Some(form) = other_port(state, &action, &error, now)
             && is_free
             && self.opened.as_ref() == Some(&form.host_id)
         {
@@ -399,7 +453,17 @@ impl App {
 
     // What the user does
 
-    pub fn perform(&mut self, command: Command) -> Vec<Effect> {
+    pub fn perform(&mut self, command: Command, now: Instant) -> Vec<Effect> {
+        if self.interrupted && !matches!(command, Command::Quit | Command::Suspend) {
+            // Also a command from the last picture before the interruption.
+            if command == Command::Continue {
+                self.interrupted = false;
+                self.notice = None;
+                self.host_filter.typing = false;
+                self.port_filter.typing = false;
+            }
+            return vec![];
+        }
         self.notice = None;
         match command {
             Command::Quit => return vec![Effect::Quit],
@@ -413,6 +477,19 @@ impl App {
             Command::FocusPorts => self.go_to(Pane::Ports),
             Command::OpenHost(id) => return self.open(id),
             Command::Send(action) => return self.send(action),
+            Command::Disconnect(host_id) => {
+                let state = self.state.as_ref();
+                if state.is_some_and(|state| !lists::tunnels(state, &host_id).is_empty()) {
+                    self.dialog = Some(Dialog::Disconnect(host_id));
+                } else {
+                    return self.send(Action::Disconnect { host_id });
+                }
+            }
+            Command::DisconnectNow(host_id) => {
+                self.dialog = None;
+                return self.send(Action::Disconnect { host_id });
+            }
+            Command::Continue => {}
             Command::PickPort(host, port) => self.dialog = self.pick_port(host, &port),
             Command::ByNumber(host) => self.dialog = self.by_number(host),
             Command::StartFilter => self.filter().typing = true,
@@ -428,7 +505,7 @@ impl App {
                     form.on_local = !form.on_local;
                 }
             }
-            Command::Submit => return self.submit(),
+            Command::Submit => return self.submit(now),
             Command::Cancel => self.dialog = None,
         }
         vec![]
@@ -581,6 +658,7 @@ impl App {
             server: None,
             server_port: port.port,
             local: Number::suggest(port.port),
+            opened_by_itself: None,
             on_local: true,
             problem: None,
         }))
@@ -597,15 +675,19 @@ impl App {
             server: Some(Number::empty()),
             server_port: 0,
             local: Number::empty(),
+            opened_by_itself: None,
             on_local: false,
             problem: None,
         }))
     }
 
-    fn submit(&mut self) -> Vec<Effect> {
+    fn submit(&mut self, now: Instant) -> Vec<Effect> {
         let Some(Dialog::Port(form)) = &mut self.dialog else {
             return vec![];
         };
+        if (form.opened_by_itself).is_some_and(|opened| now.duration_since(opened) < TOO_SOON) {
+            return vec![];
+        }
         let Some(action) = form.action() else {
             form.problem = Some(words::WRONG_PORT);
             return vec![];
@@ -616,7 +698,7 @@ impl App {
 }
 
 /// The question that follows when the local port of a new tunnel cannot be used.
-fn other_port(state: &State, action: &Action, error: &Error) -> Option<PortForm> {
+fn other_port(state: &State, action: &Action, error: &Error, now: Instant) -> Option<PortForm> {
     let Action::Forward {
         host_id,
         server_port,
@@ -641,6 +723,7 @@ fn other_port(state: &State, action: &Action, error: &Error) -> Option<PortForm>
         server: None,
         server_port: *server_port,
         local: Number::suggest(free),
+        opened_by_itself: Some(now),
         on_local: true,
         problem: None,
     })

@@ -415,7 +415,7 @@
  up/down move  enter open  / filter  d disconnect  q quit, tunnels stay
 
 ## 60 hosts before any is open
-┌─ * Hosts 60 ────────────────────────────────────────────────────── 10 above ─┐
+┌─ * Hosts 60 ──────────────────────────────────────────────────── ! 10 above ─┐
 │  fir-cache                                                       not checked │
 │  fir-queue                                                         reachable │
 │  fir-cron                                                          reachable │
@@ -439,6 +439,58 @@
 │> ash-db                                                          not checked │
 └────────────────────────────────────────────────────────────── 29 more below ─┘
  up/down move  enter open  / filter  q quit, tunnels stay
+
+## Disconnect with tunnels, beside a host
+┌─ * Hosts 9 ──────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││┌─ ! Disconnect atlas-staging? ──────────────────┐│
+│  edge-gate     reachable │││ Its 3 tunnels stop.                            ││
+│  maple-db    not checked │││                                                ││
+│  maple-cache not checked │││ enter cancel  y disconnect                     ││
+│  old-wiki    unreachable ││└────────────────────────────────────────────────┘│
+│                          ││   4317  otelcol        127.0.0.1                 │
+│                          ││   5432  postgres       127.0.0.1  localhost:5432 │
+│                          ││   5672  beam.smp       0.0.0.0                   │
+│                          ││   6379  redis-server   127.0.0.1  localhost:6379 │
+│                          ││   8080  java           0.0.0.0                   │
+│                          ││   8443  caddy          0.0.0.0                   │
+│                          ││   9090  prometheus     127.0.0.1                 │
+│                          │├───────────────────────────────────── 1-11 of 14 ─┤
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+
+
+## Disconnect with tunnels, no host open
+┌─ * Hosts 9 ──────────────────────────────────────────────────────────────────┐
+│ Connected                                                                    │
+│> atlas-staging                                                     3 tunnels │
+│  pine-metrics                                                       1 tunnel │
+│                                                                              │
+│ Other hosts                                                                  │
+│  birch-web-1                                                       reachable │
+│  birch-web-2                                                       reachable │
+│  cedar-build ┌─ ! Disconnect atlas-staging? ──────────────────┐    reachable │
+│  edge-gate   │ Its 3 tunnels stop.                            │    reachable │
+│  maple-db    │                                                │  not checked │
+│  maple-cache │ enter cancel  y disconnect                     │  not checked │
+│  old-wiki    └────────────────────────────────────────────────┘  unreachable │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+
 
 ## A wrong port number
 ┌─ Hosts 9 ────────────────┐┌─ cedar-build ────────────────────────────────────┐

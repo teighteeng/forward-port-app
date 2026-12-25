@@ -102,7 +102,7 @@ fn a_failed_action_shows_until_the_next_key() {
         error: Error::Other,
         ssh_text: Default::default(),
     };
-    screen.app.reply(&ActionId::from("a1"), failed);
+    screen.app.reply(&ActionId::from("a1"), failed, screen.now);
     assert!(screen.text().contains("\n ! "), "{}", screen.text());
     screen.keys("down");
     assert!(!screen.text().contains("\n ! "));
