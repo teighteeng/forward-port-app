@@ -557,34 +557,63 @@ fn a_scan_from_before_says_nothing_about_the_port() {
     let mut client = client(&world);
     let host_id = HOST.into();
     assert!(is_done(&client.act("a", Action::Connect { host_id })));
-    let scan = |client: &mut Raw, id| {
+    let scan = |client: &mut Raw, id: &str| {
         let host_id = Some(HOST.into());
         client.start(id, Action::Scan { host_id });
     };
     // The one that comes with the connection.
     scan(&mut client, "b");
     assert!(is_done(&client.wait_for("b")));
-    let folder = world.rig.dir.join("old");
-    let (old, wait) = (folder.display(), folder.with_extension("done"));
-    let wait_file = wait.display();
-    tool.says(&format!(
-        "mkdir {old} 2>/dev/null || {{ real \"$@\"; exit; }}
+    // A scan ends after 10 seconds, whatever the tool does. On a busy machine that can be before
+    // the port is open, and then it is no scan from before that arrives later.
+    for attempt in 0..5 {
+        let folder = world.rig.dir.join(format!("old{attempt}"));
+        let (old, wait) = (folder.display(), folder.with_extension("done"));
+        let wait_file = wait.display();
+        tool.says(&format!(
+            "mkdir {old} 2>/dev/null || {{ real \"$@\"; exit; }}
 real \"$@\" >{old}/rows
 until [ -e {wait_file} ]; do sleep 0.1; done
 cat {old}/rows"
-    ));
-    scan(&mut client, "old");
-    let started = Instant::now();
-    while !folder.join("rows").exists() {
-        assert!(started.elapsed() < PATIENCE, "no scan");
-        thread::sleep(Duration::from_millis(20));
+        ));
+        let old = format!("old{attempt}");
+        scan(&mut client, &old);
+        let started = Instant::now();
+        while !folder.join("rows").exists() {
+            assert!(started.elapsed() < PATIENCE, "no scan");
+            thread::sleep(Duration::from_millis(20));
+        }
+        let action = expose(program("hello"), server_port(), OpenTo::ServerOnly);
+        client.start(&format!("open{attempt}"), action);
+        let mut was_late = true;
+        let outcome = loop {
+            match client.read() {
+                Some(DaemonMessage::State(state)) => client.state = Some(state),
+                Some(DaemonMessage::Reply { id, .. }) if id == old.as_str().into() => {
+                    was_late = false;
+                }
+                Some(DaemonMessage::Reply { outcome, .. }) => break outcome,
+                other => panic!("no reply: {other:?}"),
+            }
+        };
+        fs::write(&wait, "").unwrap();
+        if was_late {
+            // It answers the action, and the state came first.
+            assert!(is_done(&client.wait_for(&old)));
+        }
+        let Outcome::Done { tunnel_id, .. } = outcome else {
+            let is_free_again = is_server_port_taken(&outcome) || is_port_of_probe_taken(&outcome);
+            assert!(is_free_again, "{outcome:?}");
+            continue;
+        };
+        let tunnel = get(client.state.as_ref().unwrap(), &tunnel_id.unwrap()).clone();
+        if was_late {
+            assert_eq!(who(&tunnel), WhoCanConnect::ServerOnly);
+            return;
+        }
+        stop(&mut client, &tunnel);
     }
-    let tunnel = open(&mut client, program("hello"), OpenTo::ServerOnly);
-    fs::write(&wait, "").unwrap();
-    // It answers the action, and the state came first.
-    assert!(is_done(&client.wait_for("old")));
-    let state = client.state.as_ref().unwrap();
-    assert_eq!(who(get(state, &tunnel.id)), WhoCanConnect::ServerOnly);
+    panic!("the port was never open within the 10 seconds of a scan");
 }
 
 #[test]
