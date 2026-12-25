@@ -2,28 +2,124 @@ import AppKit
 import Combine
 import ForwardPortCore
 
+/// Carries out what `PopoverModel` decides, and hands it what happens. Nothing here words or
+/// decides anything itself.
 @MainActor
 final class AppModel: ObservableObject {
+    @Published var popover = PopoverModel() {
+        didSet {
+            if popover.menuBar != oldValue.menuBar { status = popover.menuBar.status }
+        }
+    }
+    /// The icon. The Mac check may pick another one, until the next change.
     @Published var status = MenuBarStatus.idle {
-        didSet { onStatusChange(status) }
+        didSet { onIconChange() }
     }
     @Published private(set) var checkDone = false
     @Published private(set) var checkMessage = MacCheck.waiting
 
-    var onStatusChange: (MenuBarStatus) -> Void = { _ in }
+    var onIconChange: () -> Void = {}
+
+    let samples: [SampleData.Sample]
+    private let sampleData: SampleData
+    private var client: DaemonClient?
+
+    init() {
+        let resources = Bundle.main.resourceURL ?? Bundle.main.bundleURL
+        sampleData = SampleData(folder: SampleData.folder(resources: resources))
+        samples = sampleData.samples
+    }
+
+    /// Tooltip, and what VoiceOver reads.
+    var iconLabel: String {
+        let item = popover.menuBar
+        return item.status == status ? item.label : status.label
+    }
+
+    // MARK: the daemon
+
+    /// Starts the daemon if none runs.
+    func connect() {
+        client?.close()
+        let environment = ProcessInfo.processInfo.environment
+        let client = DaemonClient(
+            place: DaemonPlace(
+                app: Bundle.main.bundleURL, home: environment["HOME"] ?? NSHomeDirectory()),
+            build: Self.build.flatMap(UInt64.init) ?? 0,
+            environment: environment)
+        self.client = client
+        Task { [weak self] in
+            for await event in client.events {
+                // A client that was replaced has nothing to say any more.
+                guard let self, self.client === client else { return }
+                self.carryOut(self.popover.handle(event))
+            }
+        }
+        client.open()
+    }
+
+    func popoverChanged(isShown: Bool) {
+        carryOut(popover.popover(isShown: isShown))
+    }
+
+    func perform(_ command: Command) {
+        carryOut(popover.perform(command))
+    }
+
+    private func carryOut(_ effects: [PopoverModel.Effect]) {
+        for effect in effects {
+            switch effect {
+            case .send(let action):
+                popover.sent(action, id: client?.send(action))
+            case .copy(let text):
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            case .openInBrowser(let url):
+                NSWorkspace.shared.open(url)
+            case .connectAgain:
+                connect()
+            case .openNetworkSettings:
+                let page = "com.apple.preference.security?Privacy_LocalNetwork"
+                if let url = URL(string: "x-apple.systempreferences:\(page)") {
+                    NSWorkspace.shared.open(url)
+                }
+            case .addHost, .showLogin, .showKeyChange:
+                break  // Their windows come later, and so do the buttons for them.
+            }
+        }
+    }
+
+    // MARK: sample data
+
+    func show(_ sample: SampleData.Sample) {
+        guard let state = sampleData.state(of: sample) else { return }
+        client?.close()
+        client = nil
+        popover.show(state, sample: sample.title)
+    }
+
+    func leaveSample() {
+        popover.leaveSample()
+        connect()
+    }
+
+    // MARK: the rest
+
+    private static var build: String? {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    }
 
     func quit() {
         NSApplication.shared.terminate(nil)
     }
 
     func runMacCheck() {
-        let bundle = Bundle.main
-        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
         do {
             try MacCheck.run(
                 folder: MacCheck.folder(
-                    home: NSHomeDirectory(), bundleID: bundle.bundleIdentifier ?? "unknown"),
-                build: build ?? "unknown",
+                    home: NSHomeDirectory(),
+                    bundleID: Bundle.main.bundleIdentifier ?? "unknown"),
+                build: Self.build ?? "unknown",
                 environment: ProcessInfo.processInfo.environment)
             checkDone = true
             checkMessage = MacCheck.finished

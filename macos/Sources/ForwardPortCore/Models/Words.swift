@@ -1,0 +1,152 @@
+// Sentences about the daemon itself, and about actions that did not work.
+
+extension Link {
+    /// In place of every list for as long as there is no state to show.
+    public var message: Message {
+        let again = [Choice("Try Again", .tryAgain, isDefault: true)]
+        let install = "Run bin/fwd-install-app"
+        switch self {
+        case .starting, .connected:
+            return Message("Starting", "Forward Port is starting its background program.")
+        case .waitingToTakeOver:
+            return Message(
+                "Waiting for a login to end",
+                "An older version is still running, and a login is open in it. This one takes "
+                    + "over when that login is done.")
+        case .reconnecting(.lost):
+            return Message(
+                "Connection lost",
+                "Forward Port lost its background program and is trying again. Until then it "
+                    + "cannot tell what your tunnels do.")
+        case .reconnecting(.handover):
+            return Message(
+                "Changing to a newer version",
+                "Your list shows again in a few seconds.")
+        case .updateNeeded(.appIsOlder):
+            return Message(
+                "Update needed",
+                "A newer version of Forward Port is running, and this app is too old to talk to "
+                    + "it. \(install) to update the app.", again)
+        case .updateNeeded(.daemonIsOlder):
+            return Message(
+                "Update needed",
+                "The background program is older than this app and cannot be replaced. "
+                    + "\(install), then open the app again.", again)
+        case .updateNeeded(.unreadable):
+            return Message(
+                "Update needed",
+                "The app and its background program do not understand each other, so your tunnels "
+                    + "cannot be shown. They may still be open. \(install) to update both.",
+                again)
+        case .failed(.cannotStart(let code)):
+            return Message(
+                "Cannot start",
+                "The background program could not be started (error \(code)). \(install) to "
+                    + "install the app again.", again)
+        case .failed(.didNotStart(let text)):
+            return Message(
+                "Cannot start", "The background program ended at once.",
+                sshText: text.split(whereSeparator: \.isNewline).map(String.init), again)
+        case .failed(.noAnswer):
+            return Message(
+                "No answer",
+                "The background program does not answer, so your tunnels cannot be shown. They "
+                    + "may still be open.", again)
+        case .failed(.cannotConnect(let code)):
+            return Message(
+                "Cannot connect",
+                "The app cannot talk to its background program (error \(code)).", again)
+        case .failed(.keepsEnding):
+            return Message(
+                "The background program keeps ending",
+                "It was started several times and ended soon after each time. Its log is in "
+                    + "~/.local/state/\(DaemonPlace.name)/log.", again)
+        case .failed(.stateTooLong):
+            return Message(
+                "Too much to show",
+                "The list of hosts, ports and tunnels is too long to send. Your tunnels may "
+                    + "still be open. Fewer connected hosts make it shorter.", again)
+        }
+    }
+}
+
+/// What to tell the user after a reply that is no form and that no list shows.
+public struct Notice: Equatable, Sendable {
+    public let text: String
+    public let sshText: [String]
+    /// The field it is about, in a form that adds a host or changes settings.
+    public let field: HostField?
+
+    init(_ text: String, sshText: [String] = [], field: HostField? = nil) {
+        self.text = text
+        self.sshText = sshText
+        self.field = field
+    }
+
+    static let connectionLost = Notice(
+        "The connection to the background program ended before this was done.")
+
+    /// `nil` when the state shows the problem itself.
+    init?(_ error: ActionError, sshText: [String], to action: DaemonAction, in state: DaemonState) {
+        switch error {
+        case .refused(let refusal, nil):
+            guard let ports = action.ports else { return nil }
+            let host = state.host(ports.host)
+            self.init(
+                refusal.sentence(
+                    localPort: ports.local, serverPort: ports.server,
+                    host: host?.name ?? "the server", user: host?.target?.user, in: state),
+                sshText: sshText)
+        case .closed(_, nil):
+            self.init("The server would open the port to anyone. Nothing is open.")
+        case .refused, .closed, .notConnected, .loginCancelled, .needsLogin:
+            return nil
+        case .loginElsewhere(_, let client):
+            self.init("A login to this host is already open in \(client.place).")
+        case .notFound:
+            self.init("That is no longer in the list.")
+        case .notPossible:
+            self.init("That is not possible right now.")
+        case .cannotSave:
+            self.init(
+                "Nothing was done, because Forward Port cannot write to its folder "
+                    + "~/.local/state/\(DaemonPlace.name).")
+        case .other:
+            self.init("That did not work.", sshText: sshText)
+        case .invalidValue(let field, let problem):
+            self.init(Self.sentence(field, problem), field: field)
+        }
+    }
+
+    private static func sentence(_ field: HostField, _ problem: ValueProblem) -> String {
+        let name =
+            switch field {
+            case .name: "name"
+            case .address: "address"
+            case .port: "port"
+            case .user: "user"
+            case .keyFile: "key file"
+            case .jumpHost: "host to connect through"
+            case .scanEverySeconds: "time between scans"
+            }
+        return switch (field, problem) {
+        case (.port, _): PortForm.wrongPort
+        case (.address, .empty): "Type an address."
+        case (_, .empty): "Type a \(name)."
+        case (_, .taken): "Another host already has this \(name)."
+        case (.keyFile, .notFound): "There is no such file."
+        case (_, .notFound): "There is no host with this name."
+        case (_, .notAllowed): "This \(name) is not allowed."
+        }
+    }
+}
+
+extension DaemonAction {
+    fileprivate var ports: (host: HostId, local: UInt16, server: UInt16)? {
+        switch self {
+        case .forward(let host, let server, let local): (host, local, server)
+        case .expose(let host, let local, let server, _): (host, local, server)
+        default: nil
+        }
+    }
+}

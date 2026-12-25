@@ -50,6 +50,51 @@ public enum MenuBarStatus: String, CaseIterable, Sendable {
     }
 }
 
+/// The icon together with its tooltip, which VoiceOver reads too.
+public struct MenuBarItem: Equatable, Sendable {
+    public let status: MenuBarStatus
+    public let label: String
+
+    init(_ status: MenuBarStatus, _ label: String? = nil) {
+        self.status = status
+        self.label = label.map { "Forward Port, \($0)" } ?? status.label
+    }
+
+    init(_ state: DaemonState, clientId: ClientId?) {
+        if let open = state.tunnels.openToAnyoneText {
+            self.init(.problem, open)
+        } else if state.tunnels.contains(where: \.isProblem)
+            || state.hosts.contains(where: { $0.connection.waitsForUser(clientId) })
+        {
+            self.init(.problem)
+        } else {
+            self.init(state.tunnels.contains(where: \.isActive) ? .active : .idle)
+        }
+    }
+
+    /// While there is no state: the icon must not look as if no port was open.
+    init(_ link: Link) {
+        switch link {
+        case .starting, .connected: self.init(.idle, "starting")
+        case .waitingToTakeOver, .reconnecting(.handover):
+            self.init(.problem, "changing to a newer version")
+        case .reconnecting(.lost): self.init(.problem, "connection lost")
+        case .updateNeeded: self.init(.problem, "update needed")
+        case .failed: self.init(.problem, "not running")
+        }
+    }
+}
+
+extension Connection {
+    fileprivate func waitsForUser(_ clientId: ClientId?) -> Bool {
+        switch self {
+        case .needsLogin, .hostKeyChanged: true
+        case .loggingIn(let holder, _): holder == clientId
+        default: false
+        }
+    }
+}
+
 /// Connected points in a square of 16 by 16, with y going down, drawn with round ends.
 public struct IconLine: Sendable {
     public static let square = 16.0
