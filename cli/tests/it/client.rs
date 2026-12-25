@@ -151,6 +151,7 @@ impl Raw {
     }
 
     /// The same after some states.
+    #[cfg(target_os = "linux")]
     pub fn wait_closed(&mut self, reason: ClosingReason) {
         loop {
             match self.read() {

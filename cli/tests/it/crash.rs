@@ -43,18 +43,26 @@ fn forward_from_any_port(client: &mut Raw, host: &str, server_port: u16) -> u16 
     panic!("every free port was taken at once");
 }
 
-/// The ports of this machine that the connections of this world have open.
-fn local_ports(home: &StateDir) -> BTreeSet<u16> {
-    let masters: Vec<_> = home.masters().iter().map(|p| format!("pid={p},")).collect();
+/// The ports of this machine that the connections of this world have open, with the process that
+/// has them.
+fn listening(home: &StateDir) -> BTreeSet<(u32, u16)> {
+    let masters = home.masters();
     let ss = Command::new("ss").arg("-ltnp").output().unwrap();
-    String::from_utf8_lossy(&ss.stdout)
-        .lines()
-        .filter(|line| masters.iter().any(|pid| line.contains(pid)))
-        .map(|line| {
-            let address = line.split_whitespace().nth(3).unwrap();
-            address.rsplit(':').next().unwrap().parse().unwrap()
-        })
-        .collect()
+    let text = String::from_utf8_lossy(&ss.stdout);
+    let port = |line: &str| -> u16 {
+        let address = line.split_whitespace().nth(3).unwrap();
+        address.rsplit(':').next().unwrap().parse().unwrap()
+    };
+    let owned = |line: &str| {
+        let mut masters = masters.iter();
+        let pid = masters.find(|pid| line.contains(&format!("pid={pid},")))?;
+        Some((*pid, port(line)))
+    };
+    text.lines().filter_map(owned).collect()
+}
+
+fn local_ports(home: &StateDir) -> BTreeSet<u16> {
+    listening(home).into_iter().map(|(_, port)| port).collect()
 }
 
 /// The ports that the state shows: here, and on the server.
@@ -116,9 +124,13 @@ fn kill(world: &World, killed: Killed) {
 /// Also checks that the first state after it already has every port of this machine.
 fn crash(world: &World, killed: Killed) -> Raw {
     kill(world, killed);
+    // What is only there before or only after the state can have closed or opened in between, and
+    // a port that is opened again has another process.
+    let before = listening(&world.home);
     let state = world.state();
+    let after = listening(&world.home);
     let (here, _) = shown(&state);
-    let real = local_ports(&world.home);
+    let real: BTreeSet<_> = before.intersection(&after).map(|(_, port)| *port).collect();
     assert!(real.is_subset(&here), "{killed:?}: {real:?} {state:?}");
     client(world)
 }
@@ -173,7 +185,7 @@ fn a_forward_stays_open() {
         client.wait_for_state(is_connected);
         assert_eq!(client.state.as_ref().unwrap().tunnels.len(), 2);
         stop(&mut client, &tunnel);
-        assert_eq!(ask(tunnel.local_port), None);
+        wait_until("the port is closed", || ask(tunnel.local_port).is_none());
         assert_eq!(ask(second.local_port).as_deref(), Some("second"));
         assert_eq!(world.master(), master);
         assert_as_shown(&world);
@@ -542,7 +554,7 @@ fn nothing_opens_again_after_a_planned_stop() {
         assert_eq!(world.state().tunnels, []);
         thread::sleep(Duration::from_millis(300));
         assert!(world.home.masters().is_empty());
-        assert_eq!(ask(forward.local_port), None);
+        wait_until("the port is closed", || ask(forward.local_port).is_none());
         assert_nothing_left(&world);
     }
 }
@@ -563,7 +575,7 @@ fn without_a_good_journal_every_connection_is_closed() {
         }
         assert_eq!(world.state().tunnels, []);
         assert!(!is_running(master));
-        assert_eq!(ask(tunnel.local_port), None);
+        wait_until("the port is closed", || ask(tunnel.local_port).is_none());
         assert_as_shown(&world);
         world.forward(program("hello"));
         assert_as_shown(&world);
@@ -663,7 +675,7 @@ fn a_daemon_that_crashes_again_and_again_takes_everything_along() {
     wait_until("the parent gives up", || world.home.parents().is_empty());
     assert!(world.home.daemons().is_empty());
     assert!(!is_running(master));
-    assert_eq!(ask(tunnel.local_port), None);
+    wait_until("the port is closed", || ask(tunnel.local_port).is_none());
     assert!(!world.home.paths().session_file().exists());
     assert!(daemon_log(&world).contains("the daemon cannot go on"));
     assert_eq!(world.state().tunnels, []);

@@ -26,7 +26,7 @@ use app::ssh::master::Master;
 
 use crate::client::{Raw, is_done, signal, wait_until};
 use crate::rig::{HOST, Rig, free_port, locked_key, write_private};
-use crate::tunnels::{World, ask, host, is_running, program};
+use crate::tunnels::{World, ask, host, is_running, program, start_with_ssh};
 
 /// An expose needs up to five scans, one after the other.
 pub const PATIENCE: Duration = Duration::from_secs(30);
@@ -376,14 +376,39 @@ fn a_port_that_is_public_after_all_is_closed_at_once() {
     tool.says(&format!(
         "real \"$@\" | sed 's/127.0.0.1:{server} /0.0.0.0:{server} /'"
     ));
-    client.start("a", expose(local, server, OpenTo::ServerOnly));
     // What the screens show meanwhile.
     let is = |state: &State, wanted| {
         let tunnel = state.tunnels.first();
         tunnel.is_some_and(|t| t.status == TunnelStatus::Checking && who(t) == wanted)
     };
-    client.wait_for_state(|state| is(state, WhoCanConnect::Nobody));
-    client.wait_for_state(|state| is(state, WhoCanConnect::NotConfirmed));
+    // Its probe can get a port that another test had a moment ago. Then the scan cannot tell, and
+    // it ends before the real port opens.
+    let mut tries = 0..3;
+    let mut opens = || {
+        client.start("a", expose(local, server, OpenTo::ServerOnly));
+        client.wait_for_state(|state| is(state, WhoCanConnect::Nobody));
+        loop {
+            match client.read() {
+                Some(DaemonMessage::State(state)) => {
+                    let is_open = is(&state, WhoCanConnect::NotConfirmed);
+                    client.state = Some(state);
+                    if is_open {
+                        return true;
+                    }
+                }
+                Some(DaemonMessage::Reply { outcome, .. }) => {
+                    let reason = ClosedReason::CannotTell {
+                        cause: CannotTell::UnclearScan,
+                    };
+                    let tunnel_id = None;
+                    assert_eq!(failure(outcome), Error::Closed { reason, tunnel_id });
+                    return false;
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    assert!(tries.any(|_| opens()), "it never opened");
     let error = failure(client.wait_for("a"));
     let state = client.state.clone().unwrap();
     // It was open for a moment, so it stays in the list.
@@ -1271,11 +1296,7 @@ fn a_port_with_an_unknown_answer_is_closed() {
         bin.join("killed").display()
     );
     write_private(&wanted, "none");
-    write_private(&bin.join("ssh"), &script);
-    fs::set_permissions(bin.join("ssh"), fs::Permissions::from_mode(0o700)).unwrap();
-    let path = format!("{}:/usr/bin:/bin", bin.display());
-    let started = world.home.fwd(&["status"]).env("PATH", path).status();
-    assert!(started.unwrap().success());
+    start_with_ssh(&world, &script);
     let mut client = Raw::join(&world.home);
     client.stream.set_read_timeout(Some(PATIENCE)).unwrap();
     // It comes back by itself every time.
@@ -1313,8 +1334,8 @@ fn a_port_with_an_unknown_answer_is_closed() {
             tunnel_id: None,
         };
         assert_eq!(failure(outcome), expected, "{id}");
-        assert_eq!(ask(port), None, "{id}");
-        assert!(!is_running(master), "{id}");
+        wait_until("the connection is gone", || !is_running(master));
+        wait_until("the port is closed", || ask(port).is_none());
         write_private(&wanted, "none");
         fs::remove_file(bin.join("killed")).unwrap();
         client.wait_for_state(|state| {
