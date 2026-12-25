@@ -187,15 +187,29 @@ look() {
   ask "On all these screens, was all text complete, with nothing cut off or on top of other text? (Long names may end in dots.)"
   sample_windows
   ask "Click Leave Sample Data. Is the yellow line gone?"
+  open_at_login
   ask "At the bottom, click Active, then Problem, then Idle. Does the menu bar icon change each time?"
   ask "Is every icon easy to see, and all text easy to read?"
   ask "Open the window, then click the icon again. Does the window close?"
   ask "Open it once more, then click on the desktop. Does the window close?"
 }
 
+# The real setting of macOS, so it is always turned off again. No logout is needed.
+open_at_login() {
+  printf '\nNow the real settings, not the sample ones.\n'
+  ask "Click the menu bar icon, then press Command and the comma key. Does a window \"Settings\" open?" ||
+    printf 'Open it with the gear, then Settings...\n'
+  if ask "Tick \"Open Forward Port at login\". Does the tick stay? (macOS may show a message about it. If the window says that macOS does not allow it, answer n and copy the line.)"; then
+    ask "Open System Settings, General, Login Items. Is Forward Port in the list of apps that open at login?"
+  fi
+  ask "Back in the Forward Port window, take the tick away. Is it gone, and is Forward Port gone from the list in System Settings? (That page may need to be opened again.)" ||
+    printf 'Take Forward Port out of the list in System Settings, so it does not open at login.\n'
+  printf '\nClose both windows, and click the menu bar icon once more.\n'
+}
+
 # Optional. Every question is asked, also after a no: the windows do not need each other.
 sample_windows() {
-  printf '\n>> Also look at the login windows, the changed key and the quit question? Optional, about 7 minutes. [y/n] '
+  printf '\n>> Also look at the login windows, the changed key, the quit question, the settings and Add Host? Optional, about 12 minutes. [y/n] '
   local answer=''
   IFS= read -r answer
   case "$answer" in
@@ -204,7 +218,7 @@ sample_windows() {
   esac
   title "The windows in Sample Data"
   printf '\nType only made-up words in these windows, never a real password.\n'
-  printf 'Each one opens from the menu bar icon: the gear, then Login Windows.\n'
+  printf 'Each one opens from the menu bar icon: the gear, then Windows.\n'
   ask "Choose Key passphrase. Does a window \"Unlock your key for...\" open in front of all others?"
   ask "Type abc without clicking first. Do three dots show in the field?"
   ask "Copy any word in another app, come back to the window and press Command-V. Do more dots show?"
@@ -226,6 +240,18 @@ sample_windows() {
   # .fullScreenAuxiliary.
   ask "Put another app in full screen (the green dot). Move the pointer to the top edge, so the menu bar shows, and choose Key passphrase again. Does its window show, on top of that app?"
   printf '\nPress Escape, and leave full screen.\n'
+  ask "Choose Settings, still under Windows. Does a window \"Settings\" show two boxes to tick, a time to scan, and the hidden hosts code-forge and old-forge?"
+  ask "Take the tick away from \"Reconnect dropped tunnels\". Does it come back by itself, with the line \"This is sample data, so nothing was sent.\"?"
+  ask "Choose \"Every minute\" beside Scan for ports. Does it go back to \"Every 10 seconds\"?"
+  ask "Press Escape, then choose Settings need approval. Does the window say that macOS does not let Forward Port open at login yet, with a button Open System Settings?"
+  ask "Click that button. Does System Settings open the page with the login items?"
+  ask "Close both, then choose Add host. Can you type a name at once, without clicking first, and go to the next field with Tab?"
+  ask "Click Choose... beside Key file. Does it show the files of your .ssh folder? Pick any file: does only its path show in the field? (The file is not opened. If you have no such folder, pick a file from another one.)"
+  ask "Click Choose... once more and press Escape. Does only the file list close, and is the path still there?"
+  ask "Type abc in Port and press Return. Does the window stay, with a line below Port, and is everything you typed still there?"
+  ask "Press Escape, then choose Add host name taken. Is \"Another host already has this name.\" below the name, and does Connect through show edge-gate?"
+  ask "Press Escape, then click the menu bar icon and Tunnels. Go back, and look below the list of hosts. Is there an Add Host... button, and does it open the window?"
+  printf '\nPress Escape.\n'
   ask "In all these windows, was all text complete, with nothing cut off or on top of other text?"
   printf '\nLeave no window open, and click the menu bar icon once more.\n'
 }

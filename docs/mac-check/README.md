@@ -1,4 +1,4 @@
-# Try the menu bar app on the Mac, about 15 minutes
+# Try the menu bar app on the Mac, about 20 minutes
 
 A script builds the app, then tells you what to click and saves what it finds. This is the
 first time the app is compiled at all, so a failed build is a useful result too.
@@ -8,9 +8,12 @@ opens no connection. So "No hosts yet" is expected, although the app says that i
 `~/.ssh/config`. To see the app with hosts, click the gear, then Sample Data. There you can
 open hosts, ports, menus and tunnels. Nothing in it is real, and nothing is sent.
 
-The script also offers to look at the login windows, the changed host key and the question
-before Quit. That is optional and takes about 7 minutes more. They are sample data too: type
-only made-up words there, never a real password.
+The script also offers to look at the login windows, the changed host key, the question before
+Quit, the settings and Add Host. That is optional and takes about 12 minutes more. They are
+sample data too: type only made-up words there, never a real password.
+
+One setting is real: the script asks you to turn on "Open Forward Port at login", to look for it
+in System Settings, and to turn it off again. You do not have to log out.
 
 ## Before you start
 
@@ -53,6 +56,9 @@ macos/mac-check.sh
 | **Return on "Open to Anyone…" cancels** | The most important question. If "This is sample data, so nothing was sent." shows, Return pressed the wrong button, and with a real server the port would open to anyone |
 | **Return on "New host key" cancels** (optional part) | As important. If "This is sample data, so nothing was sent." shows, Return trusted a server that nobody has checked |
 | The login windows: in front of other apps, also of one in full screen, ready to type and paste, closed by Escape (optional part) | The app has no Dock icon, so macOS does not bring its windows to the front by itself |
+| "Open Forward Port at login" shows in System Settings, and is gone after you turn it off | macOS keeps this setting, and only a real, signed app can ask for it |
+| In the sample settings, a change that is not made goes back by itself (optional part) | The window must never show a value that the background program does not have |
+| Add Host: the typed text stays after a mistake, and the file list gives only a path (optional part) | The app never opens your key files |
 | A wrong port number gets a message that stays | Return and the text field work together in a way only a Mac shows |
 | The Swift tests run on the Mac | The first run of the Mac's own code for sockets and for starting `fwd` |
 | The app starts its `fwd` | On Linux only stand-in programs were started this way |
@@ -61,8 +67,13 @@ macos/mac-check.sh
 | A small helper (`sleep`) still runs after Quit | "Keep Running" needs the background program to outlive the app. The script stops this helper at the end |
 | The Rust tests, if you say yes | macOS has another version of ssh than the Linux machine |
 
-**Not checked yet: the Local Network permission** (macOS asks before an app may reach a
-server in your home). It needs a `fwd` that can connect, so it comes with a later task.
+**Not checked yet:**
+
+- **The Local Network permission** (macOS asks before an app may reach a server in your home).
+  It needs a `fwd` that can connect, so it comes with a later task.
+- **Whether the app really opens after a login**, and without a window. See it at your next
+  login if you leave the setting on.
+- **What happens after sleep or on another network.** It needs a real connection too.
 
 ## After it
 
@@ -74,8 +85,12 @@ The file stays on the Mac. Do not sync anything back.
 
 ## Remove the app
 
+First turn off "Open Forward Port at login" in the app's settings (Command-comma). Otherwise
+macOS may keep an entry for an app that is gone. If you have deleted the app already, remove the
+entry in System Settings, General, Login Items.
+
 `fwd` ends by itself about a minute after Quit when it has no tunnels. Quit the app from its
-menu first. Only if `fwd` is still there after two minutes, end it in Terminal:
+menu before you delete it. Only if `fwd` is still there after two minutes, end it in Terminal:
 
 ```
 pkill -U "$(id -u)" -f 'Forward Port.app/Contents/Helpers/fwd '
