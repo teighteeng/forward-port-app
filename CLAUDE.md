@@ -10,3 +10,5 @@ Plan, tasks and file ownership: `docs/structure-plan.md` (sections 8 and 9).
   the file name `bin/fwd`. `tests/it/cli.rs` names the built binary too.
 - No sync commands here: `sync-pull` replaces `.git` (plan, section 8).
 - Commits: `type(scope): short title`, no body. No remote.
+- From task 4 on, `fwd` without flags reads the owner's real `~/.ssh/config` and uses `~/.local/state/fwd`. A Claude session never runs it without both `--ssh-config` and `--state-dir`.
+- Do not build or keep scratch files in `/tmp` beyond the short rig folders; it is small on this machine.
