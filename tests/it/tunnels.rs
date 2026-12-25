@@ -30,10 +30,10 @@ impl World {
         Self::with(Rig::start(), |config| config)
     }
 
-    /// `change` gets the config of the rig.
+    /// `change` gets the block of `rig` in the config. The settings that keep every other host
+    /// away from the real `~/.ssh` come after it by themselves.
     fn with(rig: Rig, change: impl FnOnce(String) -> String) -> World {
-        let config = fs::read_to_string(rig.paths().ssh_config.unwrap()).unwrap();
-        let home = StateDir::with_config(&change(config));
+        let home = StateDir::with_config(&change(rig.client_config()));
         World { home, rig }
     }
 
@@ -65,10 +65,20 @@ impl World {
         serde_json::from_str(&self.ok(&["status", "--json"])).unwrap()
     }
 
+    /// On any free local port. Another program can take the port before ssh does, then another
+    /// one is tried.
     fn forward(&self, server_port: u16) -> Tunnel {
-        let (server, local) = (server_port.to_string(), free_port().to_string());
-        let args = ["forward", HOST, &server, &local, "--json"];
-        serde_json::from_str(&self.ok(&args)).unwrap()
+        let server = server_port.to_string();
+        for _ in 0..5 {
+            let local = free_port().to_string();
+            let output = self.fwd(&["forward", HOST, &server, &local, "--json"]);
+            if output.status.success() {
+                return serde_json::from_slice(&output.stdout).unwrap();
+            }
+            let outcome: Outcome = serde_json::from_slice(&output.stdout).unwrap();
+            assert!(is_port_taken(&outcome), "{outcome:?}");
+        }
+        panic!("every free port was taken at once");
     }
 
     fn master(&self) -> u32 {
@@ -76,6 +86,19 @@ impl World {
         assert_eq!(masters.len(), 1, "{masters:?}");
         masters[0]
     }
+}
+
+fn is_port_taken(outcome: &Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Failed {
+            error: Error::Refused {
+                reason: Refusal::LocalPortTaken { .. },
+                ..
+            },
+            ..
+        }
+    )
 }
 
 fn rig_id() -> HostId {
@@ -173,7 +196,7 @@ fn a_scan_shows_the_programs_of_the_server() {
     let tunnel = world.forward(server_port);
     assert_eq!(tunnel.answering, Answering::Yes);
     assert_eq!(tunnel.program, ours.program);
-    let silent = world.forward(free_port());
+    let silent = world.forward(1);
     assert_eq!(silent.answering, Answering::No);
 }
 
@@ -188,7 +211,9 @@ fn a_host_id_stays_the_same_after_a_restart() {
 
 #[test]
 fn a_host_without_a_usable_key_needs_a_login() {
-    let rig = Rig::start();
+    // It accepts passwords, so that a try with an empty one shows up in its log.
+    let rig = Rig::start_with("Match all\n  PasswordAuthentication yes");
+    let sshd_log = rig.dir.join("sshd.log");
     let marker = rig.dir.join("asked");
     let askpass = rig.dir.join("askpass");
     crate::rig::write_private(
@@ -197,13 +222,26 @@ fn a_host_without_a_usable_key_needs_a_login() {
     );
     let made = Command::new("chmod").arg("700").arg(&askpass).status();
     assert!(made.unwrap().success());
+    let proxy_config = rig.dir.join("proxy_config");
     let world = World::with(rig, |config| {
         let refused = config.replace("/client_key", "/host_key");
         let unknown = config.replace("Host rig", "Host unknown");
         let unknown = unknown.replace("/known_hosts", "/no_known_hosts");
-        // `BatchMode` is only in the block of `rig`, and `behind` has to log in to it first.
-        let refused = refused.replace("  BatchMode yes\n", "");
-        format!("{refused}\n{unknown}\nHost behind\n  HostName 127.0.0.1\n  ProxyJump rig\n")
+        // `behind` has to log in to `rig` first, and nothing in this config forbids to ask.
+        let refused = refused.replace("BatchMode yes", "BatchMode no");
+        // The same with an ssh that does not get our config.
+        crate::rig::write_ssh_config(&proxy_config, &refused);
+        let proxy = proxy_config.display();
+        format!(
+            "{refused}\n{unknown}
+Host behind
+  HostName 127.0.0.1
+  ProxyJump rig
+Host by_command
+  HostName 127.0.0.1
+  ProxyCommand ssh -F {proxy} -W %h:%p rig
+"
+        )
     });
     // A daemon with a screen, where ssh could open a window of its own.
     let started = (world.home.fwd(&["status"]))
@@ -212,7 +250,7 @@ fn a_host_without_a_usable_key_needs_a_login() {
         .output();
     assert!(started.unwrap().status.success());
 
-    for name in [HOST, "unknown", "behind"] {
+    for name in [HOST, "unknown", "behind", "by_command"] {
         for args in [&["scan", name][..], &["forward", name, "8080"]] {
             let (error, text) = world.error(args);
             assert_eq!(error, Error::NeedsLogin, "{name}: {text}");
@@ -221,6 +259,13 @@ fn a_host_without_a_usable_key_needs_a_login() {
         assert_eq!(
             host(&world.state(), name).connection,
             Connection::NeedsLogin
+        );
+        let log = fs::read_to_string(&sshd_log).unwrap();
+        // Here nobody but the user can stop the empty passwords.
+        assert_eq!(
+            log.contains("Failed password"),
+            name == "by_command",
+            "{log}"
         );
     }
     assert!(world.state().tunnels.is_empty());
@@ -443,6 +488,97 @@ fn a_local_port_that_is_taken_is_explained() {
     }
 }
 
+/// On macOS ssh may get the port although a program has it on all addresses. Then
+/// `localhost:<port>` would suddenly lead to the server.
+#[test]
+fn a_forward_never_takes_the_port_of_a_program_on_all_addresses() {
+    let world = World::new();
+    for address in ["0.0.0.0:0", "[::]:0"] {
+        // A machine without IPv6 has no second one.
+        let Ok(listener) = TcpListener::bind(address) else {
+            continue;
+        };
+        let port = listener.local_addr().unwrap().port().to_string();
+        let (error, text) = world.error(&["forward", HOST, "80", &port]);
+        let outcome = Outcome::Failed {
+            error,
+            ssh_text: Default::default(),
+        };
+        assert!(is_port_taken(&outcome), "{address}: {text}");
+    }
+    assert!(world.state().tunnels.is_empty());
+}
+
+/// Without `--ssh-config`, ssh has to end up with the same settings as without our own file.
+/// `HOME` is where `Include` looks for `~`, so nothing here reads the real one.
+#[test]
+fn our_own_config_keeps_everything_of_the_users_config() {
+    let home = StateDir::new();
+    let ssh = home.dir.join("home/.ssh");
+    fs::create_dir_all(ssh.join("more")).unwrap();
+    let write = |name: &str, text: &str| crate::rig::write_private(&ssh.join(name), text);
+    write(
+        "config",
+        "Include more/*.conf\nHost a\n  User me\n  BatchMode no\n",
+    );
+    write("more/a.conf", "Host a\n  Port 1234\n");
+    let paths = app::paths::Paths {
+        ssh_config: None,
+        ..home.paths()
+    };
+    paths.make_state_dir().unwrap();
+    let ssh_g = |mut command: Command| {
+        let output = command
+            .env("HOME", home.dir.join("home"))
+            .args(["-G", "--", "a"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let settings = String::from_utf8(output.stdout).unwrap();
+        settings.lines().map(String::from).collect::<Vec<_>>()
+    };
+    let settings = ssh_g(app::ssh::command(&paths).unwrap());
+    for expected in ["user me", "port 1234", "batchmode yes"] {
+        assert!(settings.iter().any(|line| line == expected), "{settings:?}");
+    }
+
+    // The system's file counts too: what it alone sets is still there.
+    let system = std::path::Path::new("/etc/ssh/ssh_config");
+    if system.exists() {
+        let mut only_system = Command::new("ssh");
+        // Debian's ssh changes another setting along with this one.
+        only_system
+            .arg("-F")
+            .arg(system)
+            .args(["-o", "BatchMode=yes"]);
+        for line in ssh_g(only_system) {
+            let name = line.split(' ').next().unwrap();
+            if !["user", "port"].contains(&name) {
+                assert!(settings.contains(&line), "{line} is missing");
+            }
+        }
+    }
+}
+
+/// A folder name can hold what has a meaning in the SSH config.
+#[test]
+fn a_config_path_with_special_characters_works() {
+    let home = StateDir::new();
+    let folder = home.dir.join("a %d \"b\" [c]* ?");
+    fs::create_dir(&folder).unwrap();
+    let config = folder.join("config");
+    crate::rig::write_private(&config, "Host a\n  Port 1234\n");
+    let paths = app::paths::Paths {
+        ssh_config: Some(config),
+        ..home.paths()
+    };
+    paths.make_state_dir().unwrap();
+    let mut command = app::ssh::command(&paths).unwrap();
+    let output = command.args(["-G", "--", "a"]).output().unwrap();
+    let settings = String::from_utf8_lossy(&output.stdout);
+    assert!(settings.contains("\nport 1234\n"), "{output:?}");
+}
+
 /// A server that takes the connection and then says nothing.
 fn silent_world() -> (World, TcpListener) {
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -633,30 +769,27 @@ fn a_paused_client_gets_the_newest_state_only() {
     world.ok(&["scan", HOST]);
     let paused = Raw::join(&world.home);
     let mut busy = Raw::join(&world.home);
-    let forward = |local_port| Action::Forward {
-        host_id: rig_id(),
-        server_port: 80,
-        local_port,
+    let forward = |client: &mut Raw, id: &str| {
+        for _ in 0..5 {
+            let action = Action::Forward {
+                host_id: rig_id(),
+                server_port: 80,
+                local_port: free_port(),
+            };
+            match client.act(id, action) {
+                Outcome::Done { tunnel_id, .. } => return tunnel_id.unwrap(),
+                outcome => assert!(is_port_taken(&outcome), "{outcome:?}"),
+            }
+        }
+        panic!("every free port was taken at once");
     };
     let started = Instant::now();
     for round in 0..15 {
-        let outcome = busy.act(&format!("f{round}"), forward(free_port()));
-        let Outcome::Done { tunnel_id, .. } = outcome else {
-            panic!("{outcome:?}");
-        };
-        let stop = Action::Stop {
-            tunnel_id: tunnel_id.unwrap(),
-        };
+        let tunnel_id = forward(&mut busy, &format!("f{round}"));
+        let stop = Action::Stop { tunnel_id };
         assert!(is_done(&busy.act(&format!("s{round}"), stop)));
     }
-    let last = busy.act("last", forward(free_port()));
-    let Outcome::Done {
-        tunnel_id: Some(last),
-        ..
-    } = last
-    else {
-        panic!("{last:?}");
-    };
+    let last = forward(&mut busy, "last");
     assert!(started.elapsed() < Duration::from_secs(30));
 
     // It goes on: a few old states that were already on their way, then the newest one.

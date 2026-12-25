@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use crate::paths::Paths;
 
-/// In the order of the file. None when there is no file.
+/// In the order of the file. None when there is no file. ssh itself reads the config through the
+/// file that [`super::command`] writes; `ssh -G` (task 6) has to go that way too.
 pub fn names(paths: &Paths) -> Vec<String> {
     let user_config = || {
         let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;

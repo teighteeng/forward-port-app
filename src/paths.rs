@@ -62,6 +62,11 @@ impl Paths {
         self.state_dir.join("daemon.lock")
     }
 
+    /// What every ssh that connects reads, see [`crate::ssh::command`].
+    pub fn own_ssh_config(&self) -> PathBuf {
+        self.state_dir.join("ssh_config")
+    }
+
     pub fn daemon_log(&self) -> PathBuf {
         self.state_dir.join("log/daemon.log")
     }

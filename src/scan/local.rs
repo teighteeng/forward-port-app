@@ -2,7 +2,8 @@
 //! works without a scan tool.
 
 use std::io::ErrorKind;
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::time::Duration;
 
 use super::reached_by;
 use crate::proto::state::{PortUser, Refusal};
@@ -20,8 +21,28 @@ pub fn check(port: u16) -> LocalPort {
     match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
         Err(e) if e.kind() == ErrorKind::AddrInUse => LocalPort::Taken,
         Err(e) if e.kind() == ErrorKind::PermissionDenied => LocalPort::NeedsAdmin,
+        // macOS may allow it although a program listens on all addresses. That program would
+        // then lose its connections to 127.0.0.1 to our forward. Linux never allows it, and
+        // there a connection proves nothing: WSL with mirrored networking goes on accepting for
+        // a moment after a port is closed (tested).
+        _ if cfg!(target_os = "macos") && answers(port) => LocalPort::Taken,
         _ => LocalPort::Free,
     }
+}
+
+/// Whether something listens on exactly 127.0.0.1, as a forward does.
+pub fn is_held(port: u16) -> bool {
+    let bound = TcpListener::bind((Ipv4Addr::LOCALHOST, port));
+    bound.is_err_and(|e| e.kind() == ErrorKind::AddrInUse)
+}
+
+fn answers(port: u16) -> bool {
+    let address = (Ipv4Addr::LOCALHOST, port).into();
+    TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok_and(|stream| {
+        // Without a listener, the system can pick the port itself for our end, and then the
+        // connection leads to itself.
+        stream.local_addr().ok() != stream.peer_addr().ok()
+    })
 }
 
 /// One to offer instead of `port`, easy to recognize.
@@ -69,6 +90,20 @@ mod tests {
         assert!(free_port.is_some());
         drop(listener);
         assert_eq!(refusal(port), None);
+    }
+
+    /// On macOS only `answers` may see this one.
+    #[test]
+    fn a_listener_on_all_addresses_takes_the_port_too() {
+        for address in ["0.0.0.0:0", "[::]:0"] {
+            // A machine without IPv6 has no second one.
+            let Ok(listener) = TcpListener::bind(address) else {
+                continue;
+            };
+            let port = listener.local_addr().unwrap().port();
+            assert!(answers(port), "{address}");
+            assert_eq!(check(port), LocalPort::Taken, "{address}");
+        }
     }
 
     #[test]

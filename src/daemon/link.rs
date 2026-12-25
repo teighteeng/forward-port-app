@@ -12,7 +12,7 @@ use super::Event;
 use crate::proto::state::{Refusal, Scan};
 use crate::proto::{ForeignText, HostId, TunnelId};
 use crate::scan;
-use crate::scan::local::{LocalPort, check};
+use crate::scan::local::is_held;
 use crate::ssh::master::{Failure, Master};
 use crate::ssh::run::{Output, RunError};
 
@@ -170,8 +170,13 @@ fn forward(master: &Master, spec: &Spec) -> Result<(), Refused> {
         ssh_text: ForeignText::new(ssh_text),
         connection_ended: false,
     };
+    // Before, because ssh may get a port that another program has on all addresses.
+    if let Some(reason) = scan::local::refusal(spec.local_port) {
+        return Err(refused(reason, ""));
+    }
     match master.control(&["-O", "forward", "-L", &spec.argument()]) {
         Ok(output) if output.status.success() => Ok(()),
+        // And after, because another program can be faster.
         Ok(output) => Err(match scan::local::refusal(spec.local_port) {
             Some(reason) => refused(reason, ""),
             None => refused(Refusal::Other, &text(&output)),
@@ -193,9 +198,7 @@ fn forward(master: &Master, spec: &Spec) -> Result<(), Refused> {
 fn cancel(master: &Master, spec: &Spec) -> bool {
     match master.control(&["-O", "cancel", "-L", &spec.argument()]) {
         Ok(output) => {
-            output.status.success()
-                && text(&output).trim().is_empty()
-                && check(spec.local_port) != LocalPort::Taken
+            output.status.success() && text(&output).trim().is_empty() && !is_held(spec.local_port)
         }
         Err(_) => false,
     }

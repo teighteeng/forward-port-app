@@ -22,7 +22,7 @@ impl StateDir {
     /// real one.
     pub fn with_config(ssh_config: &str) -> StateDir {
         let dir = super::new_dir();
-        super::write_private(&dir.join("ssh_config"), ssh_config);
+        super::write_ssh_config(&dir.join("ssh_config"), ssh_config);
         let watcher = Command::new("/bin/sh")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rig/watch-state.sh"))
             .arg(&dir)

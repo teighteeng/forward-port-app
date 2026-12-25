@@ -192,7 +192,7 @@ impl Master {
             .open(&self.log)
             .and_then(|log| log.set_len(0).map(|()| log))
             .map_err(Failure::other)?;
-        let mut command = super::command(&self.paths);
+        let mut command = super::command(&self.paths).map_err(Failure::other)?;
         command.args(["-N", "-T", "-S"]);
         command.arg(super::socket_argument(&self.socket));
         OPTIONS.iter().for_each(|option| {
