@@ -1,7 +1,7 @@
 //! One command's talk with the daemon, and the words for what it answers.
 
 use crate::NAME;
-use crate::client;
+use crate::client::{self, Start};
 use crate::paths::Paths;
 use crate::proto::action::Action;
 use crate::proto::reply::Error;
@@ -25,10 +25,11 @@ pub enum Failure {
 impl Session {
     /// Starts the daemon if none runs.
     pub fn start(paths: &Paths) -> Result<Self, String> {
-        let mut connection = client::connect(paths, ClientKind::Command).map_err(|e| match e {
-            client::Error::UpdateNeeded { daemon_is_older } => update_needed(daemon_is_older),
-            client::Error::Failed(message) => message,
-        })?;
+        let mut connection =
+            client::connect(paths, ClientKind::Command, Start::IfNeeded).map_err(|e| match e {
+                client::Error::UpdateNeeded { daemon_is_older } => update_needed(daemon_is_older),
+                client::Error::Failed(message) => message,
+            })?;
         loop {
             if let DaemonMessage::State(state) = next(&mut connection)? {
                 return Ok(Self { connection, state });
@@ -38,7 +39,7 @@ impl Session {
 
     /// Returns when the action has ended. The state then shows its result.
     pub fn act(&mut self, action: Action) -> Result<Option<TunnelId>, Failure> {
-        let sent = self.connection.act(action);
+        let sent = self.connection.writer.act(action);
         let ours = sent.map_err(|e| Failure::Other(format!("cannot talk to the daemon: {e}")))?;
         loop {
             match next(&mut self.connection).map_err(Failure::Other)? {
@@ -115,7 +116,7 @@ impl Session {
 }
 
 fn next(connection: &mut client::Connection) -> Result<DaemonMessage, String> {
-    match connection.read() {
+    match connection.reader.read() {
         Ok(Some(DaemonMessage::Closing { .. }) | None) => Err("the daemon ended, try again".into()),
         Ok(Some(message)) => Ok(message),
         Err(e) => Err(format!("cannot talk to the daemon: {e}")),

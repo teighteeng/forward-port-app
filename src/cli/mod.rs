@@ -19,7 +19,8 @@ use session::{Failure, Session};
 
 fn usage() -> String {
     format!(
-        "usage: {NAME} <command> [--json]
+        "usage: {NAME}                     open the terminal screen
+       {NAME} <command> [--json]
 
   status                             what is connected and open
   scan <host>                        the ports that programs on the server listen on
@@ -34,8 +35,7 @@ fn usage() -> String {
   -h, --help     this help
 
 A host is a name from the SSH config. The commands start the background daemon if none runs,
-and connect with a key, never with a question. The terminal screen and `expose` are not built
-yet.
+and connect with a key, never with a question. `expose` is not built yet.
 
 exit 0 ok, 1 error, 2 wrong usage
 "
@@ -48,6 +48,7 @@ fn wrong_usage(message: &str) -> ExitCode {
 }
 
 enum Command {
+    Screen,
     SelfCheck,
     Daemon,
     Status,
@@ -148,10 +149,7 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
         (true, true) if !all => Command::SelfCheck,
         (true, _) => return wrong_usage("--self-check stands alone"),
         (false, true) if json || all => return wrong_usage("a command is missing"),
-        (false, true) => {
-            eprintln!("{NAME}: the terminal screen is not built yet, see `{NAME} --help`");
-            return ExitCode::FAILURE;
-        }
+        (false, true) => Command::Screen,
         (false, false) => match Command::from_words(&words, all) {
             Ok(command) => command,
             Err(message) => return wrong_usage(&message),
@@ -165,6 +163,7 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
         Err(message) => return fail(&message),
     };
     match command {
+        Command::Screen => crate::tui::run(&paths),
         Command::SelfCheck => self_check::run(&paths),
         Command::Daemon => crate::daemon::run(&paths),
         command => talk(&paths, command, json),
@@ -186,7 +185,7 @@ fn talk(paths: &Paths, command: Command, json: bool) -> ExitCode {
         } => tunnels::forward(&mut session, host, *server, *local, json),
         Command::Stop { which } => tunnels::stop(&mut session, which, json),
         Command::StopAll => tunnels::stop_all(&mut session, json),
-        Command::Status | Command::SelfCheck | Command::Daemon => {
+        Command::Status | Command::Screen | Command::SelfCheck | Command::Daemon => {
             status::print(&session, json);
             Ok(())
         }

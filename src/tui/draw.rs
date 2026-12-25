@@ -1,0 +1,475 @@
+//! Puts a [`View`] on the screen. It knows columns, frames and colours, and decides nothing:
+//! every word and every row comes from the view.
+
+use ratatui::buffer::Buffer;
+use ratatui::style::{Color, Modifier, Style};
+
+use super::text::{cut_end, cut_middle, width};
+use super::view::{
+    Block, Body, DetailBody, DetailPane, DialogBox, DialogLine, FilterLine, Hint, HostLine,
+    HostsPane, PortRow, Ports, TunnelRow, Tunnels, View,
+};
+use super::words::{Status, Tone};
+
+/// Everything is readable without colour too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Colors {
+    On,
+    /// `NO_COLOR` is set.
+    Off,
+}
+
+pub fn draw(view: &View, colors: Colors, buffer: &mut Buffer) {
+    let mut canvas = Canvas { buffer, colors };
+    let high = usize::from(view.height);
+    match &view.body {
+        Body::Plain(block) => canvas.block(block, 0, 0),
+        Body::Message { title, block } => {
+            let below = view.keys.len().max(1) + view.notice.len();
+            let frame = Frame {
+                x: 0,
+                width: view.width.into(),
+                height: high.saturating_sub(below),
+                focused: false,
+            };
+            canvas.frame(&frame, title);
+            canvas.block(block, 0, 1);
+        }
+        Body::Panes { hosts, detail } => {
+            canvas.hosts(hosts);
+            if let Some(detail) = detail {
+                canvas.detail(detail);
+            }
+        }
+    }
+    let keys = high.saturating_sub(view.keys.len().max(1));
+    for (number, line) in view.notice.iter().enumerate() {
+        let y = keys.saturating_sub(view.notice.len()) + number;
+        if number == 0 {
+            canvas.put(1, y, "!", canvas.warning());
+        }
+        canvas.put(3, y, line, canvas.bold());
+    }
+    canvas.keys(&view.keys, 0, keys);
+    if let Some(dialog) = &view.dialog {
+        canvas.dialog(dialog);
+    }
+}
+
+struct Canvas<'a> {
+    buffer: &'a mut Buffer,
+    colors: Colors,
+}
+
+#[derive(Clone, Copy)]
+struct Frame {
+    x: usize,
+    width: usize,
+    height: usize,
+    focused: bool,
+}
+
+impl Frame {
+    /// The column after the last one for text, one before the frame.
+    fn end(&self) -> usize {
+        self.x + self.width.saturating_sub(2)
+    }
+}
+
+impl Canvas<'_> {
+    // Styles
+
+    fn color(&self, color: Color) -> Style {
+        match self.colors {
+            Colors::On => Style::new().fg(color),
+            Colors::Off => Style::new(),
+        }
+    }
+
+    fn bold(&self) -> Style {
+        Style::new().add_modifier(Modifier::BOLD)
+    }
+
+    fn key(&self) -> Style {
+        self.color(Color::Cyan).add_modifier(Modifier::BOLD)
+    }
+
+    fn warning(&self) -> Style {
+        self.color(Color::Yellow).add_modifier(Modifier::BOLD)
+    }
+
+    fn line(&self, focused: bool) -> Style {
+        self.color(if focused {
+            Color::Cyan
+        } else {
+            Color::DarkGray
+        })
+    }
+
+    fn tone(&self, tone: Tone) -> Style {
+        match tone {
+            Tone::Plain => Style::new(),
+            Tone::Good => self.color(Color::Green),
+            Tone::Warning => self.color(Color::Yellow),
+            Tone::Bad => self.color(Color::Red),
+        }
+    }
+
+    // Parts
+
+    /// Nothing outside the screen. Returns the column after the text.
+    fn put(&mut self, x: usize, y: usize, text: &str, style: Style) -> usize {
+        let area = self.buffer.area;
+        if x < area.width.into() && y < area.height.into() {
+            let room = usize::from(area.width) - x;
+            self.buffer
+                .set_stringn(x as u16, y as u16, text, room, style);
+        }
+        x + width(text)
+    }
+
+    /// Ends before the column `end`.
+    fn put_right(&mut self, end: usize, y: usize, text: &str, style: Style) {
+        self.put(end.saturating_sub(width(text)), y, text, style);
+    }
+
+    fn put_status(&mut self, end: usize, y: usize, status: &Status) {
+        self.put_right(end, y, &status.text, self.tone(status.tone));
+    }
+
+    /// The selected row. Its colours go, because not all of them are readable in reverse.
+    fn reverse(&mut self, x: usize, y: usize, cells: usize) {
+        for x in x..x + cells {
+            if let Some(cell) = self.buffer.cell_mut((x as u16, y as u16)) {
+                cell.fg = Color::Reset;
+                cell.modifier.insert(Modifier::REVERSED);
+            }
+        }
+    }
+
+    fn rule(&mut self, frame: &Frame, y: usize, ends: [&str; 2]) {
+        let line = "─".repeat(frame.width.saturating_sub(2));
+        let text = format!("{}{line}{}", ends[0], ends[1]);
+        self.put(frame.x, y, &text, self.line(frame.focused));
+    }
+
+    fn frame(&mut self, frame: &Frame, title: &str) {
+        if frame.height < 2 {
+            return;
+        }
+        self.rule(frame, 0, ["┌", "┐"]);
+        for y in 1..frame.height - 1 {
+            let line = self.line(frame.focused);
+            self.put(frame.x, y, "│", line);
+            self.put(frame.x + frame.width - 1, y, "│", line);
+        }
+        self.rule(frame, frame.height - 1, ["└", "┘"]);
+        let title = cut_middle(title, frame.width.saturating_sub(6));
+        self.put(frame.x + 2, 0, &format!(" {title} "), self.bold());
+    }
+
+    /// Text in a line of the frame, at its right end.
+    fn in_rule(&mut self, frame: &Frame, y: usize, text: &str) {
+        self.put_right(frame.end(), y, &format!(" {text} "), Style::new());
+    }
+
+    fn block(&mut self, block: &Block, x: usize, y: usize) {
+        let x = x + Block::MARGIN;
+        let mut y = y + block.top;
+        for line in &block.title {
+            self.put(x, y, line, self.bold());
+            y += 1;
+        }
+        for line in block.text.iter().chain(&block.quote) {
+            y += 1;
+            self.put(x, y, line, Style::new());
+        }
+    }
+
+    fn banner(&mut self, frame: &Frame, y: usize, lines: &[(bool, String)]) {
+        for (number, (is_start, line)) in lines.iter().enumerate() {
+            if *is_start {
+                self.put(frame.x + 1, y + number, "!", self.warning());
+            }
+            let style = self.tone(Tone::Warning);
+            self.put(frame.x + 3, y + number, line, style);
+        }
+    }
+
+    fn filter(&mut self, frame: &Frame, y: usize, filter: &FilterLine) {
+        self.put(frame.x + 3, y, "/", self.key());
+        let text = cut_middle(&filter.text, frame.width.saturating_sub(8));
+        let end = self.put(frame.x + 5, y, &text, Style::new());
+        if filter.typing {
+            self.reverse(end, y, 1);
+        }
+    }
+
+    fn mark(&mut self, frame: &Frame, y: usize) {
+        self.put(frame.x + 1, y, ">", self.key());
+    }
+
+    fn keys(&mut self, rows: &[Vec<Hint>], x: usize, y: usize) {
+        for (number, row) in rows.iter().enumerate() {
+            let mut x = x + 1;
+            for hint in row {
+                x = self.put(x, y + number, hint.key, self.key());
+                x = self.put(x + 1, y + number, hint.label, Style::new()) + 2;
+            }
+        }
+    }
+
+    // Panes
+
+    fn hosts(&mut self, pane: &HostsPane) {
+        let frame = Frame {
+            x: 0,
+            width: pane.width,
+            height: pane.height,
+            focused: pane.focused,
+        };
+        self.frame(&frame, &pane.title);
+        let mut y = 1;
+        self.banner(&frame, y, &pane.banner);
+        if !pane.banner.is_empty() {
+            y += pane.banner.len() + 1;
+        }
+        if let Some(filter) = &pane.filter {
+            self.filter(&frame, y, filter);
+            y += 2;
+        }
+        if let Some(message) = &pane.message {
+            self.block(message, 0, y);
+        }
+        for (number, row) in pane.rows.iter().enumerate() {
+            self.host(&frame, y + number, row);
+        }
+        if let Some(above) = &pane.above {
+            self.in_rule(&frame, 0, above);
+        }
+        if let Some(below) = &pane.below {
+            self.in_rule(&frame, pane.height.saturating_sub(1), below);
+        }
+    }
+
+    fn host(&mut self, frame: &Frame, y: usize, row: &HostLine) {
+        match row {
+            HostLine::Blank => {}
+            HostLine::Heading(text) => {
+                self.put(2, y, text, self.bold());
+            }
+            HostLine::Host {
+                name,
+                marked,
+                status,
+                current,
+            } => {
+                let room = frame.width.saturating_sub(6 + width(&status.text));
+                let style = if *current { self.bold() } else { Style::new() };
+                self.put(3, y, &cut_middle(name, room), style);
+                self.put_status(frame.end(), y, status);
+                if *marked {
+                    self.put(2, y, "!", self.warning());
+                }
+                if *current {
+                    self.mark(frame, y);
+                    if frame.focused {
+                        self.reverse(1, y, frame.width - 2);
+                    }
+                }
+            }
+        }
+    }
+
+    fn detail(&mut self, pane: &DetailPane) {
+        let frame = Frame {
+            x: pane.x,
+            width: pane.width,
+            height: pane.height,
+            focused: pane.focused,
+        };
+        self.frame(&frame, &pane.title);
+        let room = (pane.width).saturating_sub(width(&pane.status.text) + 6);
+        let login = cut_middle(&pane.login, room);
+        self.put(frame.x + 2, 1, &login, Style::new());
+        self.put_status(frame.end(), 1, &pane.status);
+        let mut y = 2;
+        if !pane.banner.is_empty() {
+            self.rule(&frame, y, ["├", "┤"]);
+            self.banner(&frame, y + 1, &pane.banner);
+            y += 1 + pane.banner.len();
+        }
+        self.rule(&frame, y, ["├", "┤"]);
+        match &pane.body {
+            DetailBody::Message(message) => self.block(message, frame.x, y + 1),
+            DetailBody::Lists { tunnels, ports } => {
+                let y = self.tunnels(&frame, y, tunnels);
+                self.ports(&frame, y, ports);
+            }
+        }
+    }
+
+    /// Returns the row after it.
+    fn tunnels(&mut self, frame: &Frame, y: usize, tunnels: &Tunnels) -> usize {
+        self.put(frame.x + 2, y, &format!(" {} ", tunnels.title), self.bold());
+        let mut y = y + 1;
+        if let Some(empty) = tunnels.empty {
+            self.put(frame.x + 3, y, empty, Style::new());
+        } else {
+            self.put(frame.x + 3, y, "This machine", Style::new());
+            self.put(frame.x + Self::SERVER, y, "Server", Style::new());
+            self.put_right(frame.end(), y, "Tunnel", Style::new());
+        }
+        y += 1;
+        for row in &tunnels.rows {
+            self.tunnel(frame, y, row);
+            for line in &row.notice {
+                y += 1;
+                self.put(frame.x + 5, y, line, Style::new());
+            }
+            y += 1;
+        }
+        self.rule(frame, y, ["├", "┤"]);
+        self.more(frame, y, &tunnels.more);
+        y + 1
+    }
+
+    fn more(&mut self, frame: &Frame, y: usize, parts: &[Status]) {
+        if parts.is_empty() {
+            return;
+        }
+        let texts: Vec<_> = parts.iter().map(|part| part.text.as_str()).collect();
+        let cells = width(&texts.join(", ")) + 2;
+        let mut x = self.put(frame.end().saturating_sub(cells), y, " ", Style::new());
+        for (number, part) in parts.iter().enumerate() {
+            if number > 0 {
+                x = self.put(x, y, ", ", Style::new());
+            }
+            x = self.put(x, y, &part.text, self.tone(part.tone));
+        }
+        self.put(x, y, " ", Style::new());
+    }
+
+    /// The column of the server's port, in the pane.
+    const SERVER: usize = 22;
+
+    fn tunnel(&mut self, frame: &Frame, y: usize, row: &TunnelRow) {
+        let middle = frame.x + Self::SERVER + 6;
+        self.put(frame.x + 3, y, &cut_end(&row.left, 15), Style::new());
+        self.put(frame.x + 19, y, row.arrow, self.key());
+        self.put(frame.x + Self::SERVER, y, &row.server_port, Style::new());
+        let end = frame.end();
+        let (mut text, mut status) = (row.middle.text.clone(), row.status.text.clone());
+        if row.middle_is_warning {
+            status = cut_end(&status, end.saturating_sub(middle + width(&text) + 1));
+        }
+        let start = end.saturating_sub(width(&status));
+        text = cut_end(&text, start.saturating_sub(middle + 1));
+        self.put(middle, y, &text, self.tone(row.middle.tone));
+        self.put(start, y, &status, self.tone(row.status.tone));
+        if row.current {
+            self.mark(frame, y);
+            self.reverse(frame.x + 1, y, frame.width - 2);
+        }
+    }
+
+    fn ports(&mut self, frame: &Frame, mut y: usize, ports: &Ports) {
+        if ports.focused {
+            self.put(frame.x + 1, y, "*", self.bold());
+        }
+        self.put(frame.x + 2, y, &ports.tab, self.bold());
+        y += 1;
+        if let Some(filter) = &ports.filter {
+            self.filter(frame, y, filter);
+            y += 1;
+        }
+        if let Some(message) = &ports.message {
+            self.block(message, frame.x, y);
+        }
+        for (number, row) in ports.rows.iter().enumerate() {
+            self.port(frame, y + number, row);
+        }
+        let rule = frame.height.saturating_sub(3);
+        self.rule(frame, rule, ["├", "┤"]);
+        if let Some(range) = &ports.range {
+            self.in_rule(frame, rule, range);
+        }
+        let footer = cut_middle(&ports.footer, frame.width.saturating_sub(6));
+        self.put(frame.x + 3, rule + 1, &footer, Style::new());
+    }
+
+    fn port(&mut self, frame: &Frame, y: usize, row: &PortRow) {
+        let end = frame.end();
+        let tunnel = row.tunnel.as_ref();
+        let tunnel_start = tunnel.map_or(end, |tunnel| end - width(&tunnel.text).min(end));
+        let address_cells = frame.width.saturating_sub(41).clamp(9, 15);
+        let program_cells = frame.width.saturating_sub(27 + address_cells);
+        let program = frame.x + 10;
+        self.put_right(program - 2, y, &row.port, self.bold());
+        let room = program_cells.min(tunnel_start.saturating_sub(program + 1));
+        self.put(program, y, &cut_end(&row.program, room), Style::new());
+
+        let address = cut_middle(&row.address, address_cells - width(&row.more_addresses));
+        let address = format!("{address}{}", row.more_addresses);
+        let start = program + program_cells + 1;
+        if tunnel.is_none() || start + width(&address) < tunnel_start {
+            self.put(start, y, &address, Style::new());
+        }
+        if let Some(tunnel) = tunnel {
+            self.put_status(end, y, tunnel);
+        }
+        if row.current {
+            self.mark(frame, y);
+            self.reverse(frame.x + 1, y, frame.width - 2);
+        }
+    }
+
+    fn dialog(&mut self, dialog: &DialogBox) {
+        let height = dialog.lines.len() + dialog.keys.len() + 2;
+        // It never leaves the screen, whatever its text.
+        let y = (dialog.y).min(usize::from(self.buffer.area.height).saturating_sub(height));
+        let (x, wide) = (dialog.x, dialog.width);
+        let line = match dialog.is_warning {
+            true => self.color(Color::Yellow),
+            false => self.color(Color::Cyan),
+        };
+        let rule = "─".repeat(wide.saturating_sub(2));
+        for y in y..y + height {
+            // A wide letter that the edge would cut in half goes.
+            let before = (x.saturating_sub(1) as u16, y as u16);
+            if let Some(cell) = self.buffer.cell_mut(before)
+                && width(cell.symbol()) > 1
+            {
+                cell.set_symbol(" ");
+            }
+            self.put(x, y, &" ".repeat(wide), Style::reset());
+            self.put(x, y, "│", line);
+            self.put(x + wide - 1, y, "│", line);
+        }
+        self.put(x, y, &format!("┌{rule}┐"), line);
+        self.put(x, y + height - 1, &format!("└{rule}┘"), line);
+        let title = cut_end(&dialog.title, wide.saturating_sub(6));
+        let style = line.add_modifier(Modifier::BOLD);
+        self.put(x + 2, y, &format!(" {title} "), style);
+
+        for (number, content) in dialog.lines.iter().enumerate() {
+            let y = y + 1 + number;
+            match content {
+                DialogLine::Blank => {}
+                DialogLine::Text(text) => {
+                    self.put(x + 2, y, text, Style::new());
+                }
+                DialogLine::Problem(text) => {
+                    let style = self.color(Color::Red).add_modifier(Modifier::BOLD);
+                    self.put(x + 2, y, text, style);
+                }
+                DialogLine::Field { label, value } => {
+                    let field = self.put(x + 2, y, label, Style::new()) + 1;
+                    self.put(field + 1, y, value, Style::new());
+                    self.reverse(field, y, 9);
+                }
+            }
+        }
+        self.keys(&dialog.keys, x + 1, y + 1 + dialog.lines.len());
+    }
+}

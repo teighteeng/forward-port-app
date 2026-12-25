@@ -11,8 +11,8 @@ use crate::paths::Paths;
 use crate::proto::action::Action;
 use crate::proto::frame::{LineReader, ReadError, to_line};
 use crate::proto::{
-    ActionId, ClientKind, ClientMessage, ClosingReason, DaemonMessage, Hello, PROTOCOL, Verdict,
-    Welcome,
+    ActionId, Answer, ClientId, ClientKind, ClientMessage, ClosingReason, DaemonMessage, Hello,
+    PROTOCOL, PromptId, Verdict, Welcome,
 };
 
 /// For a daemon to start, or to come back after a handover.
@@ -21,11 +21,27 @@ const START_LIMIT: Duration = Duration::from_secs(10);
 /// For a running daemon to answer a `hello`.
 const WELCOME_LIMIT: Duration = Duration::from_secs(5);
 
-/// An accepted connection.
+/// An accepted connection. The two halves can go to different threads.
 pub struct Connection {
+    pub reader: Reader,
+    pub writer: Writer,
+    /// Who this client is in the state.
+    pub client_id: ClientId,
+}
+
+pub struct Reader(LineReader<BufReader<UnixStream>>);
+
+pub struct Writer {
     stream: UnixStream,
-    reader: LineReader<BufReader<UnixStream>>,
     last_action: u64,
+}
+
+/// Whether to start a daemon if none runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    IfNeeded,
+    /// After a handover: the client that got `handing_over` does it.
+    Never,
 }
 
 #[derive(Debug)]
@@ -52,10 +68,10 @@ enum Greeting {
     NoDaemon,
 }
 
-/// Starts the daemon if none runs.
-pub fn connect(paths: &Paths, client: ClientKind) -> Result<Connection, Error> {
+/// Waits up to [`START_LIMIT`] for a daemon that is just starting.
+pub fn connect(paths: &Paths, client: ClientKind, start_one: Start) -> Result<Connection, Error> {
     let deadline = Instant::now() + START_LIMIT;
-    let mut may_start = true;
+    let mut may_start = start_one == Start::IfNeeded;
     let mut starting: Option<Receiver<io::Result<Output>>> = None;
     loop {
         match greet(paths, client)? {
@@ -126,13 +142,13 @@ fn greet(paths: &Paths, client: ClientKind) -> Result<Greeting, Error> {
         result => result.map_err(broken)?,
     }
     let reader = LineReader::new(BufReader::new(stream.try_clone().map_err(broken)?));
-    let mut connection = Connection {
+    let mut reader = Reader(reader);
+    let mut writer = Writer {
         stream,
-        reader,
         last_action: 0,
     };
     // An error here shows up as an end when reading.
-    let _ = connection.send(&ClientMessage::Hello(Hello {
+    let _ = writer.send(&ClientMessage::Hello(Hello {
         protocol: PROTOCOL,
         build: crate::build_number(),
         client,
@@ -141,7 +157,7 @@ fn greet(paths: &Paths, client: ClientKind) -> Result<Greeting, Error> {
         can_take_over: true,
     }));
     loop {
-        let welcome = match connection.reader.read() {
+        let welcome = match reader.read() {
             Ok(Some(DaemonMessage::Welcome(welcome))) => welcome,
             Ok(Some(DaemonMessage::Closing {
                 reason: ClosingReason::Handover,
@@ -162,12 +178,16 @@ fn greet(paths: &Paths, client: ClientKind) -> Result<Greeting, Error> {
         };
         return match welcome.verdict {
             Verdict::Accepted => {
-                match connection.stream.set_read_timeout(None) {
+                match writer.stream.set_read_timeout(None) {
                     Err(e) if is_closed(&e) => return Ok(Greeting::NoDaemon),
                     result => result.map_err(broken)?,
                 }
-                let _ = connection.act(environment());
-                Ok(Greeting::Accepted(connection))
+                let _ = writer.act(environment());
+                Ok(Greeting::Accepted(Connection {
+                    reader,
+                    writer,
+                    client_id: welcome.client_id,
+                }))
             }
             Verdict::HandingOver => Ok(Greeting::HandingOver),
             Verdict::HandoverWaiting => continue,
@@ -197,12 +217,14 @@ fn environment() -> Action {
     }
 }
 
-impl Connection {
+impl Reader {
     /// The next message, or `None` when the connection is over.
     pub fn read(&mut self) -> Result<Option<DaemonMessage>, ReadError> {
-        self.reader.read()
+        self.0.read()
     }
+}
 
+impl Writer {
     /// The reply will have the id this returns.
     pub fn act(&mut self, action: Action) -> io::Result<ActionId> {
         self.last_action += 1;
@@ -212,6 +234,10 @@ impl Connection {
             action,
         })?;
         Ok(id)
+    }
+
+    pub fn answer(&mut self, prompt_id: PromptId, answer: Answer) -> io::Result<()> {
+        self.send(&ClientMessage::Answer { prompt_id, answer })
     }
 
     fn send(&mut self, message: &ClientMessage) -> io::Result<()> {

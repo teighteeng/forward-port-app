@@ -9,4 +9,5 @@ mod proto;
 #[path = "../rig/mod.rs"]
 mod rig;
 mod rig_login;
+mod tui;
 mod tunnels;

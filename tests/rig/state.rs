@@ -54,6 +54,12 @@ impl StateDir {
         Self::processes(|line| line.contains(&wanted) && line.ends_with(" daemon"))
     }
 
+    /// The process numbers of the terminal screens that use this folder.
+    pub fn clients(&self) -> Vec<u32> {
+        let wanted = format!("--state-dir {}", self.paths().state_dir.display());
+        Self::processes(|line| line.contains("/fwd ") && line.ends_with(&wanted))
+    }
+
     /// The process numbers of the shared ssh connections with a socket in this folder.
     pub fn masters(&self) -> Vec<u32> {
         let wanted = format!("-S {}/s/", self.paths().state_dir.display());

@@ -20,13 +20,13 @@ use crate::client::{Raw, is_done, signal, wait_until};
 use crate::rig::{HOST, Rig, StateDir, free_port};
 
 /// The daemon goes first, then its server.
-struct World {
-    home: StateDir,
+pub struct World {
+    pub home: StateDir,
     rig: Rig,
 }
 
 impl World {
-    fn new() -> World {
+    pub fn new() -> World {
         Self::with(Rig::start(), |config| config)
     }
 
@@ -61,7 +61,7 @@ impl World {
         }
     }
 
-    fn state(&self) -> State {
+    pub fn state(&self) -> State {
         serde_json::from_str(&self.ok(&["status", "--json"])).unwrap()
     }
 
@@ -124,7 +124,7 @@ fn is_running(pid: u32) -> bool {
 }
 
 /// A program on the server: says its name to everybody who connects.
-fn program(name: &'static str) -> u16 {
+pub fn program(name: &'static str) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     thread::spawn(move || {
@@ -135,7 +135,7 @@ fn program(name: &'static str) -> u16 {
     port
 }
 
-fn ask(port: u16) -> Option<String> {
+pub fn ask(port: u16) -> Option<String> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
