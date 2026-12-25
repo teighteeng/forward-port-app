@@ -67,6 +67,53 @@ final class DaemonStarterTests: XCTestCase {
         }
     }
 
+    /// A made-up daemon: a shell script that gets the daemon's arguments.
+    private func startDaemon(_ script: String) throws -> StartedDaemon {
+        let program = folder.appendingPathComponent("fwd")
+        try "#!/bin/sh\n\(script)\n".write(to: program, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o700], ofItemAtPath: program.path)
+        return try DaemonStarter.startDaemon(
+            at: DaemonPlace(program: program.path, stateFolder: folder.path + "/state"),
+            environment: ["PATH": "/usr/bin:/bin"])
+    }
+
+    private func end(of daemon: StartedDaemon) -> StartedDaemon.End? {
+        for _ in 0..<200 where daemon.end == nil { usleep(20_000) }
+        return daemon.end
+    }
+
+    func testTellsHowTheDaemonEnded() throws {
+        let failed = try startDaemon("echo \"cannot: $*\" >&2; exit 1")
+        XCTAssertEqual(
+            end(of: failed),
+            .init(succeeded: false, errors: "cannot: --state-dir \(folder.path)/state daemon"))
+        XCTAssertEqual(end(of: try startDaemon("exit 0")), .init(succeeded: true, errors: ""))
+    }
+
+    /// As the daemon does it: its error output goes to a log file once it is ready.
+    func testADaemonThatRunsHasNotEnded() throws {
+        let pid = folder.appendingPathComponent("pid").path
+        let daemon = try startDaemon("exec 2>/dev/null; echo $$ >\(pid); exec sleep 30")
+        for _ in 0..<100 where (try? String(contentsOfFile: pid, encoding: .utf8))?.last != "\n" {
+            usleep(20_000)
+        }
+        let number = try XCTUnwrap(
+            Int32(
+                try String(contentsOfFile: pid, encoding: .utf8)
+                    .trimmingCharacters(in: .newlines)))
+        XCTAssertNil(daemon.end)
+        kill(number, SIGKILL)
+        XCTAssertEqual(end(of: daemon)?.succeeded, false)
+    }
+
+    func testFindsTheDaemonInTheAppAndItsFolder() {
+        let place = DaemonPlace(
+            app: URL(fileURLWithPath: "/Applications/Forward Port.app"), home: "/Users/a")
+        XCTAssertEqual(place.program, "/Applications/Forward Port.app/Contents/Helpers/fwd")
+        XCTAssertEqual(place.socket, "/Users/a/.local/state/fwd/daemon.sock")
+    }
+
     func testMacCheckWritesTheReportAndStartsTheHelper() throws {
         let target = folder.appendingPathComponent("a/b", isDirectory: true)
         let pid = try MacCheck.run(
