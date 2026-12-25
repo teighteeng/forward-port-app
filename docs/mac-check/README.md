@@ -13,6 +13,12 @@ This version shows sample hosts only and connects to nothing.
    Account, Manage Certificates, "+", Apple Development. With it, macOS should remember the
    permissions you give the app. Without it the script still works and says "ad hoc".
 
+## Every try starts with the installer
+
+`bin/fwd-install-app` builds the app and puts a copy of the terminal program `fwd` in it, so
+both are the same build. The check below runs it for you. For any other try, run it yourself
+first, and do not start the app from Xcode.
+
 ## Run it
 
 In Terminal, in the project folder:
@@ -43,9 +49,11 @@ server in your home). It needs a `fwd` that can connect, so it comes with a late
 
 ## After it
 
-The result is a new file here, `result-<date>.txt`. Your name, the Mac's name, addresses and
-your home folder are replaced in it, but read it once before you share it. Tell the session
-that runs this project that the file is there, before you sync anything.
+1. The result is a new file in this folder, `result-<date>.txt`. Open it and read it once:
+   your name, the Mac's name, addresses and your home folder are replaced in it.
+2. Copy all of its text and paste it into the "Forward Port App" session.
+
+The file stays on the Mac. Do not sync anything back.
 
 To remove the app: quit it and delete "Forward Port" from the Applications folder in your
 home folder.
