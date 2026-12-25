@@ -8,6 +8,10 @@ opens no connection. So "No hosts yet" is expected, although the app says that i
 `~/.ssh/config`. To see the app with hosts, click the gear, then Sample Data. There you can
 open hosts, ports, menus and tunnels. Nothing in it is real, and nothing is sent.
 
+The script also offers to look at the login windows, the changed host key and the question
+before Quit. That is optional and takes about 7 minutes more. They are sample data too: type
+only made-up words there, never a real password.
+
 ## Before you start
 
 1. **Xcode** is installed, and you opened it once and accepted its questions.
@@ -35,6 +39,8 @@ macos/mac-check.sh
 - Then follow the lines that start with `>>`. Open the app with a double-click in Finder, as
   the script says. An app opened from Terminal gets Terminal's settings, and the check would
   prove nothing.
+- At the end the script asks you to quit the app. If a window asks first, click Keep Running or
+  Quit Anyway.
 - If something looks wrong, answer `n` and write what you saw.
 
 ## What it checks
@@ -45,6 +51,8 @@ macos/mac-check.sh
 | The icon shows, changes between its three states, and the window opens and closes | Same |
 | The screens in Sample Data: a host with its tunnels, both lists of ports, the Tunnels screen, no text cut off | They were never drawn before, only read as text |
 | **Return on "Open to Anyone…" cancels** | The most important question. If "This is sample data, so nothing was sent." shows, Return pressed the wrong button, and with a real server the port would open to anyone |
+| **Return on "New host key" cancels** (optional part) | As important. If "This is sample data, so nothing was sent." shows, Return trusted a server that nobody has checked |
+| The login windows: in front of other apps, also of one in full screen, ready to type and paste, closed by Escape (optional part) | The app has no Dock icon, so macOS does not bring its windows to the front by itself |
 | A wrong port number gets a message that stays | Return and the text field work together in a way only a Mac shows |
 | The Swift tests run on the Mac | The first run of the Mac's own code for sockets and for starting `fwd` |
 | The app starts its `fwd` | On Linux only stand-in programs were started this way |

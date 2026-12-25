@@ -19,18 +19,22 @@ public struct PopoverModel: Equatable, Sendable {
         case connectAgain
         case addHost
         case openNetworkSettings
-        case showLogin(HostId)
-        case showKeyChange(HostId)
+        /// A new window comes to the front by itself; this is for one that is open already.
+        case bringToFront(AppWindow)
+        /// Call `quitTimeIsUp` with this number after `quitSeconds`.
+        case startQuitTimer(Int)
+        /// Call `pauseIsOver` with this number after `pauseSeconds`.
+        case startPause(Int)
+        /// End the app now. The daemon goes on.
+        case quit
     }
 
     public private(set) var link = Link.starting
     /// Dropped with the connection, never kept: an old "server only" could be wrong by now.
     public private(set) var state: DaemonState?
     public private(set) var screen = Screen.hosts
-    /// The open question of each login of this app.
-    public private(set) var prompts: [ActionId: Prompt] = [:]
     /// What went wrong with the last click, until the next one.
-    public private(set) var notice: Notice?
+    public internal(set) var notice: Notice?
     /// The title of the sample on screen. While there is one, nothing is sent.
     public private(set) var sample: String?
 
@@ -43,6 +47,18 @@ public struct PopoverModel: Equatable, Sendable {
     /// The host the daemon was last told about.
     private var toldHost: HostId?
     private var pending: [ActionId: DaemonAction] = [:]
+
+    // The windows, see `AppWindow`.
+    var logins: [ActionId: Login] = [:]
+    var loginCount = 0
+    var questionCount = 0
+    /// Their windows were closed, and the reply has not come yet.
+    var closedLogins: Set<ActionId> = []
+    var keyChange: ShownKeyChange?
+    var quitStep: QuitStep?
+    var quitAttempt = 0
+    /// The question that belongs to the sample.
+    var samplePrompt: Prompt?
 
     public init() {}
 
@@ -71,7 +87,8 @@ public struct PopoverModel: Equatable, Sendable {
 
     public var hostDetail: HostDetail? {
         guard let state, case .host(let id) = screen else { return nil }
-        return HostDetail(id, in: state, clientId: clientId, input: page)
+        return HostDetail(
+            id, in: state, clientId: clientId, input: page, hasLoginWindow: hasLogin(id))
     }
 
     /// For "Scanned 8 s ago", in Unix seconds. The samples have a clock of their own.
@@ -96,18 +113,19 @@ public struct PopoverModel: Equatable, Sendable {
         case .state(let state):
             self.state = state
             if case .host(let id) = screen, state.host(id) == nil { go(to: .hosts) }
+            updateKeyChange()
         case .prompt(let prompt):
-            prompts[prompt.actionId] = prompt
-            // Until M4 brings the window. A login nobody can answer would stay open.
-            let host = state?.host(prompt.hostId)?.name ?? prompt.loginHost
-            notice = Notice(
-                "The login to \(host) was cancelled, because this version cannot ask you "
-                    + "anything yet.")
-            return [.answer(prompt.id, .cancel)] + tellShownHost()
+            return asked(prompt) + tellShownHost()
         case .reply(let id, let outcome):
-            prompts[id] = nil
-            guard let action = pending.removeValue(forKey: id) else { break }
+            closedLogins.remove(id)
+            let action = pending.removeValue(forKey: id)
+            let effects = loginEnded(id, outcome, action)
+            guard let action else { return effects + tellShownHost() }
+            if action == .stopAll { return stoppedAll(outcome) }
+            if let host = keyChange?.host, action == .connect(host) { keyChange?.wasTried = true }
+            updateKeyChange()
             if case .failed(let error, let text) = outcome { failed(error, text, action) }
+            return effects + tellShownHost()
         }
         return tellShownHost()
     }
@@ -115,7 +133,11 @@ public struct PopoverModel: Equatable, Sendable {
     /// After the effect `send`. Without an id there was no connection.
     public mutating func sent(_ action: DaemonAction, id: ActionId?) {
         guard let id else {
-            notice = .connectionLost
+            if action == .stopAll, quitStep == .stopping {
+                quitStep = .failed(.connectionLost)
+            } else {
+                notice = .connectionLost
+            }
             return
         }
         pending[id] = action
@@ -158,12 +180,15 @@ public struct PopoverModel: Equatable, Sendable {
         switch command {
         case .send(let action):
             guard sample == nil else {
-                notice = Notice("This is sample data, so nothing was sent.")
+                notice = .sampleOnly
+                keyChange = nil
                 return []
             }
             return isPending(action) ? [] : [.send(action)]
         case .ask(let form): page.form = form
-        case .copy(let text): return [.copy(text)]
+        case .copy(let text):
+            if keyChange?.change.removeCommand == text { keyChange?.isCopied = true }
+            return [.copy(text)]
         case .openInBrowser(let url): return sample == nil ? [.openInBrowser(url)] : []
         case .showHosts: go(to: .hosts)
         case .showTunnels(let host): go(to: .tunnels(host))
@@ -187,32 +212,53 @@ public struct PopoverModel: Equatable, Sendable {
         case .dismissNotice: break
         case .addHost: return [.addHost]
         case .openNetworkSettings: return [.openNetworkSettings]
-        case .showLogin(let host): return [.showLogin(host)]
-        case .showKeyChange(let host): return [.showKeyChange(host)]
+        case .showLogin(let host): return showLogin(host)
+        case .showKeyChange(let host): return showKeyChange(host)
+        case .trustHostKey(let login): return trustHostKey(login)
+        case .tryLoginAgain(let login): return tryLoginAgain(login)
+        case .close(let window): return close(window)
+        case .stopAndQuit: return stopAndQuit()
+        case .quitNow: return [.quit]
         }
         return tellShownHost()
     }
 
-    /// Close the client first: with sample data there is no daemon.
-    public mutating func show(_ state: DaemonState, sample: String) {
-        let isShown = isShown
-        self = PopoverModel()
-        self.isShown = isShown
+    /// Close the client first: with sample data there is no daemon. With a prompt its window
+    /// opens, and says why when the login has failed in this state.
+    public mutating func show(
+        _ state: DaemonState, sample: String, prompt: Prompt? = nil
+    ) -> [Effect] {
+        startOver()
         self.state = state
         self.sample = sample
+        samplePrompt = prompt
+        guard let prompt else { return [] }
+        let effects = asked(prompt)
+        guard case .failed(let reason, let text) = state.host(prompt.hostId)?.connection else {
+            return effects
+        }
+        return loginEnded(
+            prompt.actionId, .failed(.notConnected(reason), sshText: text),
+            .connect(prompt.hostId))
     }
 
     /// Then connect again.
-    public mutating func leaveSample() {
-        let isShown = isShown
-        self = PopoverModel()
-        self.isShown = isShown
-    }
+    public mutating func leaveSample() { startOver() }
 
     // MARK: inside
 
+    private mutating func startOver() {
+        var new = PopoverModel()
+        new.isShown = isShown
+        // Numbers that are never used twice.
+        new.loginCount = loginCount
+        new.questionCount = questionCount
+        new.quitAttempt = quitAttempt
+        self = new
+    }
+
     /// The second click of a double click. The daemon would refuse it because of the first.
-    private func isPending(_ action: DaemonAction) -> Bool {
+    func isPending(_ action: DaemonAction) -> Bool {
         pending.values.contains(action)
     }
 
@@ -226,7 +272,10 @@ public struct PopoverModel: Equatable, Sendable {
 
     private mutating func dropState() {
         state = nil
-        prompts = [:]
+        logins = [:]
+        closedLogins = []
+        keyChange = nil
+        if quitStep == .stopping { quitStep = .failed(.connectionLost) }
         toldHost = nil
         page.form = nil
         // They get no reply any more.

@@ -348,29 +348,6 @@ final class PopoverModelTests: XCTestCase {
         XCTAssertNil(model.notice)
     }
 
-    func testAPromptStaysUntilItsActionEnds() throws {
-        var model = PopoverModel()
-        var questions: [[PromptId]] = []
-        for step in try Fixtures.steps("flow-login-wrong-password")
-        where step.from == "daemon" && step.to == "tui" {
-            switch try step.daemonMessage() {
-            case .welcome(let welcome): _ = model.handle(.link(.connected(welcome.clientId)))
-            case .state(let state): _ = model.handle(.state(state))
-            case .reply(let id, let outcome): _ = model.handle(.reply(id, outcome))
-            case .prompt(let prompt):
-                XCTAssertEqual(model.handle(.prompt(prompt)), [.answer(prompt.id, .cancel)])
-                XCTAssertTrue(model.notice?.text.contains("cannot ask you anything yet") == true)
-                questions.append(model.prompts.values.map(\.id))
-            case .closing: XCTFail("closing")
-            }
-        }
-        XCTAssertEqual(questions, [["p1"], ["p2"]], "the second takes the place of the first")
-        XCTAssertEqual(model.prompts, [:])
-        XCTAssertNotNil(model.notice, "stays after the reply")
-        _ = model.perform(.dismissNotice)
-        XCTAssertNil(model.notice)
-    }
-
     // MARK: icon
 
     func testTheIconOfEveryState() throws {
@@ -399,7 +376,7 @@ final class PopoverModelTests: XCTestCase {
             let state = try XCTUnwrap(data.state(of: sample), sample.file)
             var model = PopoverModel()
             _ = model.popover(isShown: true)
-            model.show(state, sample: sample.title)
+            _ = model.show(state, sample: sample.title)
             XCTAssertNotNil(model.hostList)
             XCTAssertTrue(model.menuBar.label.contains("sample data"))
             var commands: [Command] = [.tryAgain, .showTunnels(nil)]
@@ -431,7 +408,7 @@ final class PopoverModelTests: XCTestCase {
     func testAfterSampleDataTheDaemonIsToldWhatIsOnScreen() throws {
         var model = PopoverModel()
         _ = model.popover(isShown: true)
-        model.show(try Fixtures.state("state-main"), sample: "Main")
+        _ = model.show(try Fixtures.state("state-main"), sample: "Main")
         model.leaveSample()
         _ = model.handle(.link(.connected("c1")))
         _ = model.handle(.state(try Fixtures.state("state-main")))
@@ -440,7 +417,7 @@ final class PopoverModelTests: XCTestCase {
 
     func testSampleDataUsesItsOwnClock() throws {
         var model = PopoverModel()
-        model.show(try Fixtures.state("state-main"), sample: "Main")
+        _ = model.show(try Fixtures.state("state-main"), sample: "Main")
         _ = model.perform(.showHost("h1"))
         XCTAssertEqual(model.hostDetail?.scanned?.text(now: model.now(Date())), "Scanned 8 s ago")
         XCTAssertEqual(model.perform(.send(.stop("t1"))), [])

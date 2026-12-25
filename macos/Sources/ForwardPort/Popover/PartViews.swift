@@ -32,21 +32,40 @@ struct WarningSign: View {
 
 /// What ssh or a server wrote, apart from our own words.
 struct QuoteView: View {
+    var title = Message.sshTextTitle
     let lines: [String]
+    var size = Size.cut
+
+    enum Size {
+        /// The first 8 rows, and all of it when the pointer rests on it.
+        case cut
+        case all
+        /// All of it, in a field that scrolls and starts at the end.
+        case scrolls
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(Message.sshTextTitle)
-            Text(lines.joined(separator: "\n"))
-                .font(.system(.subheadline, design: .monospaced))
-                .lineLimit(8)
-                .textSelection(.enabled)
-                .help(lines.joined(separator: "\n"))
+            Text(title)
+            switch size {
+            case .cut: text.lineLimit(8).help(lines.joined(separator: "\n"))
+            case .all: text.fixedSize(horizontal: false, vertical: true)
+            case .scrolls:
+                ScrollView { text.frame(maxWidth: .infinity, alignment: .leading) }
+                    .defaultScrollAnchor(.bottom)
+                    .frame(height: 130)
+            }
         }
         .multilineTextAlignment(.leading)
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private var text: some View {
+        Text(lines.joined(separator: "\n"))
+            .font(.subheadline.monospaced())
+            .textSelection(.enabled)
     }
 }
 
@@ -116,16 +135,30 @@ struct NoticeView: View {
 
 struct ChoicesView: View {
     let choices: [Choice]
+    /// Space presses the button with the focus when keyboard navigation is on in macOS.
+    var focusesDefault = false
     let perform: (Command) -> Void
+
+    @FocusState private var focused: String?
 
     var body: some View {
         HStack(spacing: 8) {
             ForEach(choices, id: \.title) { choice in
                 Button(choice.title) { perform(choice.command) }
-                    .keyboardShortcut(choice.isDefault ? KeyboardShortcut.defaultAction : nil)
+                    .keyboardShortcut(shortcut(choice))
                     .accessibilityLabel(choice.label)
+                    .disabled(!choice.isEnabled)
+                    .focused($focused, equals: choice.title)
             }
         }
+        .onAppear {
+            if focusesDefault { focused = choices.first(where: \.isDefault)?.title }
+        }
+    }
+
+    private func shortcut(_ choice: Choice) -> KeyboardShortcut? {
+        if choice.isDefault { return .defaultAction }
+        return choice.isCancel ? .cancelAction : nil
     }
 }
 

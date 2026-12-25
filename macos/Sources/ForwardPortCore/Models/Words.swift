@@ -87,6 +87,7 @@ public struct Notice: Equatable, Sendable {
 
     static let connectionLost = Notice(
         "The connection to the background program ended before this was done.")
+    static let sampleOnly = Notice("This is sample data, so nothing was sent.")
 
     /// `nil` when the state shows the problem itself.
     init?(_ error: ActionError, sshText: [String], to action: DaemonAction, in state: DaemonState) {
