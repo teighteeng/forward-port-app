@@ -1,0 +1,164 @@
+//! One command's talk with the daemon, and the words for what it answers.
+
+use crate::NAME;
+use crate::client::{self, Start};
+use crate::paths::Paths;
+use crate::proto::action::Action;
+use crate::proto::reply::Error;
+use crate::proto::state::{ConnectFailure, Host, PortUser, Refusal, Scan, State};
+use crate::proto::{ClientKind, DaemonMessage, ForeignText, HostId, Outcome, TunnelId};
+
+pub struct Session {
+    connection: client::Connection,
+    /// The newest one.
+    pub state: State,
+}
+
+/// Why a command fails.
+pub enum Failure {
+    /// The daemon said no.
+    Outcome(Error, ForeignText),
+    /// There is no answer of the daemon.
+    Other(String),
+}
+
+impl Session {
+    /// Starts the daemon if none runs.
+    pub fn start(paths: &Paths) -> Result<Self, String> {
+        let mut connection =
+            client::connect(paths, ClientKind::Command, Start::IfNeeded).map_err(|e| match e {
+                client::Error::UpdateNeeded { daemon_is_older } => update_needed(daemon_is_older),
+                client::Error::Failed(message) => message,
+            })?;
+        loop {
+            if let DaemonMessage::State(state) = next(&mut connection)? {
+                return Ok(Self { connection, state });
+            }
+        }
+    }
+
+    /// Returns when the action has ended. The state then shows its result.
+    pub fn act(&mut self, action: Action) -> Result<Option<TunnelId>, Failure> {
+        let sent = self.connection.writer.act(action);
+        let ours = sent.map_err(|e| Failure::Other(format!("cannot talk to the daemon: {e}")))?;
+        loop {
+            match next(&mut self.connection).map_err(Failure::Other)? {
+                DaemonMessage::State(state) => self.state = state,
+                DaemonMessage::Reply { id, outcome } if id == ours => {
+                    return match outcome {
+                        Outcome::Done { tunnel_id, .. } => Ok(tunnel_id),
+                        Outcome::Failed { error, ssh_text } => {
+                            Err(Failure::Outcome(error, ssh_text))
+                        }
+                    };
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn host_id(&self, name: &str) -> Result<HostId, Failure> {
+        let host = self.state.hosts.iter().find(|h| h.name.as_str() == name);
+        let unknown = || Failure::Other(format!("no host named {name} in the SSH config"));
+        host.map(|host| host.id.clone()).ok_or_else(unknown)
+    }
+
+    pub fn host(&self, id: &HostId) -> Option<&Host> {
+        self.state.hosts.iter().find(|host| host.id == *id)
+    }
+
+    pub fn host_name(&self, id: &HostId) -> &str {
+        self.host(id).map_or("?", |host| host.name.as_str())
+    }
+
+    /// For a person, on a line of its own after the command name.
+    pub fn explain(&self, error: &Error) -> String {
+        match error {
+            Error::NeedsLogin => {
+                format!("this host needs a login, which a command cannot ask for: open {NAME}")
+            }
+            Error::NotConnected { reason } => not_connected(*reason).to_string(),
+            Error::Refused { reason, .. } => self.refused(reason),
+            Error::LoginCancelled => "cancelled: the connection was closed meanwhile".into(),
+            Error::NotFound => "it is not there any more".into(),
+            Error::NotPossible => "that is not possible now".into(),
+            _ => "it did not work".into(),
+        }
+    }
+
+    fn refused(&self, reason: &Refusal) -> String {
+        let instead = |port: &Option<u16>| match port {
+            Some(port) => format!(", {port} is free"),
+            None => String::new(),
+        };
+        match reason {
+            Refusal::LocalPortTaken { used_by, free_port } => {
+                let user = match used_by {
+                    PortUser::Tunnel { tunnel_id } => {
+                        let mut tunnels = self.state.tunnels.iter();
+                        let host = tunnels
+                            .find(|tunnel| tunnel.id == *tunnel_id)
+                            .map_or("?", |tunnel| self.host_name(&tunnel.host_id));
+                        format!("a tunnel to {host}")
+                    }
+                    PortUser::Program { name: Some(name) } => name.as_str().to_string(),
+                    PortUser::Program { name: None } => "another program".to_string(),
+                };
+                format!("the local port is in use by {user}{}", instead(free_port))
+            }
+            Refusal::LocalPortNeedsAdmin { free_port } => format!(
+                "a local port below 1024 needs administrator rights{}",
+                instead(free_port)
+            ),
+            _ => "ssh could not open the tunnel".into(),
+        }
+    }
+}
+
+fn next(connection: &mut client::Connection) -> Result<DaemonMessage, String> {
+    match connection.reader.read() {
+        Ok(Some(DaemonMessage::Closing { .. }) | None) => Err("the daemon ended, try again".into()),
+        Ok(Some(message)) => Ok(message),
+        Err(e) => Err(format!("cannot talk to the daemon: {e}")),
+    }
+}
+
+fn not_connected(reason: ConnectFailure) -> &'static str {
+    match reason {
+        ConnectFailure::Unreachable => "the host does not answer",
+        ConnectFailure::PortClosed => "the host answers, but not on its SSH port",
+        ConnectFailure::NameNotFound => "the address of the host is not known",
+        ConnectFailure::LoginRefused => "the server refused the login",
+        ConnectFailure::HostKeyChanged => "the host key has changed, so the connection is blocked",
+        ConnectFailure::Other => "there is no connection",
+    }
+}
+
+/// Why there is no port list.
+pub fn no_scan(scan: &Scan) -> &'static str {
+    match scan {
+        Scan::NoShell => "the server runs no commands, so its ports cannot be listed",
+        Scan::NoTool => "the server has no `ss`, so its ports cannot be listed",
+        _ => "the scan did not work",
+    }
+}
+
+fn update_needed(daemon_is_older: bool) -> String {
+    let (older, what_to_do) = if !daemon_is_older {
+        (
+            format!("this {NAME} is older than the running daemon"),
+            format!("Use the newer {NAME}."),
+        )
+    } else if cfg!(target_os = "macos") {
+        (
+            format!("the running daemon is older than this {NAME}"),
+            format!("Run {NAME}-install-app to update the menu bar app."),
+        )
+    } else {
+        (
+            format!("the running daemon is older than this {NAME}"),
+            format!("Only a build made by bin/{NAME} can replace it."),
+        )
+    };
+    format!("Update needed: {older}. {what_to_do}")
+}

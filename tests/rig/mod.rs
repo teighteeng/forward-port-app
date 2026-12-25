@@ -20,6 +20,16 @@ pub use state::StateDir;
 /// The host name in the test config.
 pub const HOST: &str = "rig";
 
+/// The end of every config, for hosts that do not say it themselves. Else ssh takes the key,
+/// the agent and the known hosts of the person who runs the tests.
+const EVERY_HOST: &str = "
+Host *
+  IdentityFile none
+  IdentityAgent none
+  UserKnownHostsFile /dev/null
+  GlobalKnownHostsFile /dev/null
+";
+
 const SSHD: &str = "/usr/sbin/sshd";
 
 pub struct Rig {
@@ -35,8 +45,17 @@ impl Rig {
         Self::start_on(free_port)
     }
 
+    /// With more lines for the sshd config.
+    pub fn start_with(sshd_config: &str) -> Rig {
+        Self::start_as(free_port, sshd_config)
+    }
+
     /// Asks `next_port` again for every attempt.
-    pub fn start_on(mut next_port: impl FnMut() -> u16) -> Rig {
+    pub fn start_on(next_port: impl FnMut() -> u16) -> Rig {
+        Self::start_as(next_port, "")
+    }
+
+    fn start_as(mut next_port: impl FnMut() -> u16, sshd_config: &str) -> Rig {
         assert!(
             Path::new(SSHD).exists(),
             "{SSHD} is missing: install the OpenSSH server to run these tests \
@@ -52,7 +71,7 @@ impl Rig {
                 watcher: None,
             };
             rig.make_keys();
-            match rig.start_sshd() {
+            match rig.start_sshd(sshd_config) {
                 Ok(()) => {
                     rig.write_client_config();
                     return rig;
@@ -71,9 +90,11 @@ impl Rig {
         }
     }
 
-    /// `ssh rig`, always with `-F <test config>`.
+    /// `ssh rig`, always with the test config.
     pub fn ssh(&self) -> Command {
-        let mut command = app::ssh::command(&self.paths());
+        let paths = self.paths();
+        paths.make_state_dir().expect("make the state folder");
+        let mut command = app::ssh::command(&paths).expect("write our own ssh config");
         command.arg(HOST).stdin(Stdio::null());
         command
     }
@@ -88,8 +109,12 @@ impl Rig {
         .expect("copy the public key");
     }
 
-    fn start_sshd(&mut self) -> Result<(), String> {
+    fn start_sshd(&mut self, more_config: &str) -> Result<(), String> {
+        // Sessions run the real login shell. With another home it does not read the files of
+        // the person who runs the tests, which can be slow or print something.
+        fs::create_dir(self.dir.join("home")).expect("make the home folder");
         let dir = self.dir.display();
+        // Without penalties: after a few refused logins, sshd drops new connections unanswered.
         write_private(
             &self.dir.join("sshd_config"),
             &format!(
@@ -104,6 +129,9 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitUserRC no
 PermitUserEnvironment no
+PerSourcePenalties no
+SetEnv HOME={dir}/home ZDOTDIR={dir}/home
+{more_config}
 ",
                 port = self.port
             ),
@@ -138,18 +166,11 @@ PermitUserEnvironment no
         }
     }
 
-    fn write_client_config(&self) {
+    /// The block of the host `rig`, to build other configs from.
+    pub fn client_config(&self) -> String {
         let dir = self.dir.display();
-        let port = self.port;
-        let host_key = fs::read_to_string(self.dir.join("host_key.pub")).expect("read host key");
-        write_private(
-            &self.dir.join("known_hosts"),
-            &format!("[127.0.0.1]:{port} {host_key}"),
-        );
-        write_private(
-            &self.dir.join("ssh_config"),
-            &format!(
-                "Host {HOST}
+        format!(
+            "Host {HOST}
   HostName 127.0.0.1
   Port {port}
   User {user}
@@ -162,9 +183,18 @@ PermitUserEnvironment no
   BatchMode yes
   ConnectTimeout 5
 ",
-                user = user()
-            ),
+            port = self.port,
+            user = user()
+        )
+    }
+
+    fn write_client_config(&self) {
+        let host_key = fs::read_to_string(self.dir.join("host_key.pub")).expect("read host key");
+        write_private(
+            &self.dir.join("known_hosts"),
+            &format!("[127.0.0.1]:{} {host_key}", self.port),
         );
+        write_ssh_config(&self.dir.join("ssh_config"), &self.client_config());
     }
 
     fn stop_sshd(&mut self) {
@@ -213,7 +243,36 @@ fn keygen(path: &Path) {
     assert!(status.success(), "ssh-keygen failed");
 }
 
-fn write_private(path: &Path, text: &str) {
+/// The only way a test writes an SSH config. Every host in it is checked: none may use a file in
+/// the `~/.ssh` of the person who runs the tests. `ssh -G` prints the final settings and opens
+/// none of the files.
+pub fn write_ssh_config(path: &Path, text: &str) {
+    write_private(path, &format!("{text}{EVERY_HOST}"));
+    let paths = Paths {
+        ssh_config: Some(path.to_path_buf()),
+        state_dir: PathBuf::new(),
+    };
+    let mut names = app::ssh::hosts::names(&paths);
+    // One test has thousands of hosts that are all alike.
+    names.retain(|name| !name.starts_with("another-host-"));
+    names.extend(["another-host-0".into(), "any-other".into()]);
+    for name in names {
+        let output = Command::new("ssh")
+            .arg("-F")
+            .arg(path)
+            .args(["-G", "--", &name])
+            .stdin(Stdio::null())
+            .output()
+            .expect("run ssh -G");
+        let settings = String::from_utf8_lossy(&output.stdout);
+        let problem = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{name}: {problem}");
+        let own = settings.lines().find(|line| line.contains("/.ssh"));
+        assert_eq!(own, None, "the test host {name} would use the real ~/.ssh");
+    }
+}
+
+pub fn write_private(path: &Path, text: &str) {
     use std::io::Write;
     fs::OpenOptions::new()
         .write(true)
