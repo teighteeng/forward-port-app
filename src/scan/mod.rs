@@ -9,6 +9,9 @@
 //! | `netstat` on macOS and the BSDs | yes | none; `lsof` adds those of the user | yes |
 //! | `lsof` alone | those of the user | those of the user | those of the user |
 //!
+//! FreeBSD can be set to show a user only their own sockets. Its `netstat` then does not have
+//! every port, and [`script`] asks for that setting.
+//!
 //! What a tool cannot show is "cannot tell" and never "not there": see
 //! `may_miss_ports` in [`Scan`], and the `None` of [`is_port_unused`].
 
@@ -129,7 +132,7 @@ fn listening(answer: &[Part], now: u64) -> Scan {
         }
     }
     let (ports, is_readable) = rows::ports(&rows);
-    is_blind |= ports.is_empty();
+    is_blind |= ports.is_empty() || answer.iter().any(|part| part.is_partial);
     let mut scan = Scan::done(now, ports);
     if let Scan::Done { may_miss_ports, .. } = &mut scan {
         *may_miss_ports = is_blind || !is_readable;
@@ -424,7 +427,18 @@ mod tests {
 
     fn part(tool: Tool, lines: &[&str]) -> Part {
         let lines = lines.iter().map(|line| line.to_string()).collect();
-        Part { tool, lines }
+        Part {
+            tool,
+            lines,
+            is_partial: false,
+        }
+    }
+
+    fn partial(part: Part) -> Part {
+        Part {
+            is_partial: true,
+            ..part
+        }
     }
 
     #[test]
@@ -458,6 +472,8 @@ mod tests {
                 vec![part(Tool::BsdNetstat, &[bsd]), part(Tool::Lsof, &other)],
                 false,
             ),
+            // It shows only the sockets of the user.
+            (vec![partial(part(Tool::BsdNetstat, &[bsd]))], true),
             // The first one is blind.
             (
                 vec![part(Tool::BsdNetstat, &[]), part(Tool::Lsof, &mine)],
@@ -512,6 +528,50 @@ mod tests {
     }
 
     /// The real script, with made-up tools.
+    fn answer_with(system: &str, tools: &[(&str, &str)]) -> Result<Vec<Part>, Scan> {
+        // Functions, because `command -v` finds them and no folder is needed. An `exit` in
+        // one would end the script.
+        let mut script = format!("PATH=/nowhere; uname() {{ echo {system}; }}\n");
+        for (name, body) in tools {
+            script += &format!("{name}() ( {body}\n)\n");
+        }
+        // The folders that it adds can have real tools.
+        let text = script::text(Question::Listening);
+        script += &text.replace("PATH=\"$PATH:/usr/sbin:/sbin\"\n", "");
+        let limit = Duration::from_secs(10);
+        script::answer(run(Command::new("/bin/sh"), script.as_bytes(), limit))
+    }
+
+    #[test]
+    fn a_bsd_that_hides_the_sockets_of_others_may_miss_ports() {
+        let netstat = ("netstat", "echo tcp4 0 0 127.0.0.1.80 '*.*' LISTEN");
+        let lsof = ("lsof", "exit 1");
+        let (user, root) = (("id", "echo 1001"), ("id", "echo 0"));
+        // The real one prints one line for each name.
+        let says = |values: &'static str| ("sysctl", values);
+        let (open, uids, gids) = (
+            says("[ $# = 3 ] && echo 1 && echo 1"),
+            says("echo 0; echo 1"),
+            says("echo 1; echo 0"),
+        );
+        let unknown = says("echo unknown oid >&2; exit 1");
+        for (tools, may_miss) in [
+            (&[netstat, user, open][..], false),
+            (&[netstat, user, uids], true),
+            (&[netstat, user, gids], true),
+            (&[netstat, lsof, user, uids], true),
+            (&[netstat, root, uids], false),
+            // Nobody knows who it is.
+            (&[netstat, uids], true),
+            (&[netstat, user, unknown], false),
+            (&[netstat, user], false),
+        ] {
+            let scan = listening(&answer_with("FreeBSD", tools).unwrap(), 0);
+            assert_eq!(is_complete_for(&scan, 80), !may_miss, "{tools:?}");
+            assert_eq!(addresses(&scan, 80), ["127.0.0.1".into()], "{tools:?}");
+        }
+    }
+
     #[test]
     fn the_first_tool_that_is_there_answers() {
         // (system, tools with what they do, the parts of the answer)
@@ -582,17 +642,7 @@ mod tests {
             ("SunOS", &[netstat], Err(Scan::NoTool)),
         ];
         for (system, tools, expected) in cases {
-            // Functions, because `command -v` finds them and no folder is needed. An `exit` in
-            // one would end the script.
-            let mut script = format!("PATH=/nowhere; uname() {{ echo {system}; }}\n");
-            for (name, body) in *tools {
-                script += &format!("{name}() ( {body}\n)\n");
-            }
-            // The folders that it adds can have real tools.
-            let text = script::text(Question::Listening);
-            script += &text.replace("PATH=\"$PATH:/usr/sbin:/sbin\"\n", "");
-            let limit = Duration::from_secs(10);
-            let answer = script::answer(run(Command::new("/bin/sh"), script.as_bytes(), limit));
+            let answer = answer_with(system, tools);
             let expected = (expected.as_ref().map_err(Scan::clone)).map(|parts| {
                 parts
                     .iter()

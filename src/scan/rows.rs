@@ -1,6 +1,6 @@
 //! What every tool shows, in one form: one row per socket.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use crate::proto::Label;
@@ -52,14 +52,12 @@ pub fn address(text: &str) -> Option<IpAddr> {
 /// one for both, so that nobody reads "nothing listens on IPv4" there, unless another socket has
 /// the port on IPv4: then both cannot be.
 pub fn widen(rows: &mut [Row], others: &[Row]) {
-    let has_v4 = |rows: &[Row], port| {
-        let mut rows = rows.iter();
-        rows.any(|row| row.port == port && row.addresses.contains(&ALL_V4))
-    };
-    for index in 0..rows.len() {
-        let port = rows[index].port;
-        if rows[index].addresses == [ALL_V6] && !has_v4(rows, port) && !has_v4(others, port) {
-            rows[index].addresses.push(ALL_V4);
+    let on_v4 = |row: &&Row| row.addresses.contains(&ALL_V4);
+    let all = rows.iter().chain(others);
+    let mut with_v4: BTreeSet<_> = all.filter(on_v4).map(|row| row.port).collect();
+    for row in rows {
+        if row.addresses == [ALL_V6] && with_v4.insert(row.port) {
+            row.addresses.push(ALL_V4);
         }
     }
 }
@@ -67,17 +65,18 @@ pub fn widen(rows: &mut [Row], others: &[Row]) {
 /// One entry per port and program, and whether every row could be read.
 pub fn ports(rows: &[Row]) -> (Vec<ListeningPort>, bool) {
     let mut found: BTreeMap<(u16, &Option<Label>), Vec<Label>> = BTreeMap::new();
+    // A server can send a hundred thousand rows, so no list is searched for each of them.
+    let mut known = BTreeSet::new();
     let mut is_complete = true;
     for row in rows.iter().filter(|row| row.phase == Phase::Listening) {
         let (Some(port), false) = (row.port, row.addresses.is_empty()) else {
             is_complete = false;
             continue;
         };
-        let known = found.entry((port, &row.program)).or_default();
+        let addresses = found.entry((port, &row.program)).or_default();
         for address in &row.addresses {
-            let address = Label::new(&address.to_string());
-            if !known.contains(&address) {
-                known.push(address);
+            if known.insert((port, &row.program, address)) {
+                addresses.push(Label::new(&address.to_string()));
             }
         }
     }
@@ -192,6 +191,32 @@ mod tests {
         widen(&mut rows, &[listening(82, "0.0.0.0")]);
         let numbers: Vec<_> = rows.iter().map(|row| row.addresses.len()).collect();
         assert_eq!(numbers, [2, 1, 1, 1, 1]);
+    }
+
+    /// As many rows as fit in the output of one command.
+    #[test]
+    fn very_many_rows_take_no_time() {
+        let started = std::time::Instant::now();
+        let at = |number: u32| IpAddr::from(Ipv4Addr::from(0x0100_0000 + number));
+        let mut rows: Vec<_> = (0..100_000)
+            .map(|number| Row {
+                addresses: vec![at(number)],
+                ..row(Phase::Listening, 9, &[])
+            })
+            .collect();
+        rows.extend(rows.clone());
+        let (ports, is_complete) = ports(&rows);
+        assert_eq!((ports.len(), is_complete), (1, true));
+        assert_eq!(ports[0].addresses.len(), 100_000);
+
+        let mut rows = vec![row(Phase::Listening, 9, &["::"]); 100_000];
+        widen(
+            &mut rows,
+            &vec![row(Phase::Listening, 8, &["::1"]); 100_000],
+        );
+        assert_eq!(rows[0].addresses.len(), 2);
+        assert_eq!(rows[1].addresses.len(), 1);
+        assert!(started.elapsed() < std::time::Duration::from_secs(15));
     }
 
     #[test]
