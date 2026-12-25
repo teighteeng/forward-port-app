@@ -502,6 +502,87 @@ fn a_daemon_that_cannot_start_says_why() {
     assert!(stderr.contains("others can read it"), "{stderr}");
 }
 
+/// In a shell first, because a limit or an open file of the test itself would hit the other
+/// tests.
+fn from_shell(home: &StateDir, script: &str) -> Command {
+    let mut shell = Command::new("/bin/sh");
+    let fwd = home.fwd(&[]);
+    shell
+        .args(["-c", script, "sh"])
+        .arg(fwd.get_program())
+        .args(fwd.get_args())
+        .stdin(Stdio::null());
+    shell
+}
+
+/// No byte can be written: neither the first line nor the last ones.
+#[test]
+fn a_log_that_cannot_be_written_does_not_end_the_daemon() {
+    for ignore_signal in ["", "trap '' XFSZ;"] {
+        let home = StateDir::new();
+        let script = format!("{ignore_signal} ulimit -f 0; exec \"$@\" status");
+        let output = from_shell(&home, &script).output().unwrap();
+        assert_works(&output);
+        assert_eq!(log(&home), "");
+        let mut client = Raw::join(&home);
+        signal(home.daemons()[0], "-TERM");
+        client.assert_closed(ClosingReason::Stopping);
+        wait_until("it is gone", || home.daemons().is_empty());
+        assert!(!home.paths().socket().exists());
+    }
+}
+
+#[test]
+fn a_daemon_that_ends_while_starting_leads_to_its_log() {
+    let home = StateDir::new();
+    home.paths().make_state_dir().unwrap();
+    // It waits for the lock, so it is still starting when it is killed.
+    let lock = fs::File::create(home.paths().lock()).unwrap();
+    lock.lock().unwrap();
+    let client = home.fwd(&["status"]).stderr(Stdio::piped()).spawn();
+    wait_until("it starts", || !home.daemons().is_empty());
+    signal(home.daemons()[0], "-KILL");
+    let output = client.unwrap().wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("signal: 9"), "{stderr}");
+    assert!(stderr.contains("daemon.log"), "{stderr}");
+}
+
+#[test]
+fn the_daemon_lets_go_of_the_files_of_its_caller() {
+    let home = StateDir::new();
+    let mut script = from_shell(&home, "exec 9>&1 >&2; \"$@\" status");
+    script.stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut script = script.spawn().unwrap();
+    let mut pipe = script.stdout.take().unwrap();
+    assert!(script.wait().unwrap().success());
+    assert_eq!(home.daemons().len(), 1);
+    // The pipe ends when nobody holds its other end any more.
+    let reader = thread::spawn(move || std::io::copy(&mut pipe, &mut std::io::sink()));
+    wait_until("the pipe ends", || reader.is_finished());
+}
+
+/// Takes more than a minute: `cargo test -- --ignored`.
+#[test]
+#[ignore = "takes more than a minute"]
+fn an_idle_daemon_ends_after_a_minute() {
+    let home = StateDir::new();
+    let pid = start(&home);
+    let client = Raw::join(&home);
+    thread::sleep(Duration::from_secs(5));
+    drop(client);
+    let left = Instant::now();
+    thread::sleep(Duration::from_secs(55));
+    assert_eq!(home.daemons(), [pid]);
+    while !home.daemons().is_empty() {
+        assert!(left.elapsed() < Duration::from_secs(66));
+        thread::sleep(Duration::from_millis(200));
+    }
+    assert!(left.elapsed() > Duration::from_secs(59));
+    assert!(!home.paths().socket().exists());
+}
+
 #[test]
 fn the_end_of_a_test_ends_its_daemon() {
     let home = StateDir::new();

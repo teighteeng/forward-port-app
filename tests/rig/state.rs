@@ -16,6 +16,8 @@ pub struct StateDir {
 impl StateDir {
     pub fn new() -> StateDir {
         let dir = super::new_dir();
+        // Without one of its own, the daemon would read the real one.
+        super::write_private(&dir.join("ssh_config"), "");
         let watcher = Command::new("/bin/sh")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rig/watch-state.sh"))
             .arg(&dir)
@@ -31,32 +33,26 @@ impl StateDir {
 
     pub fn paths(&self) -> Paths {
         Paths {
-            ssh_config: None,
+            ssh_config: Some(self.dir.join("ssh_config")),
             state_dir: self.dir.join("state"),
         }
     }
 
     /// The program with this state folder.
     pub fn fwd(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
-        command
-            .arg("--state-dir")
-            .arg(self.paths().state_dir)
-            .args(args)
-            .stdin(Stdio::null());
-        command
+        super::fwd(&self.paths(), args)
     }
 
     /// The process numbers of the daemons in this folder.
     pub fn daemons(&self) -> Vec<u32> {
-        let wanted = format!("--state-dir {} daemon", self.paths().state_dir.display());
+        let wanted = format!("--state-dir {} ", self.paths().state_dir.display());
         let ps = Command::new("ps")
             .args(["-A", "-o", "pid=", "-o", "args="])
             .output()
             .expect("run ps");
         String::from_utf8_lossy(&ps.stdout)
             .lines()
-            .filter(|line| line.ends_with(&wanted))
+            .filter(|line| line.contains(&wanted) && line.ends_with(" daemon"))
             .map(|line| line.split_whitespace().next().unwrap().parse().unwrap())
             .collect()
     }

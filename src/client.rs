@@ -70,7 +70,12 @@ pub fn connect(paths: &Paths, client: ClientKind) -> Result<Connection, Error> {
                 Some(Ok(Ok(output))) if output.status.success() => starting = None,
                 Some(Ok(Ok(output))) => {
                     let text = String::from_utf8_lossy(&output.stderr);
-                    return Err(failed("the daemon did not start", text.trim()));
+                    let reason = match text.trim() {
+                        // From here on it writes to its log.
+                        "" => format!("{}, see {}", output.status, paths.daemon_log().display()),
+                        text => text.to_string(),
+                    };
+                    return Err(failed("the daemon did not start", reason));
                 }
                 Some(Ok(Err(e))) => return Err(failed("the daemon did not start", e)),
                 Some(Err(e)) => return Err(failed("the daemon did not start", e)),
@@ -116,9 +121,10 @@ fn greet(paths: &Paths, client: ClientKind) -> Result<Greeting, Error> {
         Err(e) => return Err(failed(&socket.display().to_string(), e)),
     };
     let broken = |e| failed("cannot talk to the daemon", e);
-    stream
-        .set_read_timeout(Some(WELCOME_LIMIT))
-        .map_err(broken)?;
+    match stream.set_read_timeout(Some(WELCOME_LIMIT)) {
+        Err(e) if is_closed(&e) => return Ok(Greeting::NoDaemon),
+        result => result.map_err(broken)?,
+    }
     let reader = LineReader::new(BufReader::new(stream.try_clone().map_err(broken)?));
     let mut connection = Connection {
         stream,
@@ -156,7 +162,10 @@ fn greet(paths: &Paths, client: ClientKind) -> Result<Greeting, Error> {
         };
         return match welcome.verdict {
             Verdict::Accepted => {
-                connection.stream.set_read_timeout(None).map_err(broken)?;
+                match connection.stream.set_read_timeout(None) {
+                    Err(e) if is_closed(&e) => return Ok(Greeting::NoDaemon),
+                    result => result.map_err(broken)?,
+                }
                 let _ = connection.act(environment());
                 Ok(Greeting::Accepted(connection))
             }
@@ -165,6 +174,12 @@ fn greet(paths: &Paths, client: ClientKind) -> Result<Greeting, Error> {
             Verdict::UpdateNeeded => Err(update_needed(&welcome)),
         };
     }
+}
+
+/// macOS says "invalid argument" for a timeout on a socket that the other side has closed
+/// (from memory of Apple's source). Linux never does.
+fn is_closed(e: &io::Error) -> bool {
+    e.kind() == ErrorKind::InvalidInput
 }
 
 /// A later protocol always has the higher number.
