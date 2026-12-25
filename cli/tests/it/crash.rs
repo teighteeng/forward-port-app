@@ -324,6 +324,9 @@ fn a_program_without_a_name_is_asked_about_after_a_crash() {
         }
         let mut client = start();
         client.wait_for_state(|state| state.tunnels[0].status == CHANGED);
+        let text = world.ok(&["status"]);
+        let expected = "closed, cannot tell which program has the local port";
+        assert!(text.contains(expected), "{text}");
         assert!(open_ports(&world).is_empty());
         assert_as_shown(&world);
     }

@@ -737,6 +737,11 @@ fn closed(reason: &ClosedReason, tunnel: &Tunnel, host: &str) -> String {
             "You asked for server only, but {host} opened port {port} to anyone for a moment. \
              Forward Port closed it at once."
         ),
+        ClosedReason::ProgramChanged if tunnel.has_no_names() => format!(
+            "Forward Port cannot see whether port {} on this machine still belongs to the same \
+             program. Port {port} was open to anyone, so Forward Port closed it until you choose.",
+            tunnel.local_port
+        ),
         ClosedReason::ProgramChanged => {
             let program = tunnel.program.as_ref();
             let program = program.map_or_else(|| "Another program".into(), label);

@@ -378,7 +378,7 @@ pub enum ClosedReason {
     /// The check was fine, but the real port was open to anyone. It was closed at once.
     OpenedToAnyone,
     /// Another program took the local port of a tunnel open to anyone, see `program` and
-    /// `program_before`.
+    /// `program_before`. When both are missing, nobody can tell whether it is another one.
     ProgramChanged,
 }
 
@@ -430,6 +430,11 @@ pub enum PortUser {
 }
 
 impl Tunnel {
+    /// Whether nobody can tell which program it was or is.
+    pub fn has_no_names(&self) -> bool {
+        self.program.is_none() && self.program_before.is_none()
+    }
+
     /// The one place that decides what counts as a problem. The daemon calls it before it
     /// sends a tunnel, so that every client sorts and marks the same ones.
     pub fn update_needs_look(&mut self) {
