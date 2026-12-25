@@ -301,40 +301,14 @@
 │  edge-gate     reachable ││  OK for a new host key. This version of Forward  │
 │  maple-db    not checked ││  Port cannot ask you yet. It can connect when    │
 │  maple-cache not checked ││  ssh in a terminal logs in to this host without  │
-│  old-wiki    unreachable ││  a question. The tunnels are stopped until you   │
-│                          ││  start them again.                               │
+│  old-wiki    unreachable ││  a question. The tunnels are stopped until       │
+│                          ││  then.                                           │
 │                          ││                                                  │
 │                          ││                                                  │
 │                          │├──────────────────────────────────────────────────┤
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
  enter log in  tab next pane  q quit, tunnels stay
-
-## Dropped
-┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
-│ Disconnected             ││ deploy@192.0.2.17                 ! disconnected │
-│>!atlas-staging 3 stopped │├─ Tunnels 3 ──────────────────────────────────────┤
-│                          ││  This machine       Server                Tunnel │
-│ Connected                ││  localhost:5432  -> 5432  postgres     ! stopped │
-│  pine-metrics   1 tunnel ││  localhost:6379  -> 6379  redis-server ! stopped │
-│                          ││  3000 node       <- 3000               ! stopped │
-│ Other hosts              │├──────────────────────────────────────────────────┤
-│  birch-web-1   reachable ││*[ 1 Server ports ]                               │
-│  birch-web-2   reachable ││                                                  │
-│  cedar-build   reachable ││                                                  │
-│  edge-gate     reachable ││  The connection dropped                          │
-│  maple-db    not checked ││                                                  │
-│  maple-cache not checked ││  This version of Forward Port does not           │
-│  old-wiki    unreachable ││  reconnect by itself yet. The tunnels are        │
-│                          ││  stopped until you start them again.             │
-│                          ││                                                  │
-│                          ││                                                  │
-│                          ││                                                  │
-│                          ││                                                  │
-│                          │├──────────────────────────────────────────────────┤
-│                          ││                                                  │
-└──────────────────────────┘└──────────────────────────────────────────────────┘
- enter reconnect  tab next pane  q quit, tunnels stay
 
 ## Several problems
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -596,6 +570,32 @@
 └──────────────────────────────────────────────────────────────────────────────┘
  q quit
 
+## WaitingToTakeOver
+┌─ Forward Port ───────────────────────────────────────────────────────────────┐
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│  Waiting for a login to end                                                  │
+│                                                                              │
+│  An older version is still running, and a login                              │
+│  is open in it. This one takes over when that                                │
+│  login is done.                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ q quit
+
 ## Handover
 ┌─ Forward Port ───────────────────────────────────────────────────────────────┐
 │                                                                              │
@@ -700,7 +700,7 @@
 └──────────────────────────────────────────────────────────────────────────────┘
  r try again  q quit
 
-## UpdateNeeded { daemon_is_older: false }
+## UpdateNeeded(UseTheNewerOne)
 ┌─ Forward Port ───────────────────────────────────────────────────────────────┐
 │                                                                              │
 │                                                                              │
@@ -715,6 +715,58 @@
 │  and this fwd is too old to talk to it. Use the                              │
 │  newer fwd. Your tunnels cannot be shown. They                               │
 │  may still be open.                                                          │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ r try again  q quit
+
+## UpdateNeeded(InstallApp)
+┌─ Forward Port ───────────────────────────────────────────────────────────────┐
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│  Update needed                                                               │
+│                                                                              │
+│  The background program is older than this fwd.                              │
+│  Run macos/fwd-install-app to update the menu                                │
+│  bar app. Your tunnels cannot be shown. They                                 │
+│  may still be open.                                                          │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ r try again  q quit
+
+## UpdateNeeded(BuildWithScript)
+┌─ Forward Port ───────────────────────────────────────────────────────────────┐
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│  Update needed                                                               │
+│                                                                              │
+│  The background program is older than this fwd.                              │
+│  Only a build made by cli/fwd can replace it.                                │
+│  Your tunnels cannot be shown. They may still                                │
+│  be open.                                                                    │
 │                                                                              │
 │                                                                              │
 │                                                                              │

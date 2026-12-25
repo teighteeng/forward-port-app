@@ -356,8 +356,9 @@ impl Daemon {
             close_all(&closing, CLOSE_LIMIT);
             let _ = events.send(Event::Disconnected { asker: late, all });
         });
-        if waiting.is_err() {
-            self.reply(asker, done());
+        match waiting {
+            Ok(_) => self.handover.disconnecting += 1,
+            Err(_) => self.reply(asker, done()),
         }
     }
 
@@ -373,6 +374,7 @@ impl Daemon {
     /// What this daemon had is closed. With `all`, that is only the end if nothing of an earlier
     /// one can be open either.
     pub fn disconnected(&mut self, asker: Asker, all: bool) {
+        self.handover.disconnecting -= 1;
         match all && self.leftovers_since.is_some() {
             true => self.stops_all.push((Instant::now(), asker)),
             false => self.reply(asker, done()),
@@ -858,9 +860,15 @@ impl Daemon {
             return;
         };
         let now = Instant::now();
+        // The next daemon opens the ones that nobody waits for.
+        let only_asked = self.is_handing_over();
         let mut unknown = Vec::new();
         for tunnel in self.state.tunnels.iter_mut().filter(|t| t.host_id == *id) {
-            let is_due = |run: &&mut Run| !run.sent && run.due.is_none_or(|due| due <= now);
+            let is_due = |run: &&mut Run| {
+                !run.sent
+                    && run.due.is_none_or(|due| due <= now)
+                    && !(only_asked && run.open_askers.is_empty())
+            };
             let Some(run) = self.runs.get_mut(&tunnel.id).filter(is_due) else {
                 continue;
             };

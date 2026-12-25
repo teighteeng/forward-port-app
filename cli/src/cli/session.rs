@@ -1,7 +1,9 @@
 //! One command's talk with the daemon, and the words for what it answers.
 
+use std::io::Write;
+
 use crate::NAME;
-use crate::client::{self, Start};
+use crate::client::{self, Start, Update};
 use crate::paths::Paths;
 use crate::proto::action::Action;
 use crate::proto::reply::Error;
@@ -27,11 +29,16 @@ pub enum Failure {
 impl Session {
     /// Starts the daemon if none runs.
     pub fn start(paths: &Paths) -> Result<Self, String> {
-        let mut connection =
-            client::connect(paths, ClientKind::Command, Start::IfNeeded).map_err(|e| match e {
-                client::Error::UpdateNeeded { daemon_is_older } => update_needed(daemon_is_older),
-                client::Error::Failed(message) => message,
-            })?;
+        let mut connection = client::connect(
+            paths,
+            ClientKind::Command,
+            Start::IfNeeded,
+            say_why_it_waits,
+        )
+        .map_err(|e| match e {
+            client::Error::UpdateNeeded(update) => update_needed(update),
+            client::Error::Failed(message) => message,
+        })?;
         loop {
             if let DaemonMessage::State(state) = next(&mut connection)? {
                 return Ok(Self { connection, state });
@@ -203,29 +210,39 @@ pub fn no_scan(scan: &Scan) -> &'static str {
     }
 }
 
-fn update_needed(daemon_is_older: bool) -> String {
-    let (older, what_to_do) = if !daemon_is_older {
-        (
-            format!("this {NAME} is older than the running daemon"),
-            format!("Use the newer {NAME}."),
-        )
-    } else if cfg!(target_os = "macos") {
-        (
-            format!("the running daemon is older than this {NAME}"),
-            format!("Run {NAME}-install-app to update the menu bar app."),
-        )
-    } else {
-        (
-            format!("the running daemon is older than this {NAME}"),
-            format!("Only a build made by cli/{NAME} can replace it."),
-        )
+fn update_needed(update: Update) -> String {
+    let older = match update {
+        Update::UseTheNewerOne => format!("this {NAME} is older than the running daemon"),
+        _ => format!("the running daemon is older than this {NAME}"),
+    };
+    let what_to_do = match update {
+        Update::UseTheNewerOne => format!("Use the newer {NAME}."),
+        Update::InstallApp => {
+            format!("Run macos/{NAME}-install-app to update the menu bar app.")
+        }
+        Update::BuildWithScript => format!("Only a build made by cli/{NAME} can replace it."),
     };
     format!("Update needed: {older}. {what_to_do}")
+}
+
+/// Else a command would stand still without a word.
+fn say_why_it_waits() {
+    let text = "an older daemon is still running, and a login is open in it: waiting for its end";
+    // `eprintln` panics when the terminal is gone.
+    let _ = writeln!(std::io::stderr(), "{NAME}: {text}");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_update_names_the_program_that_helps() {
+        let text = update_needed(Update::InstallApp);
+        assert!(text.contains("daemon is older") && text.contains("macos/fwd-install-app"));
+        assert!(update_needed(Update::BuildWithScript).contains("cli/fwd"));
+        assert!(update_needed(Update::UseTheNewerOne).contains("this fwd is older"));
+    }
 
     #[test]
     fn only_a_known_program_is_called_another_one() {

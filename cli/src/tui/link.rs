@@ -19,13 +19,12 @@ pub fn run(paths: &Paths, events: &Sender<Event>) {
     let mut start = Start::IfNeeded;
     let mut short_in_a_row = 0;
     loop {
-        let connection = match client::connect(paths, ClientKind::Tui, start) {
+        let on_wait = || drop(events.send(Event::Down(Down::WaitingToTakeOver)));
+        let connection = match client::connect(paths, ClientKind::Tui, start, on_wait) {
             Ok(connection) => connection,
             Err(e) => {
                 let _ = events.send(Event::Down(match e {
-                    client::Error::UpdateNeeded { daemon_is_older } => {
-                        Down::UpdateNeeded { daemon_is_older }
-                    }
+                    client::Error::UpdateNeeded(update) => Down::UpdateNeeded(update),
                     client::Error::Failed(reason) => Down::Failed(reason),
                 }));
                 return;

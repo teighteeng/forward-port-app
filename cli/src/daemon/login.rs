@@ -100,6 +100,12 @@ impl Link {
         })
     }
 
+    /// A user is in the middle of this login.
+    pub fn asks_somebody(&self) -> bool {
+        let login = self.login.as_ref();
+        login.is_some_and(|login| login.has_asked() || login.touch.is_some())
+    }
+
     fn update_the_clock(&self) {
         let waits = |login: &Login| !login.questions.is_empty() || login.touch.is_some();
         let stopped = self.login.as_ref().is_some_and(waits);

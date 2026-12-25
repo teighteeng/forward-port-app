@@ -15,8 +15,9 @@
 //!    also closes a prompt that is still open, and an answer to a closed prompt is ignored.
 //! 5. The daemon says `closing` before it ends a connection itself. After the reason
 //!    `handover` a client tries to connect again for about 10 seconds and never starts a
-//!    daemon itself: only the client that got `handing_over` starts one, or the old daemon
-//!    itself, when its parent process is gone.
+//!    daemon itself: only the client that got `handing_over` starts one. A connection that
+//!    ends without `closing` is a crash, or a daemon that has replaced itself because its
+//!    parent process is gone: then any client may start one. Two starts at once are safe.
 //!
 //! The askpass helper sends `askpass` instead of `hello` and gets one answer (see [`askpass`]).
 //!

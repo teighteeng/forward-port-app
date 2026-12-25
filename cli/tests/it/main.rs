@@ -11,6 +11,8 @@ mod daemon;
 #[cfg(target_os = "linux")]
 mod exposes;
 mod fixtures;
+#[cfg(target_os = "linux")]
+mod handover;
 mod hosts;
 #[cfg(target_os = "linux")]
 mod idle;

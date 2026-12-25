@@ -10,6 +10,7 @@ mod claim;
 mod connection;
 mod directory;
 mod expose;
+mod handover;
 mod helper;
 mod hosts;
 mod idle;
@@ -50,6 +51,7 @@ use crate::ssh::master::Masters;
 use check::Clocks;
 use claim::Claim;
 use directory::{Directory, Found};
+use handover::Handover;
 use helper::{Asked, Helper};
 use hosts::{Links, Runs, Scans, done, failed};
 use journal::Journal;
@@ -62,6 +64,18 @@ const CHECK_EVERY: Duration = Duration::from_secs(2);
 /// For the connections to end at the end of the daemon, all of them together, before they are
 /// killed. A newer client waits 10 seconds for the whole handover.
 const CLOSE_LIMIT: Duration = Duration::from_secs(3);
+
+/// Why the daemon ends, and what happens to what is open.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum End {
+    /// Nothing stays open, and nothing opens again by itself.
+    Stopping,
+    /// The next daemon goes on with what is connected. A newer client starts it.
+    Handover,
+    /// The same, but this one has started the next one. If that one fails, nobody would see what
+    /// is open, so the clients hear of no handover and start one too. Two at once are safe.
+    WithoutParent,
+}
 
 /// Who gets the reply to an action.
 type Asker = (ClientId, ActionId);
@@ -148,8 +162,8 @@ pub fn run(paths: &Paths) -> ExitCode {
             daemon.look_up_environment();
             daemon.recover(found);
             daemon.publish();
-            let reason = daemon.handle_events(&claim, &events);
-            daemon.end(&claim, &events, reason);
+            let end = daemon.handle_events(&claim, &events);
+            daemon.end(&claim, &events, end);
             ExitCode::SUCCESS
         }
         Ok(None) => ExitCode::SUCCESS,
@@ -253,6 +267,7 @@ struct Daemon {
     last_check: Option<(Instant, DropCause)>,
     /// Since when an ssh of an earlier daemon may still be there.
     leftovers_since: Option<Instant>,
+    handover: Handover,
     /// Have stopped everything, and hear about it when that ssh is gone too.
     stops_all: Vec<(Instant, Asker)>,
     journal: Arc<Journal>,
@@ -293,6 +308,7 @@ impl Daemon {
             retries: BTreeMap::new(),
             last_check: None,
             leftovers_since: None,
+            handover: Handover::default(),
             stops_all: vec![],
             journal: Arc::new(journal),
             local_scans: Scans::default(),
@@ -302,33 +318,38 @@ impl Daemon {
     }
 
     /// Until there is a reason to end.
-    fn handle_events(&mut self, claim: &Claim, events: &Receiver<Event>) -> ClosingReason {
+    fn handle_events(&mut self, claim: &Claim, events: &Receiver<Event>) -> End {
         let mut checked = Instant::now();
         let mut in_use = Instant::now();
         let mut clocks = Clocks::new(self.clock());
         loop {
-            self.try_again();
+            if let Some(end) = self.hand_over(claim) {
+                return end;
+            }
+            if !self.is_handing_over() {
+                self.try_again();
+            }
             self.test_again();
             self.publish();
             match events.recv_timeout(self.wait_time()) {
                 Ok(event) => {
-                    if let Some(reason) = self.handle(claim, event) {
-                        return reason;
+                    if let Some(end) = self.handle(event) {
+                        return end;
                     }
                     self.publish();
                 }
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return ClosingReason::Stopping,
+                Err(RecvTimeoutError::Disconnected) => return End::Stopping,
             }
             if self.may_end(&mut in_use) {
                 log("no client and nothing open");
-                return ClosingReason::Stopping;
+                return End::Stopping;
             }
             if checked.elapsed() >= CHECK_EVERY {
                 checked = Instant::now();
                 if !claim.holds() {
                     log("the socket or the lock file is gone, so a new daemon has to start");
-                    return ClosingReason::Stopping;
+                    return End::Stopping;
                 }
                 if clocks.have_jumped(self.clock()) {
                     self.check_connections(DropCause::WokeUp);
@@ -346,7 +367,9 @@ impl Daemon {
     /// Until something is due, if no event comes before that.
     fn wait_time(&self) -> Duration {
         let now = Instant::now();
-        let due = self.next_try_due().into_iter().chain(self.next_test_due());
+        let due = (self.next_try_due().into_iter())
+            .chain(self.next_test_due())
+            .chain(self.drain_ends());
         let due = due.min();
         let left = due.map_or(CHECK_EVERY, |due| due.saturating_duration_since(now));
         left.min(CHECK_EVERY)
@@ -384,14 +407,15 @@ impl Daemon {
         }
     }
 
-    fn handle(&mut self, claim: &Claim, event: Event) -> Option<ClosingReason> {
+    fn handle(&mut self, event: Event) -> Option<End> {
         match event {
             Event::Hello { id, hello, outbox } => {
                 let build = crate::build_number();
                 let verdict = verdict(PROTOCOL, build, &hello);
                 if verdict == Verdict::HandingOver {
-                    // First, so that the client cannot find this daemon again.
-                    claim.remove_socket();
+                    // It gets its welcome when nothing is in the way.
+                    self.wants_to_take_over(id, &hello, outbox);
+                    return None;
                 }
                 outbox.send(&DaemonMessage::Welcome(Welcome {
                     protocol: PROTOCOL,
@@ -399,29 +423,24 @@ impl Daemon {
                     client_id: id.clone(),
                     verdict,
                 }));
-                if verdict == Verdict::Accepted {
-                    self.read_hosts();
-                    // The others get it here, so that it does not go to this one twice.
-                    self.publish();
-                    outbox.send_state(&outbox::state_line(&self.state));
-                    let client = Client {
-                        outbox,
-                        kind: hello.client,
-                        shows: None,
-                        shows_list: false,
-                        environment: Values::default(),
-                    };
-                    self.clients.insert(id, client);
-                    self.scan_what_is_due();
-                    self.look_up_hosts();
+                if verdict != Verdict::Accepted {
+                    outbox.close();
                     return None;
                 }
-                outbox.close();
-                if verdict == Verdict::HandingOver {
-                    log(&format!("handing over to build {}", hello.build));
-                    outbox.wait_done(Instant::now() + LAST_WORDS);
-                    return Some(ClosingReason::Handover);
-                }
+                self.read_hosts();
+                // The others get it here, so that it does not go to this one twice.
+                self.publish();
+                outbox.send_state(&outbox::state_line(&self.state));
+                let client = Client {
+                    outbox,
+                    kind: hello.client,
+                    shows: None,
+                    shows_list: false,
+                    environment: Values::default(),
+                };
+                self.clients.insert(id, client);
+                self.scan_what_is_due();
+                self.look_up_hosts();
             }
             Event::Message { id, message } => {
                 // A client that was not accepted, or that is being closed.
@@ -444,6 +463,7 @@ impl Daemon {
                 }
             }
             Event::Gone { id } => {
+                self.no_takeover(&id);
                 self.clients.remove(&id);
                 self.cancel_logins_of(&id);
                 self.look_up_hosts();
@@ -466,30 +486,18 @@ impl Daemon {
             Event::Disconnected { asker, all } => self.disconnected(asker, all),
             Event::Signal(signal) => {
                 log(&format!("ending on signal {signal}"));
-                return Some(ClosingReason::Stopping);
+                return Some(End::Stopping);
             }
-            Event::ParentGone => {
-                log("the parent is gone: handing over to a new daemon");
-                if !self.program.exists() {
-                    log("there is no program to start: going on without a parent");
-                    return None;
-                }
-                // First, or the new one would find this one and end.
-                claim.remove_socket();
-                match parent::start_daemon(&self.program, &self.paths) {
-                    Ok(()) => return Some(ClosingReason::Handover),
-                    Err(e) => {
-                        log(&format!("cannot start a new daemon: {e}"));
-                        return Some(ClosingReason::Stopping);
-                    }
-                }
-            }
+            Event::ParentGone => self.parent_is_gone(),
         }
         None
     }
 
     /// Every action gets one reply, now or when what it started has ended.
     fn act(&mut self, action: Action, asker: Asker) {
+        let Some((action, asker)) = self.hold(action, asker) else {
+            return;
+        };
         let outcome = match action {
             Action::Connect { host_id } => return self.connect(host_id, asker),
             Action::Disconnect { host_id } => return self.disconnect(host_id, asker),
@@ -602,10 +610,10 @@ impl Daemon {
 
     /// The one way out. After a handover, the next daemon goes on with what is connected. In every
     /// other case nothing stays open, and nothing opens again by itself.
-    fn end(&mut self, claim: &Claim, events: &Receiver<Event>, reason: ClosingReason) {
+    fn end(&mut self, claim: &Claim, events: &Receiver<Event>, end: End) {
         claim.remove_socket();
         let closed_by = Instant::now() + CLOSE_LIMIT;
-        if reason == ClosingReason::Handover {
+        if end != End::Stopping {
             self.write_journal();
             let connected = self.links.values().map(|link| link.master.clone());
             let connected: Vec<_> = connected.filter(|it| it.is_connected()).collect();
@@ -621,7 +629,11 @@ impl Daemon {
             Event::Hello { outbox, .. } => Some(outbox),
             _ => None,
         }));
-        leaving.iter().for_each(|outbox| outbox.end(reason));
+        leaving.iter().for_each(|outbox| match end {
+            End::Stopping => outbox.end(ClosingReason::Stopping),
+            End::Handover => outbox.end(ClosingReason::Handover),
+            End::WithoutParent => outbox.close(),
+        });
         let deadline = Instant::now() + LAST_WORDS;
         (leaving.iter()).for_each(|outbox| outbox.wait_done(deadline));
         (self.masters).close(closed_by.saturating_duration_since(Instant::now()));

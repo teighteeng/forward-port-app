@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use app::proto::action::{Action, OpenTo};
 use app::proto::reply::Error;
 use app::proto::state::*;
-use app::proto::{ClientKind, ClosingReason, Outcome, PROTOCOL, State};
+use app::proto::{ClientKind, ClosingReason, DaemonMessage, Outcome, PROTOCOL, State};
 use serde_json::{Value, json};
 
 use crate::client::{Raw, is_done, signal, wait_until};
@@ -199,16 +199,28 @@ fn a_forward_stays_open() {
 /// daemon does not know the port from before, which is open to anyone.
 #[test]
 fn a_connection_that_cannot_be_found_at_first_ends_later() {
-    start_with_a_late_list(false);
+    comes_back_after_a_late_list(false);
 }
 
 /// Nor does its ssh answer, until the daemon has given up on that too.
 #[test]
 fn a_connection_that_does_not_answer_either_ends_later() {
-    start_with_a_late_list(true);
+    comes_back_after_a_late_list(true);
 }
 
-fn start_with_a_late_list(stopped: bool) {
+/// It never says that all is closed while that is not sure.
+#[test]
+fn stop_all_waits_for_the_end_of_a_connection_from_before() {
+    let (world, _, master) = start_with_a_late_list(true);
+    assert!(is_running(master));
+    world.ok(&["stop", "--all"]);
+    assert!(!is_running(master));
+    wait_until("the port is closed", || open_ports(&world).is_empty());
+    assert!(world.state().tunnels.is_empty());
+}
+
+/// Right after the start, with an expose of the daemon before it and the ssh that has its port.
+fn start_with_a_late_list(stopped: bool) -> (World, Tunnel, u32) {
     let world = world(PUBLIC);
     let mut before = client(&world);
     let tunnel = open(&mut before, program("hello"), OpenTo::Anyone);
@@ -229,6 +241,11 @@ fn start_with_a_late_list(stopped: bool) {
     let path = format!("{}:/usr/bin:/bin", bin.display());
     let started = world.home.fwd(&["status"]).env("PATH", path).status();
     assert!(started.unwrap().success());
+    (world, tunnel, master)
+}
+
+fn comes_back_after_a_late_list(stopped: bool) {
+    let (world, tunnel, master) = start_with_a_late_list(stopped);
     if stopped {
         assert!(is_running(master) && open_ports(&world).contains(&tunnel.server_port));
         signal(master, "-CONT");
@@ -774,7 +791,11 @@ fn a_daemon_without_a_parent_hands_over_to_a_new_one() {
     let mut before = client(&world);
     let parent = world.home.parents()[0];
     signal(parent, "-KILL");
-    before.wait_closed(ClosingReason::Handover);
+    // Not a word about a handover: should the new one fail, this client starts one itself.
+    while let Some(message) = before.read() {
+        assert!(matches!(message, DaemonMessage::State(_)), "{message:?}");
+    }
+    world.ok(&["status"]);
     wait_until("there is a new one", || {
         let (daemons, parents) = (world.home.daemons(), world.home.parents());
         daemons.len() == 1 && daemons[0] != daemon && parents.len() == 1 && parents[0] != parent

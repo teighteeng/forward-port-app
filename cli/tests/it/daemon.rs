@@ -329,7 +329,7 @@ fn a_paused_client_blocks_nobody_and_misses_no_reply() {
 }
 
 /// A daemon of another build, played by the test.
-fn fake_daemon(home: &StateDir) -> UnixListener {
+pub fn fake_daemon(home: &StateDir) -> UnixListener {
     home.paths().make_state_dir().unwrap();
     UnixListener::bind(home.paths().socket()).unwrap()
 }
