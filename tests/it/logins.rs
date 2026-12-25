@@ -538,12 +538,13 @@ fn a_host_cannot_speak_about_the_jump_host_before_it() {
     // It did reach the text, and the jump host was asked.
     assert!(ssh_text.lines().iter().any(|line| line.contains("madeUp")));
     // One login on the way to the target. The other one ends without a try.
-    let log = fs::read_to_string(gate.dir.join("sshd.log")).unwrap();
+    let log = || fs::read_to_string(gate.dir.join("sshd.log")).unwrap();
+    // sshd writes it only after that ssh is gone.
+    wait_until("the gate has seen the end of the question", || {
+        log().contains("Connection closed by authenticating user")
+    });
+    let log = log();
     assert_eq!(log.matches("Accepted publickey").count(), 1, "{log}");
-    assert!(
-        log.contains("Connection closed by authenticating user"),
-        "{log}"
-    );
     drop(gate);
 }
 
