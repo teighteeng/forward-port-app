@@ -26,6 +26,11 @@ fn open_list(home: &StateDir) -> Pty {
 }
 
 /// From the first screen to a tunnel that carries data, and back to the shell.
+/// Hosts that nobody checks, so that the screen changes only when the test does something.
+fn not_checked(names: &str) -> String {
+    format!("Host {names}\n  ProxyCommand false\n")
+}
+
 #[test]
 fn a_port_is_forwarded_and_stopped_by_keys() {
     let world = World::new();
@@ -74,7 +79,7 @@ fn a_port_is_forwarded_and_stopped_by_keys() {
 
 #[test]
 fn a_signal_restores_the_terminal() {
-    let home = StateDir::with_config("Host one\n");
+    let home = StateDir::with_config(&not_checked("one"));
     for (name, code) in [("-TERM", 143), ("-HUP", 129), ("-INT", 130)] {
         let mut pty = open_list(&home);
         signal(pty.pid(), name);
@@ -122,7 +127,7 @@ fn a_panic_restores_the_terminal() {
 
 #[test]
 fn a_new_size_redraws() {
-    let home = StateDir::with_config("Host one two three\n");
+    let home = StateDir::with_config(&not_checked("one two three"));
     let mut pty = open_list(&home);
     for (columns, rows) in [(120, 40), (81, 24), (80, 24)] {
         pty.resize(columns, rows);
@@ -142,7 +147,7 @@ fn a_new_size_redraws() {
 
 #[test]
 fn nothing_is_drawn_without_a_change() {
-    let home = StateDir::with_config("Host one\n");
+    let home = StateDir::with_config(&not_checked("one"));
     let mut pty = open_list(&home);
     thread::sleep(Duration::from_millis(500));
     let before = pty.written();
@@ -155,7 +160,7 @@ fn nothing_is_drawn_without_a_change() {
 
 #[test]
 fn ctrl_z_and_fg() {
-    let home = StateDir::with_config("Host one two\n");
+    let home = StateDir::with_config(&not_checked("one two"));
     let program = home.fwd(&[]);
     let words: Vec<_> = std::iter::once(program.get_program())
         .chain(program.get_args())
@@ -202,7 +207,7 @@ fn ctrl_z_and_fg() {
 
 #[test]
 fn a_lost_daemon_is_started_again_and_an_ended_one_is_not() {
-    let home = StateDir::with_config("Host one two\n");
+    let home = StateDir::with_config(&not_checked("one two"));
     let mut pty = open_list(&home);
     let first = home.daemons()[0];
     signal(first, "-KILL");
@@ -222,7 +227,7 @@ fn a_lost_daemon_is_started_again_and_an_ended_one_is_not() {
 
 #[test]
 fn after_a_handover_it_waits_for_the_daemon_of_the_other() {
-    let home = StateDir::with_config("Host one two\n");
+    let home = StateDir::with_config(&not_checked("one two"));
     let pty = open_list(&home);
     let mut newer = Raw::connect(&home);
     let welcome = newer.hello(PROTOCOL + 1, u64::MAX, true);
@@ -240,7 +245,7 @@ fn after_a_handover_it_waits_for_the_daemon_of_the_other() {
 /// `ssh -t` and terminal windows end like this.
 #[test]
 fn a_closed_terminal_ends_it() {
-    let home = StateDir::with_config("Host one\n");
+    let home = StateDir::with_config(&not_checked("one"));
     let pty = open_list(&home);
     let pid = pty.pid();
     let mut child = pty.hang_up();

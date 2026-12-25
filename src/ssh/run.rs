@@ -1,6 +1,7 @@
 //! Runs one short command with a time limit and an output limit.
 
 use std::io::{self, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::thread;
@@ -24,18 +25,20 @@ pub enum RunError {
 }
 
 /// `input` has to fit in a pipe (16 KB on macOS), because nothing waits for it to be read.
-/// The command is dead when this returns.
+/// The command is dead when this returns, and after an error also what it started.
 pub fn run(mut command: Command, input: &[u8], limit: Duration) -> Result<Output, RunError> {
     let deadline = Instant::now() + limit;
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .spawn()
         .map_err(RunError::CannotRun)?;
     let result = collect(&mut child, input, deadline);
     if result.is_err() {
-        let _ = child.kill();
+        // SAFETY: touches no memory. The process is not reaped, so the group is its own.
+        unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
         let _ = child.wait();
     }
     result

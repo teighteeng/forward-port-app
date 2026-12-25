@@ -264,8 +264,8 @@ pub struct App {
     /// The list or dialog that had the keys is gone. The next keys were meant for it, so none
     /// does anything until the user presses enter.
     pub interrupted: bool,
-    /// The host that the daemon thinks is on the screen.
-    told: Option<HostId>,
+    /// The host, or none, that the daemon was told is on the screen. Missing before that.
+    told: Option<Option<HostId>>,
     pending: Vec<(ActionId, Action)>,
     /// The daemon ended without a word, and the user has not been told what that means.
     was_lost: bool,
@@ -520,12 +520,13 @@ impl App {
     }
 
     fn tell_shown_host(&mut self) -> Vec<Effect> {
-        if self.state.is_none() || self.told == self.opened {
+        if self.state.is_none() || self.told.as_ref() == Some(&self.opened) {
             return vec![];
         }
-        self.told = self.opened.clone();
+        self.told = Some(self.opened.clone());
         vec![Effect::Send(Action::ShowHost {
             host_id: self.opened.clone(),
+            shows_list: Some(true),
         })]
     }
 

@@ -8,8 +8,8 @@ use crate::proto::action::OpenTo;
 use crate::proto::reply::Error;
 use crate::proto::state::{
     Answering, CannotTell, ClosedReason, ConnectFailure, Connection, Direction, DropCause, Host,
-    ListeningPort, LoginShellProblem, PortUser, Reach, Refusal, Scan, Tunnel, TunnelStatus,
-    Warning, WhoCanConnect,
+    HostsFileProblem, ListeningPort, LoginShellProblem, PortUser, Reach, Refusal, Scan, Tunnel,
+    TunnelStatus, Warning, WhoCanConnect,
 };
 use crate::proto::{Action, ClientId, ClientKind, ForeignText, HostId, Label, State};
 
@@ -270,7 +270,7 @@ pub fn host_long(host: &Host, client: Option<&ClientId>) -> Status {
 /// "deploy@192.0.2.17", with the port if it is not the usual one.
 pub fn login(host: &Host) -> String {
     let Some(target) = &host.target else {
-        return "settings not read yet".into();
+        return "settings not read".into();
     };
     let (user, address) = (target.user.as_str(), target.address.as_str());
     match target.port {
@@ -349,11 +349,41 @@ pub fn warning(warning: &Warning) -> String {
     }
 }
 
+/// At the same place as the warnings.
+pub fn hosts_file(problem: HostsFileProblem) -> String {
+    let what = "so the hosts you added are not listed and hidden hosts show again.";
+    match problem {
+        HostsFileProblem::NeedsNewerBuild => format!(
+            "Your list of added hosts is from a newer version of Forward Port, {what} It is safe. \
+             Use the newer {NAME} to see them."
+        ),
+        HostsFileProblem::Damaged => format!(
+            "The file hosts.json in the state folder of Forward Port cannot be read, {what} It is \
+             left as it is."
+        ),
+    }
+}
+
 // One host
 
-/// In place of the ports, while the host has none to show.
-pub fn connection(host: &Host, has_tunnels: bool, client: Option<&ClientId>) -> Option<Message> {
+/// Goes away with the login prompts (plan, task 7).
+const CANNOT_ASK_YET: &str = "This version of Forward Port cannot ask you yet. It can connect \
+                              when ssh in a terminal logs in to this host without a question.";
+
+/// Goes away with the reconnects (plan, task 11). Until then the daemon says "dropped" after
+/// every drop, whatever the settings are.
+const NO_RECONNECT_YET: &str = "This version of Forward Port does not reconnect by itself yet.";
+
+/// In place of the ports, while the host has none to show. `stopped` is how many of its tunnels
+/// are stopped.
+pub fn connection(host: &Host, stopped: usize, client: Option<&ClientId>) -> Option<Message> {
     let name = label(&host.name);
+    // Connecting again does not start them.
+    let restart = match stopped {
+        0 => "",
+        1 => " The tunnel is stopped until you start it again.",
+        _ => " The tunnels are stopped until you start them again.",
+    };
     Some(match &host.connection {
         Connection::Connected { .. } => return None,
         Connection::NotConnected => message(
@@ -384,26 +414,23 @@ pub fn connection(host: &Host, has_tunnels: bool, client: Option<&ClientId>) -> 
             format!("The ports show again when {name} is back."),
         ),
         Connection::NeedsLogin => {
-            let tunnels = if has_tunnels {
-                " The tunnels are stopped until then."
-            } else {
-                ""
+            // The daemon says the same after a first try and after a drop. Only a stopped tunnel
+            // proves that there was a connection.
+            let start = match stopped {
+                0 => "Connecting needs",
+                _ => "The connection dropped, and reconnecting needs",
             };
             message(
                 format!("{name} needs you to log in"),
                 format!(
-                    "The connection dropped, and reconnecting needs your passphrase, password or \
-                     a code.{tunnels}"
+                    "{start} your passphrase, a password, a code, or your OK for a new host key. \
+                     {CANNOT_ASK_YET}{restart}"
                 ),
             )
         }
         Connection::Dropped => message(
             "The connection dropped",
-            if has_tunnels {
-                "Automatic reconnect is off for these tunnels."
-            } else {
-                "Automatic reconnect is off."
-            },
+            format!("{NO_RECONNECT_YET}{restart}"),
         ),
         Connection::Failed { reason, ssh_text } => Message {
             // The design has none here, and the sentence says it all.

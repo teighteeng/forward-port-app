@@ -204,6 +204,7 @@ pub fn state(hosts: Vec<Host>, tunnels: Vec<Tunnel>) -> State {
             auto_reconnect: true,
         },
         warnings: vec![],
+        hosts_file_problem: None,
     }
 }
 

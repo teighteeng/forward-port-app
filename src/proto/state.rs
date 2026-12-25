@@ -21,6 +21,20 @@ pub struct State {
     pub local_scan: Scan,
     pub settings: Settings,
     pub warnings: Vec<Warning>,
+    /// Why no added host is listed and no host is hidden: `hosts.json` cannot be used. It is
+    /// left alone, and until it can be used, adding and hiding fail with `cannot_save`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts_file_problem: Option<HostsFileProblem>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostsFileProblem {
+    NeedsNewerBuild,
+    /// It is not a list of hosts, or it has a value that `add_host` would refuse. Also every
+    /// problem that this build does not know.
+    #[serde(other)]
+    Damaged,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

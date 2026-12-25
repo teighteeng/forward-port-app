@@ -2,9 +2,10 @@
 //! somewhere else, so they never touch the real `~/.ssh`.
 
 use std::fs;
-use std::io;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf, absolute};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -67,7 +68,34 @@ impl Paths {
         self.state_dir.join("ssh_config")
     }
 
+    /// The hosts added by hand and the hidden ones, see [`crate::ssh::added`].
+    pub fn hosts_file(&self) -> PathBuf {
+        self.state_dir.join("hosts.json")
+    }
+
     pub fn daemon_log(&self) -> PathBuf {
         self.state_dir.join("log/daemon.log")
     }
+}
+
+/// In one step, so that nobody ever reads half of it and a crash leaves the old one.
+pub fn replace_file(file: &Path, text: &[u8]) -> io::Result<()> {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let number = COUNT.fetch_add(1, Ordering::Relaxed);
+    let new = file.with_extension(format!("{}.{number}", std::process::id()));
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&new)
+        .and_then(|mut new| {
+            new.write_all(text)?;
+            new.sync_all()
+        })
+        .and_then(|()| fs::rename(&new, file));
+    if written.is_err() {
+        let _ = fs::remove_file(&new);
+    }
+    written
 }

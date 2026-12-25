@@ -54,7 +54,8 @@ pub struct Screen {
 }
 
 impl Screen {
-    /// Just connected as this client, with the first state.
+    /// Just connected as this client, with the first state. The daemon has been told that the
+    /// list shows.
     pub fn new(state: State) -> Screen {
         let mut screen = Screen {
             app: App::default(),
@@ -64,6 +65,11 @@ impl Screen {
         };
         screen.app.connected(ClientId::from("me"));
         screen.state(state);
+        let told = Action::ShowHost {
+            host_id: None,
+            shows_list: Some(true),
+        };
+        assert_eq!(screen.take_effects(), [Effect::Send(told)]);
         screen
     }
 

@@ -5,6 +5,7 @@ mod cli;
 mod client;
 mod daemon;
 mod fixtures;
+mod hosts;
 mod proto;
 #[path = "../rig/mod.rs"]
 mod rig;

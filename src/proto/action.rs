@@ -22,6 +22,11 @@ pub enum Action {
     ShowHost {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         host_id: Option<HostId>,
+        /// Whether this client's list of hosts is on the screen now. Only then the daemon
+        /// checks which hosts can be reached, so a client that shows it says so right after the
+        /// first state, and again when that changes. Missing counts as no.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shows_list: Option<bool>,
     },
     /// Look again now: at this machine's ports and which hosts can be reached, and at the
     /// host's ports if one is named.

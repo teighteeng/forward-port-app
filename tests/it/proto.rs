@@ -415,3 +415,27 @@ fn the_worst_case_is_far_below_the_longest_line() {
     }
     assert!(largest < MAX_LINE / 50, "{largest} bytes");
 }
+
+/// Fields that came later: a build that does not know them, or does not send them, still fits.
+#[test]
+fn later_fields_are_optional() {
+    use app::proto::Action;
+    use app::proto::state::HostsFileProblem;
+    let read = |text: &str| serde_json::from_str::<Action>(text).unwrap();
+    let show = |shows_list| Action::ShowHost {
+        host_id: None,
+        shows_list,
+    };
+    assert_eq!(read(r#"{"type":"show_host"}"#), show(None));
+    let hidden = r#"{"type":"show_host","shows_list":false}"#;
+    assert_eq!(read(hidden), show(Some(false)));
+    let old = serde_json::to_string(&show(None)).unwrap();
+    assert_eq!(old, r#"{"type":"show_host"}"#);
+
+    let problem = |text: &str| serde_json::from_str::<HostsFileProblem>(text).unwrap();
+    assert_eq!(
+        problem("\"needs_newer_build\""),
+        HostsFileProblem::NeedsNewerBuild
+    );
+    assert_eq!(problem("\"of_the_future\""), HostsFileProblem::Damaged);
+}

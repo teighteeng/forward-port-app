@@ -59,7 +59,7 @@ impl Session {
 
     pub fn host_id(&self, name: &str) -> Result<HostId, Failure> {
         let host = self.state.hosts.iter().find(|h| h.name.as_str() == name);
-        let unknown = || Failure::Other(format!("no host named {name} in the SSH config"));
+        let unknown = || Failure::Other(format!("no host named {name}"));
         host.map(|host| host.id.clone()).ok_or_else(unknown)
     }
 

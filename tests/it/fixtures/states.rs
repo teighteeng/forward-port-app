@@ -232,6 +232,14 @@ fn hosts() -> Vec<Fixture> {
                 state
             },
         ),
+        not_drawn(
+            "state-added-hosts-need-newer-build",
+            "the list of added and hidden hosts needs a newer build",
+            changed(|state| {
+                state.hosts_file_problem = Some(HostsFileProblem::NeedsNewerBuild);
+                state.hosts.iter_mut().for_each(|host| host.hidden = false);
+            }),
+        ),
         screen(
             "state-no-local-ports",
             &["No ports on this machine"],

@@ -10,6 +10,7 @@ use app::tui::words::Down;
 fn show(id: &str) -> Effect {
     Effect::Send(Action::ShowHost {
         host_id: Some(HostId::from(id)),
+        shows_list: Some(true),
     })
 }
 
@@ -116,7 +117,10 @@ fn a_host_that_leaves_the_list_closes() {
     screen.change(|state| state.hosts.retain(|host| host.id != HostId::from("h1")));
     assert_eq!(
         screen.take_effects(),
-        [Effect::Send(Action::ShowHost { host_id: None })]
+        [Effect::Send(Action::ShowHost {
+            host_id: None,
+            shows_list: Some(true)
+        })]
     );
     assert!(screen.app.opened.is_none() && screen.app.dialog.is_none());
     assert_eq!(screen.view().body, screen.view().body);
@@ -128,4 +132,37 @@ fn a_reconnecting_host_keeps_its_tunnels_in_sight() {
     screen.keys("enter");
     screen.change(|state| state.hosts[0].connection = Connection::Dropped);
     assert!(screen.text().contains("localhost:"));
+}
+
+/// Only a stopped tunnel proves that there was a connection.
+#[test]
+fn a_first_try_that_needs_a_login_is_no_drop() {
+    use app::proto::state::TunnelStatus;
+    let mut screen = Screen::of("state-main");
+    screen.keys("enter");
+    let words = |screen: &mut Screen| screen.text().replace(['│', '\n'], " ");
+    screen.change(|state| {
+        state.tunnels.clear();
+        state.hosts[0].connection = Connection::NeedsLogin;
+    });
+    let text = words(&mut screen);
+    assert!(text.contains("needs you to log in"), "{text}");
+    assert!(text.contains("Connecting needs"), "{text}");
+    assert!(
+        !text.contains("dropped") && !text.contains("stopped"),
+        "{text}"
+    );
+
+    let mut screen = Screen::of("state-needs-login");
+    screen.change(|state| {
+        let mut stopped = 0;
+        state.tunnels.retain(|tunnel| {
+            stopped += usize::from(tunnel.status == TunnelStatus::Stopped);
+            tunnel.status != TunnelStatus::Stopped || stopped == 1
+        });
+    });
+    screen.keys("enter");
+    let text = words(&mut screen);
+    assert!(text.contains("The connection dropped"), "{text}");
+    assert!(text.contains("The tunnel is stopped"), "{text}");
 }

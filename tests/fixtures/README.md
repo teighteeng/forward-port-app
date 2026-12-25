@@ -30,6 +30,7 @@ has no twin.
 | `state-local-network` | macOS blocks the local network |
 | `state-login-shell-failed` | Not drawn: the login shell cannot be read |
 | `state-saved-tunnels-need-newer-build` | Not drawn: saved tunnels need a newer build |
+| `state-added-hosts-need-newer-build` | Not drawn: the list of added and hidden hosts needs a newer build |
 | `state-no-local-ports` | No ports on this machine |
 | `state-connecting` | Not drawn: starting a saved tunnel connects its host |
 | `state-login-in-menu-bar` | Login open in the menu bar app; Waiting for a login window (popover) |
