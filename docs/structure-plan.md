@@ -419,3 +419,19 @@ Linux results are from OpenSSH 10.2 against a throwaway server, 2026-12-25. Appl
 - **Tasks 7 and 8:** the rig config has `BatchMode` on and fixed sshd settings; both need options.
 - **M1:** to get the built binary for the app, run `bin/fwd --version` to trigger the build, then copy from `target/<OS>-<arch>/release/`. Do not repeat the build logic.
 - **Integration tests** live in one test program (`tests/it/main.rs` with modules), so a test that uses part of the rig does not fail clippy.
+- **Expose, the moment after opening:** between opening the real port and its first scan the tunnel is "checking" with who can connect "not confirmed". Both screens say one fixed sentence: "The port is open. Checking who can connect." After about 10 s without an answer, a "server only" port is closed with `cannot_tell`.
+- **ssh's own password question** uses the server password window with our own title, for example "Password for jump@edge-gate". Only ssh's exact wording without the "(user@host)" prefix counts; task 7 tests it.
+- **Tasks 4 and 8:** when a cancel prints anything or the scan still shows the port, end that host's master and reconnect its other tunnels. Stop then always closes the port.
+- **Task 3 to 10:** `handing_over` works from task 3, `handover_waiting` comes in task 11. Until task 10 can adopt connections, a daemon that ends closes its masters.
+- **M2, reading the messages in Swift** (tested in the container by the checker):
+  - Swift's generated enum decoder cannot read objects with a "type"; each such enum needs a hand-written one.
+  - `ssh_text` is left out when empty, so it is optional.
+  - Unknown client, verdict and who can connect need their fallback by hand; unknown who can connect reads as "anyone".
+  - Times are whole numbers, never `Date`.
+  - With convertFromSnakeCase a property is `hostId`, not `hostID`.
+  - Rows need an id made from port, address and program, not the port alone.
+  - Split lines on the newline byte, not on characters.
+  - If a state cannot be read, drop the old one and say "Update needed". Never keep showing an old "server only".
+  - A test checks that Swift's protocol number equals the one in the fixtures' `hello`.
+- **Mac app target:** Swift language mode 5 for the app target, 6 for ForwardPortCore, because nobody can compile the app target on Linux and strict concurrency errors are the most likely first-build failures.
+- **Local Network check on the Mac** needs a real `fwd` that connects, so it waits until task 4 is merged.
