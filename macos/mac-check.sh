@@ -232,7 +232,12 @@ your_hosts() {
     "\"No hosts yet\", but those files have names on Host lines" \
     "Some of my hosts, others are missing" "Something else" || return 1
   case "$picked" in 1 | 4) ;; *) return 1 ;; esac
-  ask_plain "Does every host say \"Not checked\"? (Nothing connects before you click Connect.)"
+  printf '\nOpening that list makes one short connection to each host, without a login. macOS may\n'
+  printf 'ask at that moment whether Forward Port may find devices on your local network: click\n'
+  printf 'Allow. The window may close then: click the icon again.\n'
+  pick "Did macOS ask about devices on your local network?" "No, it did not ask" \
+    "Yes, and I clicked Allow" "Yes, and I clicked Don't Allow"
+  ask_plain "Do the hosts say \"Reachable\" or \"Unreachable\", as you would expect? (One that goes through another host says \"Not checked\".)"
 }
 
 return_cancels() {
@@ -267,8 +272,8 @@ real_server() {
   printf 'It should have a web page on a port from 1024 up. The app logs in with your key and runs one\n'
   printf 'small command there, which lists the open ports. It changes nothing on the server.\n'
   printf 'This file never gets its name or its port: do not type them here.\n'
-  wait_enter "Click the menu bar icon, then that host, then Connect. macOS may ask whether Forward Port may find devices on your local network: click Allow."
-  pick "Did macOS ask about devices on your local network?" "No, it did not ask" \
+  wait_enter "Click the menu bar icon, then that host, then Connect. If macOS asks now whether Forward Port may find devices on your local network, click Allow."
+  pick "Did macOS ask about devices on your local network just now?" "No, it did not ask" \
     "Yes, and I clicked Allow" "Yes, and I clicked Don't Allow"
   ask_plain "Is that server in the same network as this Mac, for example at home?"
   if ! ask_plain "Does the top right of the page say \"Connected\"? (If it says \"Unreachable\", click Try Again once first.)"; then
@@ -514,7 +519,7 @@ main() {
   quit
   rust_tests
   note ""
-  note "Not checked here: a real server and the Local Network permission (see --quick)."
+  note "Not checked here: a real server (see --quick)."
 }
 
 # Sourced by a test: only define the functions.

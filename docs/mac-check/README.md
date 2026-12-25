@@ -11,19 +11,23 @@ It takes about 5 minutes, plus a few more for the first build:
 
 1. **Build and install.** The app has never been compiled before. If the build fails, the check
    ends here, and the result file is already useful.
-2. **The icon and the window.** Does the window list your hosts?
+2. **The icon and the window.** Does the window list your hosts? macOS may ask for the Local
+   Network permission when the list opens.
 3. **One Return key, in Sample Data.** The most important question: Return on "Open to Anyone…"
    must close the question and send nothing.
 4. **One real server** (optional): connect, open one of its web pages through the app, stop.
-   macOS may ask for the Local Network permission here.
 5. **Quit**, and the result file.
 
 Then go to [After it](#after-it).
 
 **It is your real app.** It reads the host names in `~/.ssh/config` and in the files that it
-includes, and lists them. A host that is missing from the list is a finding. Nothing connects
-before you click Connect or start a tunnel. "No hosts yet" is right only if the config is missing
-or names no host. The app writes `hosts.json` in its state folder, `~/.local/state/fwd`.
+includes, and lists them. A host that is missing from the list is a finding. "No hosts yet" is
+right only if the config is missing or names no host.
+
+**Opening the list makes one short connection to each host,** without a login, to see whether it
+is reachable. macOS may ask for the Local Network permission at that moment. A host that goes
+through another host is not checked. The app logs in only after you click a host or Connect, or
+start a tunnel. The app writes `hosts.json` in its state folder, `~/.local/state/fwd`.
 
 ## What does not work yet
 
@@ -32,7 +36,6 @@ or names no host. The app writes `hosts.json` in its state folder, `~/.local/sta
 - **Logins with a question:** a password, a passphrase, a code, or a server that ssh does not
   know yet. The host then says "Needs login". "Try Again" helps only after ssh in Terminal logs in
   to that host without a question.
-- **Checking whether a host is reachable:** every host says "Not checked" until you connect.
 - **Changing a setting**, except "Open Forward Port at login", which works already.
 - **Saving a tunnel**, starting it at login, and connecting again after sleep or a lost network.
 
@@ -71,7 +74,7 @@ first, and do not start the app from Xcode.
 macos/mac-check.sh
 ```
 
-About 20 minutes, without a real server. It looks at every screen in Sample Data, and also asks
+About 20 minutes, without logging in to a real server. It looks at every screen in Sample Data, and also asks
 you to:
 
 - **Turn "Open Forward Port at login" on**, look for it in System Settings, and turn it off again.
@@ -97,7 +100,7 @@ you to:
 | A wrong port number gets a message that stays | Return and the text field work together in a way only a Mac shows |
 | The Swift tests run on the Mac | The first run of the Mac's own code for sockets and for starting `fwd` |
 | One real server: connect, forward a port, open it, stop it (optional part of the quick check) | On Linux this ran only against a test server on the same machine |
-| Whether macOS asks for the Local Network permission (same part) | macOS asks before an app may reach a server in your home or office network. Without the permission, that server looks unreachable |
+| Whether macOS asks for the Local Network permission (both checks) | macOS asks before an app may reach a server in your home or office network. Without the permission, that server looks unreachable |
 | The app starts its `fwd` (both checks) | On Linux only stand-in programs were started this way |
 | That `fwd` still runs right after Quit (both checks) | Tunnels must be able to outlive the app. With no host connected it ends by itself after about a minute |
 | Which `PATH` and `SSH_AUTH_SOCK` the app gets | `PATH` lists the folders where programs are found, `SSH_AUTH_SOCK` leads to your SSH keys. The plan assumes a Mac app gets less than Terminal does |
