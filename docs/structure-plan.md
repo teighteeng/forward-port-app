@@ -1,0 +1,413 @@
+# Forward Port App: one Rust program, one small Swift app, one shared daemon
+
+**Status:** ready to build, 2026-12-25. For the owner only, local git only. The Mac code is written on the Linux machine first; the owner tries it on the MacBook later.
+
+`fwd` is a single Rust program. It is the terminal screen (TUI), the command line, and a **daemon**: a background process that owns every SSH connection, so both screens show the same tunnels. A native Swift menu bar app draws the popover and asks the daemon to do the work.
+
+```
+forward-port-app/
+  bin/                  commands only
+    fwd                 builds for this machine when sources changed, then runs
+    fwd-install-app     Mac only: builds the menu bar app, signs it, copies it to ~/Applications
+  src/                  the Rust program
+    main.rs             picks the role: TUI, command, daemon or askpass helper
+    cli/                commands and their --json output
+    daemon/             list of tunnels, reconnects, start and exit, crash recovery
+    ssh/                ssh command lines, config reader, login prompts
+    scan/               which ports listen, on the server and on this machine
+    proto/              messages between the daemon and its clients
+    tui/                terminal screens, one file per screen
+  tests/                Rust tests, most of them against a throwaway sshd
+    rig/                starts and stops that sshd, with its own keys and config
+    fixtures/           one JSON message per state, made from the Rust types; Rust and Swift tests read them
+  macos/                the menu bar app (Swift package, no Xcode project file)
+    Package.swift       adds the app target only on macOS
+    Sources/
+      ForwardPortCore/  no Apple screen code, so it builds and is tested on Linux
+        Messages/       the JSON messages
+        Client/         talks to the daemon; the one place that starts it
+        Models/         what each screen shows: all wording and decisions
+        Demo/           plays the fixtures, so every screen works without a server
+      ForwardPort/      thin app, Mac only
+        App/            menu bar icon, popover, quit, start at login, wake from sleep
+        Popover/        host list, host detail, Tunnels screen
+        Windows/        login prompts, warnings, settings
+    Tests/              tests for ForwardPortCore
+    mac-check.sh        the checks the owner runs on the Mac
+  docs/                 design and this plan
+    mac-check/          checklist for the owner, and the saved results (.txt)
+  target/               build output for Rust and Swift, per machine, never synced
+  Cargo.toml  Cargo.lock  README.md  CLAUDE.md  .gitignore
+```
+
+This is the skill's "one tool" layout plus `macos/`. It is not split into `services/` because the Swift app is a second face of the same tool. The skill keeps tests in `src/`; here the tests that run the whole program sit in a top-level `tests/`, because Cargo expects them there and Swift reads the same fixtures. Unit tests stay in `src/`. There is no `data/` (nothing is shared between machines) and no `.env.example` (no settings come from the environment).
+
+## 1. Questions for the owner
+
+| # | Question | Assumed until answered | What changes otherwise |
+|---|---|---|---|
+| 1 | Is `fwd` a good command name? It is the word you type in a terminal to open the terminal screen (short for "forward") | Yes; it is free on the Linux machine, not checked on the Mac | Another word, cheapest to change before task 1 |
+| 2 | May one line be added to the shared `t18g.zsh`, so that word works from any folder? | Not added; the command runs by its full path | One line, on both machines |
+| 3 | May `.build` and `.swiftpm` (Swift's build folders) be added to the shared Drive filter? | Not added; delete them before a sync | Two filter lines, no cleanup needed |
+| 4 | When you quit the menu bar app with tunnels active, should "Stop Tunnels and Quit" be the default button? | Yes, as drawn | "Keep Running" becomes the default |
+
+None of these blocks work.
+
+## 2. The two decisions
+
+### Menu bar shell: native SwiftUI, not Tauri
+
+| | SwiftUI | Tauri |
+|---|---|---|
+| Looks like macOS (the design's rule) | System controls, font, light and dark | A web page that imitates them |
+| Popover | Built in | Needs a community plugin to behave like a native popover |
+| Login windows, start at login, wake from sleep | Built in | Possible, through plugins or native code |
+| Shares code with the Rust side | Only the message format | Could share Rust types |
+
+Tauri's gain is shared code, but the daemon already holds all the logic, so little is left to share.
+
+Use AppKit's `NSStatusItem` and `NSPopover` (the menu bar icon and its popover) with SwiftUI views inside. SwiftUI's own `MenuBarExtra` has no built-in way to open or close its window from code, and a login window needs the popover to close first.
+
+### Daemon: yes
+
+"Closing the TUI leaves tunnels running" and "both screens show one list" need one process that outlives both screens and does the reconnecting. Without it, the TUI and the app would each have to agree through files on who reconnects what, and nobody would reconnect while both are closed.
+
+**Start.** The first client that finds no daemon starts `fwd daemon`, detached from the terminal. The same code works on Linux and macOS. Apple does not document that a helper outlives the app that started it, so the Mac check tests it. Each side keeps "start the daemon" in one place, so another way is easy to swap in.
+
+**Two processes.** `fwd daemon` is a small **parent** that starts a **worker** and restarts it after a crash. The worker does everything else.
+
+**One instance.** The worker holds a lock on `daemon.lock` for its whole life. The system frees the lock on any exit, even `kill -9` (tested). Only the lock holder may delete an old socket file and create a new one.
+
+- **ssh must not inherit the lock,** or a surviving master would block every new daemon. The file is opened close-on-exec, which is Rust's default; tested with a child that outlived its parent.
+- **Planned exit** (handover, idle, stop all): the worker first tells the parent not to restart it. Otherwise the parent could restart the old build before the new one gets the lock.
+- **A restarted worker finds the lock taken** (a client was faster): it exits, and its parent too.
+- **Only the parent dies:** the worker sees their shared pipe close, starts a fresh `fwd daemon` and hands over to it, as in an update. The new worker waits for the lock.
+
+**Program path.** Both processes read their own path once at start and keep it. After a rebuild, Linux reports the path of a running program as `.../fwd (deleted)` (tested), which would break the restart and the login prompts. The askpass path given to ssh is always the built binary, never `bin/fwd`, which may start a build. A new askpass helper may then talk to an older daemon, so that one message never changes shape.
+
+**Exit.** A host with no tunnels is disconnected 5 minutes after the last client stopped showing it. The daemon exits after 60 seconds with no client, no open connection and no tunnel the user still wants. A tunnel that "needs login" counts as wanted.
+
+**Menu bar Quit.** With no active tunnels, quit at once. Otherwise ask, with three buttons:
+
+- **Stop Tunnels and Quit** (default, question 4: afterwards no icon shows that a port is open)
+- **Keep Running**, which quits the app and leaves the daemon alone
+- **Cancel**
+
+**TUI quit.** `q` quits and tunnels stay. `Q` stops all tunnels and quits, after a confirm.
+
+**Start at login** is a setting of the Mac app only; the TUI does not offer it. Linux has no start at login in version 1.
+
+**Update.** Every client says its protocol number and build number first. The build number is the time of the build, in seconds, put into the binary by `bin/fwd` when the sources changed; the later one is newer. A plain `cargo build` gets 0, so it never replaces a running daemon.
+
+| Client compared with daemon | What happens |
+|---|---|
+| Same build | Carry on |
+| Client is newer | The daemon writes its list, exits and leaves the ssh processes alone; the client starts its own daemon, which adopts them. If a login is open, this waits. |
+| Client is older, same protocol | Carry on |
+| Client is older, other protocol | The client says "Update needed" and does nothing else |
+
+**On the Mac there are two copies of `fwd`:** the terminal build and the one inside the app. `fwd-install-app` copies the terminal build into the app, so they are equal until the next rebuild. Either could start the daemon, and the Local Network permission depends on which did (section 7).
+
+**Rule: the app's copy always starts it** when the app is installed; the TUI asks the app to. One permission then covers both. The cost: starting the TUI also opens the menu bar app. This rests on the daemon surviving Quit, which the Mac check tests.
+
+A newer terminal build does not take over the daemon on the Mac. It carries on if the protocol matches, and otherwise says to run `fwd-install-app`.
+
+### Crash recovery: adopt what is ours, close the rest
+
+The shared connection of a host is one `ssh` process, called the **master**. Tested: killing the daemon leaves the master and its open ports alive, and a new process can still add and remove tunnels on it.
+
+ssh cannot list the tunnels on a master. So the daemon writes each one to `session.json` (the **journal**) before it opens it. On start:
+
+1. Look for masters in two places: socket files in our folder, and `ssh` processes whose arguments name that folder. The second finds a master whose socket file was deleted (tested).
+2. In the journal and answering within 3 seconds: adopt it, scan at once, show what the scan finds. Cancel any tunnel or probe the journal marks as half open.
+3. Anything else: ask it to exit, or end the process if it does not answer.
+4. Tunnels in the journal with no master left: reconnect without prompting. After a reboot, only saved tunnels marked "start at login".
+
+This alone leaves a gap: if the daemon crashes with no client open, an exposed port stays open unseen. The parent covers this: it restarts the worker, which runs the steps above. After 3 crashes in a minute it closes every master and stops. If both are killed at once, the ports stay open until the next `fwd` or app start; that risk remains.
+
+`session.json` and `saved.json` each carry a version number. A build that cannot read the version of `session.json` closes every master it finds instead of guessing. If it cannot read `saved.json`, it closes them too, leaves the file untouched and says that saved tunnels need a newer build.
+
+An adopted master is not the daemon's child, so the daemon checks its process and socket every few seconds instead of waiting for it.
+
+### Environment: always ask the login shell
+
+Confirmed on Linux: with only the system folders in `PATH`, a ProxyCommand tool from another folder fails with "command not found". Apple's source gives that same short default path (`/usr/bin:/bin:/usr/sbin:/sbin`), and Apple's ssh-agent job sets `SSH_AUTH_SOCK` for programs launchd starts, so Apple's own key agent should work and a custom one set in the shell profile will not. The real values inside a Mac app are part of the Mac check.
+
+The daemon therefore never trusts what it inherited. On start it runs the user's shell as an interactive login shell, as VS Code does, and takes `PATH` and `SSH_AUTH_SOCK` from it. The result is the same whichever client started it.
+
+- The shell gets 10 seconds. If it hangs or fails, the daemon uses the client's values and shows a warning.
+- If the shell's key agent does not answer, use the one the connecting client has.
+- A user pressing Retry after a failed connect runs the lookup again.
+
+### Login prompts: only after a user action, only in that window
+
+- **Both open:** the prompt goes to the client where the user pressed the key. The other shows "Logging in from the terminal" (or "from the menu bar").
+- **That client closes mid-prompt:** the login is cancelled.
+- **Reconnects and start at login:** always run with `BatchMode=yes`, which makes ssh fail instead of ask (tested for a key passphrase and an unknown host). The host then shows "Needs login" until the user clicks it, even if a client is open. A key agent may still show its own window; that is outside our control.
+- **Fake questions:** a server can write its own prompt text, so a hostile one could imitate the key passphrase question. A prompt counts as a key passphrase only when the whole text is ssh's own wording and it names a key file this host, or its jump host, uses. Everything else that is not another exact ssh question is shown as "The server says". OpenSSH's 10.2 source puts `(user@host)` before text a server wrote; task 7 tests that.
+- **Changed host key:** the window shows an `ssh-keygen -R` command built from the host's real settings: its `HostKeyAlias` if it has one, else `[host]:port` for a port other than 22, and the known hosts file that ssh's error names.
+- **Privacy:** the answer goes from the client through the daemon to ssh, in memory only. It is never put in a log, a file, an argument or an error message. A test types a marker password and searches every file we write for it.
+
+## 3. Boundaries
+
+| Part | Does | Never does |
+|---|---|---|
+| Daemon | Runs ssh, scans, reconnects, decides every state and warning, saves files | Draw, or prompt by itself |
+| TUI | Draws the state, sends actions | Run ssh or read the config |
+| Commands (`fwd status`, `scan`, `forward`, `expose`, `stop`, all with `--json`) | The same actions for scripts | Prompt: a host that needs login ends with exit code 1 and says to open `fwd` |
+| Askpass helper | ssh starts it to ask one question; it passes the question to the daemon and prints the answer | Keep anything |
+| Swift app | Draws the state, sends actions, start at login, tells the daemon about wake from sleep | Hold tunnel logic |
+
+`fwd expose --anyone` needs `--yes`, because there is no warning screen on the command line. A plain `fwd expose` that would need a warning opens nothing, ends with exit code 1 and names those two flags.
+
+**Askpass detail.** ssh accepts only a program path, no arguments, so the helper is the same binary and finds its role in an environment variable with a one-time token. ssh passes both through (tested).
+
+### Protocol: JSON lines over a private Unix socket
+
+A Unix socket is a file two programs on the same machine talk through. Its folder is readable by the user only.
+
+1. **Handshake:** protocol number, build number, kind of client.
+2. **State:** the daemon sends the full state on connect and after each change. No partial updates in version 1. "Who can connect" and "does it answer" are separate fields.
+3. **Actions:** connect, disconnect, scan, forward, expose, stop, save, hide, settings. Each has an id and gets one reply.
+4. **Prompts:** type (passphrase, password, new host key, "the server says"), the server's text with control characters removed, answer or cancel.
+5. **Errors:** a fixed code for the client to pick its wording, plus ssh's own text.
+6. **Lifecycle:** hand over to a newer build, stop all, "network changed".
+
+A changed host key is an error, not a prompt, because ssh never asks about it.
+
+### Exposing a port: test with a harmless probe first
+
+With `GatewayPorts yes` on the server, a port asked for as "server only" is public from the moment it opens (tested). Scanning afterwards is too late, so:
+
+1. Scan IPv4 and IPv6. Refuse if the server port is already taken.
+2. Open a probe on a random server port that leads nowhere: `-O forward -R localhost:0:127.0.0.1:1`, with the same listening address the real one will use. ssh prints the port it got.
+3. Scan where the probe listens, then close it with port 0 in the cancel command. Cancelling with the real port number leaves it open (tested).
+4. If the user asked for "server only" and the probe was public, or the scan cannot tell, warn before opening anything.
+5. Open the real port and scan again. Only a listener that was not there in step 1 counts as ours.
+6. If the user asked for "server only" and this scan still finds it public, close it at once, say so, and offer "Open to Anyone".
+
+**Agreement.** Once the user agrees to "anyone", a saved tunnel remembers it, so reconnects do not ask again. "Open Anyway", offered when the scan cannot tell, counts as the same agreement. "Keep Closed" ends the tunnel: a saved one becomes "not running", an unsaved one leaves the list.
+
+**Another program on the local port** means another program name, not another process number; otherwise every restart of a dev server would close the port. For a tunnel open to anyone, the daemon closes the server port and then asks again. If the name is not visible, it does the same when the port stops listening and comes back. For "server only", the tunnel stays and the change is shown. The daemon notices only at its next scan, so a new program can be public for up to one scan interval.
+
+**No scan tool on the server:** Expose always asks first, and the tunnel shows "not confirmed", because nothing can tell who can connect.
+
+**Two separate facts per tunnel:** who can connect, and whether something answers. A stopped program does not hide that a port is open to anyone.
+
+The probe goes in the journal like a tunnel, so a crash cannot leave it behind (added in task 10, when the journal exists). Reconnects run the same steps; if the probe is now public, or the scan cannot tell, and the user has not agreed to that, the tunnel stays closed and shows the warning.
+
+### Rules for running ssh
+
+- **Master:** start with the user's config plus `ClearAllForwardings=yes`, `ControlPersist=no`, `ForkAfterAuthentication=no`, `RemoteCommand=none`, `ForwardAgent=no`, `ForwardX11=no`, `ServerAliveInterval=15` and `ServerAliveCountMax=3`. Without the persist and fork settings, a user's config can push the master into the background, away from the daemon (tested).
+- **Log:** write it with `-E <file>`, emptied on each connect. The changed-key message lands there (tested), and it keeps working after the daemon dies.
+- **Scan and `-O` commands:** use `-F /dev/null`, the socket path and `ProxyCommand=false`. If the master is gone they then fail at once instead of opening a new connection of their own (tested).
+- **Time limit on every call:** a frozen master makes `-O check` hang (tested).
+- **Host details:** `ssh -G` prints the final settings for a host, but it also runs `Match exec` commands. If no config file, the system one included, contains `Match exec`, call it for all hosts and cache until a file changes (60 hosts took 0.3 s here). If one does, call it only for the selected host and show the others as "not checked".
+- **Stopping a tunnel:** `-O cancel` can fail and still exit 0 (tested). Read its message and confirm with a scan.
+- **After sleep:** on a wake message or a clock jump, test each master with a 5 second scan and reconnect the ones that fail. Otherwise a silent server is noticed after about 45 seconds.
+
+## 4. Where things live on disk
+
+Everything is per machine, in `~/.local/state/fwd/` (folder readable by the user only). Nothing is on Drive, because each machine has its own `~/.ssh/config`.
+
+| Path | Holds |
+|---|---|
+| `daemon.sock`, `daemon.lock` | Where clients connect; the one-instance lock |
+| `s/<10 characters>` | One control socket per host, named by a short hash |
+| `session.json` | The journal: open connections, tunnels and probes, for crash recovery; has a version number |
+| `saved.json` | Saved tunnels; has a version number |
+| `hosts.json`, `settings.json` | Hosts added by hand, hidden hosts; settings |
+| `log/` | Daemon log and one ssh log per host |
+
+**Path length.** ssh adds 17 characters while it creates a socket. On Linux 90 characters work and 91 fail (tested). macOS allows 104 bytes where Linux allows 108, so the limit there should be 86. Our path uses 30 plus the home folder, and `fwd --self-check` reports a home folder that is too long.
+
+**The user's SSH config is never written.** A host added by hand goes in `hosts.json`.
+
+## 5. The TUI below 60 columns
+
+| Width | Layout |
+|---|---|
+| 80 and up | Two panes |
+| 60 to 79 | One pane at a time, as designed |
+| 40 to 59 | Same one pane. The port list drops the listening address (still in the line under the list), names are cut in the middle, the footer shows the main keys and `?` for the rest |
+| Below 40, or under 12 rows | "Terminal too narrow (36 of 40 columns)" or "too short (10 of 12 rows)", then "Tunnels keep running." `q` still quits |
+
+**Height:** from 13 to 23 rows the tunnel list shrinks first. At 12 rows it is one line that still says "! 1 open to anyone". A dialog taller than the terminal scrolls: its key line always stays visible, and a sign shows when there is more text, so a warning is never cut off silently.
+
+The warning before opening a port to anyone, and the `!` mark, are never dropped. The design's Round 3 drawing wins if it differs; no task waits for it.
+
+## 6. Tests
+
+**On this Linux machine**, against an `sshd` that runs as a normal user on `127.0.0.1` with its own keys, config and known hosts file. No test reads `~/.ssh`.
+
+- **Unit:** config reader, scan parsers with saved output, prompt sorting, message fixtures.
+- **Tunnels:** forward and expose, the probe (including a crash while it is open), port taken, IPv4-only clash, the three `GatewayPorts` settings, forwarding refused.
+- **Failures:** kill the worker, the parent or both, rebuild while it runs, delete a socket file, freeze the server or the master, connect with an older or newer client.
+- **Prompts:** passphrase, new host key, changed host key, a server that imitates the passphrase question, cancel, no client open. A successful password or 2FA login needs a server running as root, so it runs in a container.
+- **Screens:** text snapshots at 80, 60 and 40 columns, at 80x12, too narrow, too short, with `NO_COLOR`, and with the design's worst-case data.
+
+**The Swift side, also on Linux:** `ForwardPortCore` builds and its tests run in the `swift:6.0-jammy` container, reading the same fixtures (tested, command in section 8). The app target cannot be compiled here, only checked for syntax.
+
+**On the Mac:** the owner runs `macos/mac-check.sh` and a short checklist. The script writes results and build errors to a `.txt` file in `docs/mac-check/` (Drive drops `.log`), without host names or addresses. Together they cover what Linux cannot show:
+
+- the app target compiles, and the Rust tests pass
+- the environment a Mac app really gets, and whether the daemon survives Quit
+- Local Network permission: allowed, denied, and after a rebuild
+- the port list from `lsof`, Keychain and key agents, sleep and wake
+- the popover, windows, light and dark, VoiceOver
+
+## 7. Build and distribution: for the owner only, built on the MacBook
+
+`fwd-install-app` builds Rust and Swift from the same sources, puts the Rust binary inside the app and signs it. Swift output goes to `target/` with `--scratch-path`. The fixtures go into the app for the demo mode.
+
+**Drive.** `--scratch-path` covers only that script. Opening the package in Xcode or a plain `swift test` still creates `macos/.build` and `macos/.swiftpm`, and the Drive filter drops neither (checked). Both go in `.gitignore`. Adding them to the shared Drive filter is question 3; until then, delete them before a sync.
+
+**Signing.** Use the "Apple Development" certificate that Xcode makes for a free Apple account. macOS remembers the Local Network choice by the app's signature, and Apple advises an Apple-issued certificate for that; an unsigned or ad hoc build may ask again. No paid account or notarization in version 1. Whether a free certificate keeps the permission across rebuilds is part of the Mac check.
+
+**Local Network permission (macOS 15 and later).** macOS asks before an app connects to a device on the same network, such as a server at home.
+
+- The app needs a sentence in its `Info.plist` explaining why.
+- Tools started from Terminal are allowed automatically. A helper started by an app counts as that app. So the same daemon may be allowed or blocked depending on who started it, which is why section 2 fixes one rule.
+- No general API reports a denial. When a local address fails from a daemon the app started, show the denied screen from the design with a link to System Settings, worded as "may be blocked".
+- Apple says the first connection can fail while the question is on screen, so retry once.
+
+**If others should use it one day:** a paid Apple Developer account, a Developer ID certificate, notarization and a way to update. The structure does not change.
+
+**Rust packages:** `ratatui` 0.30, `crossterm` 0.29, `serde`, `serde_json`, `signal-hook`, `libc`. No async runtime: threads are enough for a handful of hosts.
+
+## 8. Tasks, in order
+
+A fresh tab per task. Each ends with its tests passing and a commit.
+
+**First, one at a time**
+
+| # | Task | Needs | Model, effort |
+|---|---|---|---|
+| 1 | Project setup: `git init`, Rust skeleton, `bin/fwd`, the throwaway sshd rig (brief in section 9) | | Sonnet, medium |
+| 2 | Protocol and fixtures: `src/proto/`, and a file in `tests/fixtures/` for every state in design Round 3, not only the handshake. Made from the Rust types; a test fails when they drift | 1 | Opus, high |
+
+**Then two tracks side by side, one task per track at a time**
+
+| # | Rust track | Needs | Model, effort |
+|---|---|---|---|
+| 3 | Daemon base: worker, lock, socket, handshake with build number, `fwd status`, "Update needed" as plain text | 2 | Opus, high |
+| 4 | Connect one host by key, scan it, open and stop one forward; the other commands with `--json` | 3 | Opus, high |
+| 5 | TUI at 80x24: host list, server ports, forward, stop. Screen tests read the fixtures | 4 | Sonnet, medium |
+| 6 | Config reader, `ssh -G` rule, reachability, hosts added by hand (add and remove), hidden hosts | 5 | Sonnet, medium |
+| 7 | Login prompts: askpass, sorting by exact text, how server prompts are marked, routing, changed key, "Needs login"; login shell environment and its warning | 6 | Opus, high |
+| 8 | Reverse forwards: the probe, what the server really did, close if public, asking again, no scan tool, IPv4 and IPv6, refused | 7 | Opus, high |
+| 9 | Security review of login prompts and exposing, then fixes | 8 | Opus, high |
+| 10 | Crash recovery: journal with version number, adopt or close, parent and restart, program path. Adds the probe from task 8 to the journal and tests a crash while it is open | 9 | Opus, high |
+| 11 | Reconnect, sleep, handover, idle disconnect and exit, final "Update needed" | 10 | Opus, high |
+| 12 | Saved tunnels, settings, picking another port, port taken, scan fallbacks (no `ss`, no process names, no shell), "Saved tunnels need a newer build" | 11 | Sonnet, medium |
+| 13 | TUI screens: Tunnels, this machine's ports, prompts, warnings, settings, `Q` with its confirm, the key to remove a host added by hand, dialogs that scroll. Shows the login shell and "newer build" messages | 12 | Opus, medium |
+| 14 | TUI polish: 60 and 40 columns, 13 to 23 rows, too narrow and too short, `NO_COLOR`, worst-case data, help | 13 | Sonnet, medium |
+| 15 | Full code and security review of the Rust side, then fixes. Lists the open Mac assumptions from section 10, for the README too | 14 | Opus, high |
+
+| # | Mac track | Needs | Model, effort |
+|---|---|---|---|
+| M1 | App shell: the package split, icon states, an empty popover, `bin/fwd-install-app`, `mac-check.sh` and the checklist | 2 | Opus, high |
+| M2 | `ForwardPortCore`: messages, daemon client on plain Unix sockets, starting the daemon, view models with all wording ("Update needed" included), demo mode, tests | M1 | Opus, high |
+| M3 | Popover: host list, host detail, both port tabs, forward by number, menus (with removing a host added by hand), Tunnels screen, "newer build" message | M2 | Opus, medium |
+| M4 | Windows: login prompts, changed host key, add host, warnings, settings, quit; start at login; wake; Local Network; login shell warning | M3 | Opus, high |
+| M5 | Fixes after the owner's first try on the Mac | M4, the owner's results | Opus, high |
+
+The owner can click through every screen in demo mode after M4. Real tunnels in the app also need the Rust side up to task 12.
+
+### Two folders, one repo
+
+| Tab | Works in | Branch |
+|---|---|---|
+| Rust | the project folder | `main` |
+| Mac | a git worktree (a second folder of the same repo) outside Drive: `~/worktrees/forward-port-app-mac` | `feat/mac-app` |
+
+The orchestrator merges `feat/mac-app` into `main` after each Mac task whose tests pass, at a moment when the Rust tab has nothing uncommitted. The Mac tab merges `main` into its branch when it starts a task.
+
+### Rules every task brief carries
+
+| Owner | Files |
+|---|---|
+| Rust tab | `src/`, `tests/`, `Cargo.*`, `bin/fwd` |
+| Mac tab | `macos/`, `bin/fwd-install-app`; M1 also `docs/mac-check/` |
+| Orchestrator | `docs/`, `README.md`, `CLAUDE.md`, `.gitignore` (task 1 creates the last three) |
+
+- **Protocol:** only the Rust track changes `src/proto/` and `tests/fixtures/`. The Mac tab asks the orchestrator. A new optional field is fine; anything else raises the protocol number.
+- **Git:** commit only in your own folder and branch. No merge except the two above, no rebase, no stash, no branch switching, no sync commands.
+- **Report** what was built, what was tested and what was not.
+- **Rust code only for macOS** cannot be compiled here either. Keep it small and in one file.
+
+**Extra for the Mac tab**
+
+- Minimum macOS 15, Apple frameworks only, no other packages. Check each SwiftUI or AppKit call against Apple's documentation, and prefer older, stable calls.
+- Put as much as possible in `ForwardPortCore`. Its client uses plain Unix sockets, because Apple's Network framework does not exist on Linux.
+- Every report says "app target not compiled".
+- The owner starts the app through `bin/fwd-install-app`, not straight from Xcode.
+- Run these from the worktree's top folder. The whole repo is mounted, because the tests read `tests/fixtures/` (both commands tested on a small sample package):
+
+```
+docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/repo -w /repo/macos \
+  swift:6.0-jammy swift test --scratch-path /repo/target/swift-linux
+
+docker run --rm --network none -v "$PWD":/repo -w /repo/macos \
+  swift:6.0-jammy sh -c 'find Sources/ForwardPort -name "*.swift" -exec swiftc -frontend -parse {} +'
+```
+
+### Drive sync
+
+`sync-pull` replaces this repo's `.git` with the copy from Drive, so nobody runs it here while tabs work.
+
+1. **For a try on the Mac:** merge, commit, `sync-push` here, then `sync-pull` on the Mac.
+2. **If files changed on the Mac:** all tabs idle, everything here merged and pushed first; then `sync-push` there and `sync-pull` here. Check that `git worktree list` still shows the Mac tab's folder before work goes on.
+
+## 9. Task 1 brief
+
+**Scope:** skeleton only. No daemon, scan or TUI, and only the crates this task needs. Check each crate by hand (downloads, last release), because the library hook does not see `cargo add`.
+
+**`bin/fwd` must not use the house template's file time check.** Google Drive sync keeps file times, so a changed source can arrive older than the binary; the template misses it and `cargo build` skips it too (tested).
+
+- Compare a checksum of `src/`, `Cargo.toml` and `Cargo.lock`, file names included, saved next to the binary after a successful build. Use a checksum tool both systems have.
+- When it differs, pass cargo a new build number. That forces the rebuild (tested), but only for the part of the crate that reads the number, so read it in the library part if there is one.
+- The script must work with Bash 3.2, the Mac's version.
+
+**Tests must never reach the owner's real SSH setup.** ssh ignores `$HOME` when it looks for its config (tested), so a fake home does not help.
+
+- Every ssh call in a test has `-F <test config>`.
+- The test config sets `IdentityAgent none`, `UserKnownHostsFile` inside the rig and `GlobalKnownHostsFile /dev/null`.
+- The program has an internal setting for the config path and the state folder from the start.
+
+**The rig** starts `sshd` by its full path (with a full path to its config too), as a normal user, on `127.0.0.1` with a free port chosen at run time.
+
+- Keys are made at run time and never committed.
+- Its folder is a short one under `/tmp`, because of the socket path limit; the Mac's default temp path is long.
+- It stops only the processes it started, also when a test fails.
+- It says clearly when `sshd` is missing.
+
+**Git:** the first commit includes `docs/` and `Cargo.lock`. Ignore `target/`, `macos/.build`, `macos/.swiftpm` and `docs/design-src/canvas/`. Commit titles are `type(scope): short title`, with no body or trailers. No remote.
+
+**Done means:**
+
+1. `cargo test` starts the rig, logs in, runs one command and stops.
+2. Two test runs at the same time both pass, and no process or port is left afterwards.
+3. `fwd --help` and `fwd --self-check` work.
+4. A source change with an older file time triggers a rebuild.
+5. The service builder skill's `portability-check.py` passes.
+
+## 10. What is checked and what is not
+
+Linux results are from OpenSSH 10.2 against a throwaway server, 2026-12-25. Apple's published source shows OpenSSH 10.0, so the Mac check repeats the Rust tests there. Rows marked **Mac** are open assumptions until the owner has run it; the work goes on under them.
+
+| Claim | Status |
+|---|---|
+| Master outlives a killed daemon and can be adopted; user config can push it to the background; `BatchMode` never prompts; `-O check` hangs on a frozen master; socket length limit of 90 | Tested on Linux |
+| The lock frees itself after `kill -9` even while a child lives on; the path shows `(deleted)` after a rebuild; the probe, and cancelling it with port 0 | Tested on Linux |
+| Server prompts start with `(user@host)`; a host key alias is stored without the port | [OpenSSH 10.2 source](https://github.com/openssh/openssh-portable/blob/V_10_2_P1/sshconnect2.c); not tested yet (task 7) |
+| Local Network rules in section 7 | [Apple TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) |
+| Socket path of 104 bytes on macOS | [Apple source](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/un.h); the 86 limit is calculated. **Mac** |
+| launchd sets `SSH_AUTH_SOCK` for Apple's agent | [Apple source](https://github.com/apple-oss-distributions/OpenSSH/blob/main/com.openssh.ssh-agent.plist). **Mac** |
+| A Mac app gets only the short `PATH` | Default path is in Apple's source; what an app gets is not verified. **Mac** |
+| Daemon survives Quit and closing Terminal | Not verified. **Mac** |
+| Local Network permission after Quit with "Keep Running", and for a daemon Terminal started | Not verified. **Mac** |
+| Free certificate keeps the permission across rebuilds, and needs no 7-day renewal for this app | Not verified. **Mac** |
+| `lsof` on macOS gives full program names; sleep shows up as a clock jump | From memory. **Mac** |
+| The split Swift package builds, and its test reads a JSON fixture outside the package, in the container | Tested on Linux with a small sample; the app target is not compiled |
+| Detecting a stopped program behind a tunnel | Use the scan (nothing listens on the port). My test of ssh's own log for this was inconclusive |

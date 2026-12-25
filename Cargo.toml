@@ -1,0 +1,22 @@
+[package]
+name = "fwd" # the command name; renaming: this line and the file name of bin/fwd
+version = "0.1.0"
+edition = "2024"
+description = "Forward and expose ports over SSH"
+publish = false
+
+# A fixed library name, so a rename does not touch the sources.
+[lib]
+name = "app"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "unwind"
+
+[profile.dev]
+debug = "line-tables-only"

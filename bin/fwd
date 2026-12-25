@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Builds the Rust program for this machine when the sources changed, then runs it.
+# A checksum decides, not file times: Drive sync keeps file times, so a changed source
+# can arrive older than the binary, and cargo would skip it too.
+set -uo pipefail
+HERE="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)"
+CRATE="$(dirname -- "$HERE")"
+NAME="$(sed -n 's/^name = "\([^"]*\)".*/\1/p' "$CRATE/Cargo.toml" | head -n 1)"
+TARGET="$CRATE/target/$(uname -s)-$(uname -m)"
+BIN="$TARGET/release/$NAME"
+STAMP="$BIN.stamp" # line 1: build number, the rest: checksums of the sources
+
+die() { printf '%s: %s\n' "$NAME" "$*" >&2; exit 1; }
+
+sums() {
+  cd -- "$CRATE" || return 1
+  find src Cargo.toml Cargo.lock -type f ! -name .DS_Store | LC_ALL=C sort |
+    while IFS= read -r file; do cksum "$file" || exit 1; done
+}
+
+now_sums="$(sums)" || die "cannot read the sources in $CRATE"
+old_number=0
+old_sums=
+if [ -f "$STAMP" ]; then
+  old_number="$(head -n 1 "$STAMP")"
+  old_sums="$(tail -n +2 "$STAMP")"
+fi
+
+if [ ! -x "$BIN" ] || [ "$now_sums" != "$old_sums" ]; then
+  command -v cargo >/dev/null 2>&1 || die "cargo not found, install Rust to build $NAME"
+  printf '%s: building (first run or sources changed)...\n' "$NAME" >&2
+  # A new build number forces cargo to recompile. It must differ from the last one.
+  number="$(date +%s)"
+  [ "$number" -gt "$old_number" ] 2>/dev/null || number=$((old_number + 1))
+  APP_BUILD="$number" cargo build --release --quiet --manifest-path "$CRATE/Cargo.toml" \
+    --target-dir "$TARGET" >&2 || die "build failed"
+  printf '%s\n%s\n' "$number" "$now_sums" >"$STAMP.$$" && mv -f "$STAMP.$$" "$STAMP" ||
+    die "cannot write $STAMP"
+fi
+exec "$BIN" "$@"

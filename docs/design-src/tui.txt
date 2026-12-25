@@ -1,0 +1,2053 @@
+## 80x24, server ports
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││*[ 1 Server ports 14 ]   2 This machine 4         │
+│  edge-gate     reachable ││     22  sshd           0.0.0.0                   │
+│  maple-db    not checked ││     80  nginx          0.0.0.0                   │
+│  maple-cache not checked ││    443  nginx          0.0.0.0                   │
+│  old-wiki    unreachable ││   3100  grafana        127.0.0.1                 │
+│                          ││   4317  otelcol        127.0.0.1                 │
+│                          ││   5432  postgres       127.0.0.1  localhost:5432 │
+│                          ││   5672  beam.smp       0.0.0.0                   │
+│                          ││   6379  redis-server   127.0.0.1  localhost:6379 │
+│                          ││>  8080  java           0.0.0.0                   │
+│                          ││   8443  caddy          0.0.0.0                   │
+│                          │├───────────────────────────────────── 1-10 of 14 ─┤
+│                          ││  java on 0.0.0.0:8080                            │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  enter forward  p pick local port  / filter  r rescan             
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay     
+
+## 80x24, this machine’s ports
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││*  1 Server ports 14   [ 2 This machine 4 ]       │
+│  edge-gate     reachable ││   3000  node              server only, port 3000 │
+│  maple-db    not checked ││>  4000  python3        127.0.0.1                 │
+│  maple-cache not checked ││   8025  mailpit        127.0.0.1                 │
+│  old-wiki    unreachable ││   8080  java           0.0.0.0                   │
+│                          ││  v shows 2 system ports                          │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  python3 on 127.0.0.1:4000                       │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  enter expose, server only  e open to anyone  p pick server port  
+ / filter  r rescan  tab next pane  1 2 port lists  t all tunnels  ? help       
+ q quit, tunnels stay                                                           
+
+## 80x24, warning before opening to anyone
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││┌─ ! Open port 4000 to anyone? ──────────────────┐│
+│  edge-gate     reachable │││ Anyone who can reach atlas-staging will be     ││
+│  maple-db    not checked │││ able to connect to port 4000 on this machine.  ││
+│  maple-cache not checked │││                                                ││
+│  old-wiki    unreachable │││ enter cancel  s server only  y open to anyone  ││
+│                          ││└────────────────────────────────────────────────┘│
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  python3 on 127.0.0.1:4000                       │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## 80x24, a forwarded port selected
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││*[ 1 Server ports 14 ]   2 This machine 4         │
+│  edge-gate     reachable ││     22  sshd           0.0.0.0                   │
+│  maple-db    not checked ││     80  nginx          0.0.0.0                   │
+│  maple-cache not checked ││    443  nginx          0.0.0.0                   │
+│  old-wiki    unreachable ││   3100  grafana        127.0.0.1                 │
+│                          ││   4317  otelcol        127.0.0.1                 │
+│                          ││>  5432  postgres       127.0.0.1  localhost:5432 │
+│                          ││   5672  beam.smp       0.0.0.0                   │
+│                          ││   6379  redis-server   127.0.0.1  localhost:6379 │
+│                          ││   8080  java           0.0.0.0                   │
+│                          │├────────────────────────────────────── 1-9 of 14 ─┤
+│                          ││  postgres on 127.0.0.1:5432                      │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  x stop  s unsave  c copy address  o open in browser  / filter    
+ r rescan  tab next pane  1 2 port lists  t all tunnels  ? help                 
+ q quit, tunnels stay                                                           
+
+## 80x24, tunnels pane focused, saved tunnel
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ * Tunnels 3 ────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││> localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││ [ 1 Server ports 14 ]   2 This machine 4         │
+│  edge-gate     reachable ││     22  sshd           0.0.0.0                   │
+│  maple-db    not checked ││     80  nginx          0.0.0.0                   │
+│  maple-cache not checked ││    443  nginx          0.0.0.0                   │
+│  old-wiki    unreachable ││   3100  grafana        127.0.0.1                 │
+│                          ││   4317  otelcol        127.0.0.1                 │
+│                          ││   5432  postgres       127.0.0.1  localhost:5432 │
+│                          ││   5672  beam.smp       0.0.0.0                   │
+│                          ││   6379  redis-server   127.0.0.1  localhost:6379 │
+│                          ││   8080  java           0.0.0.0                   │
+│                          │├────────────────────────────────────── 1-9 of 14 ─┤
+│                          ││  postgres, saved, reconnects                     │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  x stop  s unsave  c copy address  o open in browser              
+ a auto reconnect  tab next pane  1 2 port lists  t all tunnels  ? help         
+ q quit, tunnels stay                                                           
+
+## 80x24, hosts pane focused
+┌─ * Hosts 9 ──────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││ [ 1 Server ports 14 ]   2 This machine 4         │
+│  edge-gate     reachable ││     22  sshd           0.0.0.0                   │
+│  maple-db    not checked ││     80  nginx          0.0.0.0                   │
+│  maple-cache not checked ││    443  nginx          0.0.0.0                   │
+│  old-wiki    unreachable ││   3100  grafana        127.0.0.1                 │
+│                          ││   4317  otelcol        127.0.0.1                 │
+│                          ││   5432  postgres       127.0.0.1  localhost:5432 │
+│                          ││   5672  beam.smp       0.0.0.0                   │
+│                          ││   6379  redis-server   127.0.0.1  localhost:6379 │
+│                          ││   8080  java           0.0.0.0                   │
+│                          ││   8443  caddy          0.0.0.0                   │
+│                          │├───────────────────────────────────── 1-10 of 14 ─┤
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  enter open  / filter  a add host  d disconnect  h hide host      
+ , settings  tab next pane  t all tunnels  ? help  q quit, tunnels stay         
+
+## 80x24, choosing the local port
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││┌─ Forward grafana ──────────────────────────────┐│
+│  edge-gate     reachable │││ Choose the port it gets on this machine.       ││
+│  maple-db    not checked │││                                                ││
+│  maple-cache not checked │││ Local port  3100                               ││
+│  old-wiki    unreachable │││                                                ││
+│                          │││ enter forward  esc cancel                      ││
+│                          ││└────────────────────────────────────────────────┘│
+│                          ││   5672  beam.smp       0.0.0.0                   │
+│                          ││   6379  redis-server   127.0.0.1  localhost:6379 │
+│                          ││   8080  java           0.0.0.0                   │
+│                          ││   8443  caddy          0.0.0.0                   │
+│                          ││   9090  prometheus     127.0.0.1                 │
+│                          │├───────────────────────────────────── 1-11 of 14 ─┤
+│                          ││  grafana on 127.0.0.1:3100                       │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## 80x24, choosing the server port
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││┌─ Expose python3 ───────────────────────────────┐│
+│  edge-gate     reachable │││ Choose the port it gets on atlas-staging, for  ││
+│  maple-db    not checked │││ the server only. If the server would open it   ││
+│  maple-cache not checked │││ to anyone, you are asked first.                ││
+│  old-wiki    unreachable │││                                                ││
+│                          │││ Server port  4000                              ││
+│                          │││                                                ││
+│                          │││ enter expose  esc cancel                       ││
+│                          ││└────────────────────────────────────────────────┘│
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  python3 on 127.0.0.1:4000                       │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## 80x24, all tunnels
+┌─ * Tunnels, all hosts ───────────────────────────────────────────────────────┐
+│  This machine       Server              Host                          Tunnel │
+│ Active 4                                                                     │
+│> localhost:5432  -> 5432  postgres      atlas-staging              listening │
+│  localhost:6379  -> 6379  redis-server  atlas-staging              listening │
+│  3000 node       <- 3000  server only   atlas-staging              listening │
+│  localhost:9090  -> 9090  prometheus    pine-metrics               listening │
+│ Saved, not running 2                                                         │
+│  localhost:8443  -> 443   nginx         birch-web-1              not running │
+│  8025 mailpit    <- 8025                cedar-build              not running │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  atlas-staging                                                               │
+│  postgres, saved, reconnects                                                 │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  x stop  s unsave  c copy address  o open in browser              
+ a auto reconnect  f pick host  / filter  esc hosts  Q stop all and quit        
+ ? help  q quit, tunnels stay                                                   
+
+## 80x24, settings
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│          ┌─ Settings ─────────────────────────────────────────────┐listening │
+│ Other hos│ > Scan for ports               every 10 seconds        │listening │
+│  birch-we│   Reconnect dropped tunnels                  yes       │listening │
+│  birch-we│   Hidden hosts                                 2       │──────────┤
+│  cedar-bu│                                                        │4         │
+│  edge-gat│ up/down move  enter change  esc close                  │          │
+│  maple-db└────────────────────────────────────────────────────────┘          │
+│  maple-cache not checked ││    443  nginx          0.0.0.0                   │
+│  old-wiki    unreachable ││   3100  grafana        127.0.0.1                 │
+│                          ││   4317  otelcol        127.0.0.1                 │
+│                          ││   5432  postgres       127.0.0.1  localhost:5432 │
+│                          ││   5672  beam.smp       0.0.0.0                   │
+│                          ││   6379  redis-server   127.0.0.1  localhost:6379 │
+│                          ││>  8080  java           0.0.0.0                   │
+│                          ││   8443  caddy          0.0.0.0                   │
+│                          ││   9090  prometheus     127.0.0.1                 │
+│                          │├───────────────────────────────────── 1-11 of 14 ─┤
+│                          ││  java on 0.0.0.0:8080                            │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## 80x24, stop all and quit
+┌─ * Tunnels, all hosts ───────────────────────────────────────────────────────┐
+│  This machine       Server              Host                          Tunnel │
+│ Active 4                                                                     │
+│> localhost:5432  -> 5432  postgres      atlas-staging              listening │
+│  localhost:6379  -> 6379  redis-server  atlas-staging              listening │
+│  3000 node       <- 3000  server only   atlas-staging              listening │
+│  localhost:9090  -> 9090  prometheus    pine-metrics               listening │
+│ Saved, not running 2                                                         │
+│  localhos┌─ ! Stop 4 tunnels and quit? ───────────────────────────┐t running │
+│  8025 mai│ 3 tunnels go to atlas-staging and 1 to pine-metrics.   │t running │
+│          │ To leave them running, quit with q instead.            │          │
+│          │                                                        │          │
+│          │ y stop all and quit  q quit, tunnels stay  esc cancel  │          │
+│          └────────────────────────────────────────────────────────┘          │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  atlas-staging                                                               │
+│  postgres, saved, reconnects                                                 │
+└──────────────────────────────────────────────────────────────────────────────┘
+                                                                                
+
+## 80x24 with NO_COLOR
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││*[ 1 Server ports 14 ]   2 This machine 4         │
+│  edge-gate     reachable ││     22  sshd           0.0.0.0                   │
+│  maple-db    not checked ││     80  nginx          0.0.0.0                   │
+│  maple-cache not checked ││    443  nginx          0.0.0.0                   │
+│  old-wiki    unreachable ││   3100  grafana        127.0.0.1                 │
+│                          ││   4317  otelcol        127.0.0.1                 │
+│                          ││   5432  postgres       127.0.0.1  localhost:5432 │
+│                          ││   5672  beam.smp       0.0.0.0                   │
+│                          ││   6379  redis-server   127.0.0.1  localhost:6379 │
+│                          ││>  8080  java           0.0.0.0                   │
+│                          ││   8443  caddy          0.0.0.0                   │
+│                          │├───────────────────────────────────── 1-10 of 14 ─┤
+│                          ││  java on 0.0.0.0:8080                            │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  enter forward  p pick local port  / filter  r rescan             
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay     
+
+## 80x24, light terminal
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││*[ 1 Server ports 14 ]   2 This machine 4         │
+│  edge-gate     reachable ││     22  sshd           0.0.0.0                   │
+│  maple-db    not checked ││     80  nginx          0.0.0.0                   │
+│  maple-cache not checked ││    443  nginx          0.0.0.0                   │
+│  old-wiki    unreachable ││   3100  grafana        127.0.0.1                 │
+│                          ││   4317  otelcol        127.0.0.1                 │
+│                          ││   5432  postgres       127.0.0.1  localhost:5432 │
+│                          ││   5672  beam.smp       0.0.0.0                   │
+│                          ││   6379  redis-server   127.0.0.1  localhost:6379 │
+│                          ││>  8080  java           0.0.0.0                   │
+│                          ││   8443  caddy          0.0.0.0                   │
+│                          │├───────────────────────────────────── 1-10 of 14 ─┤
+│                          ││  java on 0.0.0.0:8080                            │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  enter forward  p pick local port  / filter  r rescan             
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay     
+
+## 60x24, hosts
+┌─ * Hosts 9 ──────────────────────────────────────────────┐
+│ Connected                                                │
+│> atlas-staging                                 3 tunnels │
+│  pine-metrics                                   1 tunnel │
+│                                                          │
+│ Other hosts                                              │
+│  birch-web-1                                   reachable │
+│  birch-web-2                                   reachable │
+│  cedar-build                                   reachable │
+│  edge-gate                                     reachable │
+│  maple-db                                    not checked │
+│  maple-cache                                 not checked │
+│  old-wiki                                    unreachable │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
+ up/down move  enter open  / filter  a add host  , settings 
+ t all tunnels  ? help  q quit, tunnels stay                
+
+## 60x24, one host
+┌─ < atlas-staging ────────────────────────────────────────┐
+│ deploy@192.0.2.17                       connected, 24 ms │
+├─ Tunnels 3 ──────────────────────────────────────────────┤
+│  This machine       Server                        Tunnel │
+│  localhost:5432  -> 5432  postgres             listening │
+│  localhost:6379  -> 6379  redis-server         listening │
+│  3000 node       <- 3000  server only          listening │
+├──────────────────────────────────────────────────────────┤
+│*[ 1 Server ports 14 ]   2 This machine 4                 │
+│     22  sshd               0.0.0.0                       │
+│     80  nginx              0.0.0.0                       │
+│    443  nginx              0.0.0.0                       │
+│   3100  grafana            127.0.0.1                     │
+│   4317  otelcol            127.0.0.1                     │
+│   5432  postgres           127.0.0.1      localhost:5432 │
+│   5672  beam.smp           0.0.0.0                       │
+│   6379  redis-server       127.0.0.1      localhost:6379 │
+│>  8080  java               0.0.0.0                       │
+├────────────────────────────────────────────── 1-9 of 14 ─┤
+│  java on 0.0.0.0:8080                                    │
+└──────────────────────────────────────────────────────────┘
+ up/down move  enter forward  p pick local port  / filter   
+ r rescan  tab next pane  t all tunnels  ? help  esc hosts  
+ q quit                                                     
+
+## 60x24, this machine’s ports
+┌─ < atlas-staging ────────────────────────────────────────┐
+│ deploy@192.0.2.17                       connected, 24 ms │
+├─ Tunnels 3 ──────────────────────────────────────────────┤
+│  This machine       Server                        Tunnel │
+│  localhost:5432  -> 5432  postgres             listening │
+│  localhost:6379  -> 6379  redis-server         listening │
+│  3000 node       <- 3000  server only          listening │
+├──────────────────────────────────────────────────────────┤
+│*  1 Server ports 14   [ 2 This machine 4 ]               │
+│   3000  node                      server only, port 3000 │
+│>  4000  python3            127.0.0.1                     │
+│   8025  mailpit            127.0.0.1                     │
+│   8080  java               0.0.0.0                       │
+│  v shows 2 system ports                                  │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+├─────────────────────────────────────────────── 1-4 of 4 ─┤
+│  python3 on 127.0.0.1:4000                               │
+└──────────────────────────────────────────────────────────┘
+ up/down move  enter expose, server only  e open to anyone  
+ p pick server port  / filter  r rescan  tab next pane      
+ 1 2 port lists  t all tunnels  ? help  esc hosts  q quit   
+
+## 60x24, warning before opening to anyone
+┌─ < atlas-staging ────────────────────────────────────────┐
+│ deploy@192.0.2.17                       connected, 24 ms │
+├─ Tunnels 3 ──────────────────────────────────────────────┤
+│  This machine       Server                        Tunnel │
+│  localhost:5432  -> 5432  postgres             listening │
+│  localhost:6379  -> 6379  redis-server         listening │
+│  3000 node       <- 3000  server only          listening │
+├──────────────────────────────────────────────────────────┤
+│┌─ ! Open port 4000 to anyone? ──────────────────────────┐│
+││ Anyone who can reach atlas-staging will be able to     ││
+││ connect to port 4000 on this machine.                  ││
+││                                                        ││
+││ enter cancel  s server only  y open to anyone          ││
+│└────────────────────────────────────────────────────────┘│
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+├─────────────────────────────────────────────── 1-4 of 4 ─┤
+│  python3 on 127.0.0.1:4000                               │
+└──────────────────────────────────────────────────────────┘
+                                                            
+
+## 60x24, all tunnels
+┌─ * Tunnels, all hosts ───────────────────────────────────┐
+│  This machine       Server Host                    State │
+│ Active 4                                                 │
+│> localhost:5432  -> 5432   atlas-staging       listening │
+│  localhost:6379  -> 6379   atlas-staging       listening │
+│  3000 node       <- 3000   atlas-staging       listening │
+│  localhost:9090  -> 9090   pine-metrics        listening │
+│ Saved, not running 2                                     │
+│  localhost:8443  -> 443    birch-web-1       not running │
+│  8025 mailpit    <- 8025   cedar-build       not running │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+├──────────────────────────────────────────────────────────┤
+│  atlas-staging                                           │
+│  postgres, saved, reconnects                             │
+└──────────────────────────────────────────────────────────┘
+ up/down move  x stop  s unsave  c copy address             
+ o open in browser  a auto reconnect  f pick host  / filter 
+ esc hosts  Q stop all and quit  ? help                     
+ q quit, tunnels stay                                       
+
+## 40x24, hosts
+┌─ * Hosts 9 ──────────────────────────┐
+│ Connected                            │
+│> atlas-staging             3 tunnels │
+│  pine-metrics               1 tunnel │
+│                                      │
+│ Other hosts                          │
+│  birch-web-1               reachable │
+│  birch-web-2               reachable │
+│  cedar-build               reachable │
+│  edge-gate                 reachable │
+│  maple-db                not checked │
+│  maple-cache             not checked │
+│  old-wiki                unreachable │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+└──────────────────────────────────────┘
+ up/down move  enter open  / filter     
+ a add host  , settings  t all tunnels  
+ ? help  q quit, tunnels stay           
+
+## 40x24, one host
+┌─ < atlas-staging ────────────────────┐
+│ deploy@192.0.2.17              24 ms │
+├─ Tunnels 3 ──────────────────────────┤
+│  This machine       Server     State │
+│  localhost:5432  -> 5432   listening │
+│  localhost:6379  -> 6379   listening │
+│  3000 node       <- 3000   listening │
+├──────────────────────────────────────┤
+│*[ 1 Server 14 ]  2 This machine 4    │
+│     22  sshd                         │
+│     80  nginx                        │
+│    443  nginx                        │
+│   3100  grafana                      │
+│>  4317  otelcol                      │
+│   5432  postgres      localhost:5432 │
+│   5672  beam.smp                     │
+├────────────────────────── 1-7 of 14 ─┤
+│  otelcol on 127.0.0.1:4317           │
+└──────────────────────────────────────┘
+ up/down move  enter forward            
+ p pick port  / filter  r rescan        
+ tab next pane  1 2 port lists          
+ t all tunnels  ? help  esc hosts       
+ q quit                                 
+
+## 40x24, this machine’s ports
+┌─ < atlas-staging ────────────────────┐
+│ deploy@192.0.2.17              24 ms │
+├─ Tunnels 3 ──────────────────────────┤
+│  This machine       Server     State │
+│  localhost:5432  -> 5432   listening │
+│  localhost:6379  -> 6379   listening │
+│  3000 node       <- 3000   listening │
+├──────────────────────────────────────┤
+│*  1 Server 14  [ 2 This machine 4 ]  │
+│   3000  node             server only │
+│>  4000  python3                      │
+│   8025  mailpit                      │
+│   8080  java                         │
+│  v shows 2 system ports              │
+│                                      │
+│                                      │
+├─────────────────────────── 1-4 of 4 ─┤
+│  python3 on 127.0.0.1:4000           │
+└──────────────────────────────────────┘
+ up/down move  enter expose             
+ e to anyone  p pick port  / filter     
+ tab next pane  1 2 port lists          
+ t all tunnels  ? help  esc hosts       
+ q quit                                 
+
+## 40x24, warning before opening to anyone
+┌─ < atlas-staging ────────────────────┐
+│ deploy@192.0.2.17              24 ms │
+├─ Tunnels 3 ──────────────────────────┤
+│  This machine       Server     State │
+│  localhost:5432  -> 5432   listening │
+│  localhost:6379  -> 6379   listening │
+│  3000 node       <- 3000   listening │
+├┌─ ! Open port 4000 to anyone? ──────┐┤
+││ Anyone who can reach atlas-staging ││
+││ will be able to connect to port    ││
+││ 4000 on this machine.              ││
+││                                    ││
+││ enter cancel  s server only        ││
+││ y open to anyone                   ││
+│└────────────────────────────────────┘│
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+├─────────────────────────── 1-4 of 4 ─┤
+│  python3 on 127.0.0.1:4000           │
+└──────────────────────────────────────┘
+                                        
+
+## 40x24, all tunnels, one open to anyone
+┌─ * Tunnels, all hosts ───────────────┐
+│  This machine       Server     State │
+│ Needs a look 3                       │
+│> 3000 node       <- 3000    ! closed │
+│  localhost:6379  -> 6379   no answer │
+│  4000 python3    <- 4000    ! anyone │
+│ Active 3                             │
+│  localhost:5432  -> 5432   listening │
+│  localhost:15432 -> 5432   listening │
+│  localhost:9090  -> 9090    retrying │
+│ Saved, not running 1                 │
+│  localhost:8443  -> 443  not running │
+│                                      │
+│                                      │
+├──────────────────────────────────────┤
+│  atlas-staging                       │
+│  node, saved, reconnects             │
+│  atlas-staging would now open port   │
+│  3000 to anyone. The tunnel stays    │
+│  closed until you choose.            │
+└──────────────────────────────────────┘
+ up/down move  e open to anyone         
+ x keep closed  s unsave  / filter      
+ esc hosts  ? help  q quit              
+
+## 34x24, too narrow
+                                  
+                                  
+                                  
+                                  
+                                  
+                                  
+                                  
+                                  
+  Terminal too narrow             
+                                  
+  This one is 34 columns wide.    
+  Make it 40 or wider. Your       
+  tunnels keep running.           
+                                  
+                                  
+                                  
+                                  
+                                  
+                                  
+                                  
+                                  
+                                  
+                                  
+ q quit, tunnels stay             
+
+## 80x10, too short
+                                                                                
+                                                                                
+                                                                                
+  Terminal too short                                                            
+                                                                                
+  This one is 10 rows tall. Make it 12 or taller. Your tunnels keep running.    
+                                                                                
+                                                                                
+                                                                                
+ q quit, tunnels stay                                                           
+
+## 80x12, the lowest height
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging 3 tunnels │├─ Tunnels 3, press t ─ ! 1 open to anyone ────────┤
+│  pine-metrics   1 tunnel ││*[ 1 Server ports 14 ]   2 This machine 4         │
+│                          ││     22  sshd           0.0.0.0                   │
+│ Other hosts              ││     80  nginx          0.0.0.0                   │
+│  birch-web-1   reachable ││    443  nginx          0.0.0.0                   │
+│  birch-web-2   reachable ││>  3100  grafana        127.0.0.1                 │
+│  cedar-build   reachable │├────────────────────────────────────── 1-4 of 14 ─┤
+│  edge-gate     reachable ││  grafana on 127.0.0.1:3100                       │
+└─────────── 3 more below ─┘└──────────────────────────────────────────────────┘
+ up/down move  enter forward  / filter  t all tunnels  ? help  q quit           
+
+## 80x24, help
+┌─ * Keys ─────────────────────────────────────────────────────────────────────┐
+│  Everywhere                            Hosts                                 │
+│  up/down  move                         enter    open                         │
+│  tab      next pane                    a        add host                     │
+│  /        filter                       d        disconnect                   │
+│  r        scan again                   h        hide host                    │
+│  t        all tunnels                                                        │
+│  ,        settings                     2 This machine                        │
+│  ?        this help                    enter    expose, server only          │
+│  esc      back                         e        open to anyone, asks first   │
+│  q        quit, tunnels stay           p        pick server port             │
+│  Q        stop all and quit            v        show system ports            │
+│                                                                              │
+│  1 Server ports                        Tunnels                               │
+│  enter    forward                      x        stop                         │
+│  p        pick local port              s        save or unsave               │
+│                                        a        auto reconnect               │
+│  Marks                                 c        copy address                 │
+│  !        needs a look                 o        open in browser              │
+│  *        the pane in use              f        pick host                    │
+│  ->       the program is on the server                                       │
+│  <-       the program is here                                                │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  esc close                                                        
+
+## 40x24, help
+┌─ * Keys ─────────────────────────────┐
+│  Everywhere                          │
+│  up/down  move                       │
+│  tab      next pane                  │
+│  /        filter                     │
+│  r        scan again                 │
+│  t        all tunnels                │
+│  ,        settings                   │
+│  ?        this help                  │
+│  esc      back                       │
+│  q        quit, tunnels stay         │
+│  Q        stop all and quit          │
+│                                      │
+│  Hosts                               │
+│  enter    open                       │
+│  a        add host                   │
+│  d        disconnect                 │
+│  h        hide host                  │
+│                                      │
+│  1 Server ports                      │
+│  enter    forward                    │
+│  p        pick local port            │
+└────────────────────── 20 more below ─┘
+ up/down move  esc close                
+
+## 80x24, add host
+┌─ * Hosts 9 ──────────────────────────────────────────────────────────────────┐
+│ Connected                                                                    │
+│> atlas-staging                                                     3 tunnels │
+│  pine-metrics                                                       1 tunnel │
+│          ┌─ Add a host ───────────────────────────────────────────┐          │
+│ Other hos│ It is saved in Forward Port only. Your ~/.ssh/config   │          │
+│  birch-we│ is not changed.                                        │reachable │
+│  birch-we│                                                        │reachable │
+│  cedar-bu│ > Name in the list  spruce-api                         │reachable │
+│  edge-gat│   Address           203.0.113.24                       │reachable │
+│  maple-db│   Port              22                                 │t checked │
+│  maple-ca│   User              deploy                             │t checked │
+│  old-wiki│   Key file                                             │reachable │
+│          │   Connect through                                      │          │
+│          │ Key file and Connect through may stay empty.           │          │
+│          │                                                        │          │
+│          │ tab next field  enter add host  esc cancel             │          │
+│          └────────────────────────────────────────────────────────┘          │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+                                                                                
+
+## Hosts with a tunnel that needs a look
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│ !pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  3000 node       <- 3000  ! anyone     listening │
+│ Other hosts              ││  localhost:5432  -> 5432  postgres     listening │
+│  birch-web-1   reachable ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││*  1 Server ports 14   [ 2 This machine 4 ]       │
+│  edge-gate     reachable ││>  3000  node         ! open to anyone, port 3000 │
+│  maple-db    not checked ││   4000  python3        127.0.0.1                 │
+│  maple-cache not checked ││   8025  mailpit        127.0.0.1                 │
+│  old-wiki    unreachable ││   8080  java           0.0.0.0                   │
+│                          ││  v shows 2 system ports                          │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  node on 127.0.0.1:3000                          │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  x stop  s save  c copy address  / filter  r rescan               
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay     
+
+## After sleep or a network change
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Reconnecting             ││ deploy@192.0.2.17            reconnecting, try 3 │
+│> atlas-staging  retrying │├──────────────────────────────────────────────────┤
+│  pine-metrics   retrying ││! The network changed. Reconnecting 4 tunnels.    │
+│                          │├─ Tunnels 3 ──────────────────────────────────────┤
+│ Other hosts              ││  This machine       Server                Tunnel │
+│  birch-web-1   reachable ││  localhost:5432  -> 5432  postgres  reconnecting │
+│  birch-web-2   reachable ││  localhost:6379  -> 6379  redis-se~ reconnecting │
+│  cedar-build   reachable ││  3000 node       <- 3000            reconnecting │
+│  edge-gate     reachable │├──────────────────────────────────────────────────┤
+│  maple-db    not checked ││*[ 1 Server ports ]   2 This machine 4            │
+│  maple-cache not checked ││                                                  │
+│  old-wiki    unreachable ││                                                  │
+│                          ││  Waiting for the connection                      │
+│                          ││                                                  │
+│                          ││  The ports show again when atlas-staging is      │
+│                          ││  back.                                           │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ tab next pane  t all tunnels  ? help  q quit, tunnels stay                     
+
+## Dropped, automatic reconnect off
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Disconnected             ││ deploy@192.0.2.17                 ! disconnected │
+│>!atlas-staging 3 stopped │├─ Tunnels 3 ──────────────────────────────────────┤
+│                          ││  This machine       Server                Tunnel │
+│ Connected                ││  localhost:5432  -> 5432  postgres     ! stopped │
+│  pine-metrics   1 tunnel ││  localhost:6379  -> 6379  redis-server ! stopped │
+│                          ││  3000 node       <- 3000               ! stopped │
+│ Other hosts              │├──────────────────────────────────────────────────┤
+│  birch-web-1   reachable ││*[ 1 Server ports ]   2 This machine 4            │
+│  birch-web-2   reachable ││                                                  │
+│  cedar-build   reachable ││                                                  │
+│  edge-gate     reachable ││                                                  │
+│  maple-db    not checked ││  The connection dropped                          │
+│  maple-cache not checked ││                                                  │
+│  old-wiki    unreachable ││  Automatic reconnect is off for these tunnels.   │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ enter reconnect  tab next pane  t all tunnels  ? help  q quit, tunnels stay    
+
+## Needs login after a failed reconnect
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Needs login              ││ deploy@192.0.2.17                  ! needs login │
+│>!atlas-staging 3 stopped │├─ Tunnels 3 ──────────────────────────────────────┤
+│                          ││  This machine       Server                Tunnel │
+│ Connected                ││  localhost:5432  -> 5432  postgres     ! stopped │
+│  pine-metrics   1 tunnel ││  localhost:6379  -> 6379  redis-server ! stopped │
+│                          ││  3000 node       <- 3000               ! stopped │
+│ Other hosts              │├──────────────────────────────────────────────────┤
+│  birch-web-1   reachable ││*[ 1 Server ports ]   2 This machine 4            │
+│  birch-web-2   reachable ││                                                  │
+│  cedar-build   reachable ││                                                  │
+│  edge-gate     reachable ││  atlas-staging needs you to log in               │
+│  maple-db    not checked ││                                                  │
+│  maple-cache not checked ││  The connection dropped, and reconnecting needs  │
+│  old-wiki    unreachable ││  your passphrase, password or a code. The        │
+│                          ││  tunnels are stopped until then.                 │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ enter log in  tab next pane  t all tunnels  ? help  q quit, tunnels stay       
+
+## Login open in the menu bar app
+┌─ Hosts 9 ────────────────┐┌─ * atlas-staging ────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17                     logging in │
+│  pine-metrics   1 tunnel │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+│ Other hosts              ││                                                  │
+│> atlas-staging   waiting ││                                                  │
+│  birch-web-1   reachable ││                                                  │
+│  birch-web-2   reachable ││                                                  │
+│  cedar-build   reachable ││                                                  │
+│  edge-gate     reachable ││                                                  │
+│  maple-db    not checked ││  Logging in from the menu bar                    │
+│  maple-cache not checked ││                                                  │
+│  old-wiki    unreachable ││  Finish the login there. If the menu bar app     │
+│                          ││  closes, the login is cancelled.                 │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ tab next pane  t all tunnels  ? help  q quit, tunnels stay                     
+
+## macOS blocks the local network
+┌─ * Hosts 7 ──────────────────────────────────────────────────────────────────┐
+│! macOS may be blocking the local network for Forward Port. 3 hosts could     │
+│  not be checked. Allow it in System Settings, Privacy & Security, Local      │
+│  Network.                                                                    │
+│                                                                              │
+│ Other hosts                                                                  │
+│> studio-nas                                                      not checked │
+│  lab-pi                                                          not checked │
+│  print-box                                                       not checked │
+│  birch-web-1                                                       reachable │
+│  birch-web-2                                                       reachable │
+│  cedar-build                                                       reachable │
+│  edge-gate                                                         reachable │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter open  o open System Settings  / filter  a add host  ? help 
+ q quit, tunnels stay                                                           
+
+## No hosts
+┌─ * Hosts 0 ──────────────────────────────────────────────────────────────────┐
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│  No hosts yet                                                                │
+│                                                                              │
+│  Forward Port reads your hosts from                                          │
+│  ~/.ssh/config and found none there.                                         │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ a add host  , settings  ? help  q quit, tunnels stay                           
+
+## Host filter with no match
+┌─ * Hosts 9 ──────────────────────────────────────────────────────────────────┐
+│  / larch                                                                     │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│  No host matches "larch"                                                     │
+│                                                                              │
+│  The filter looks at host names, users and                                   │
+│  addresses.                                                                  │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ esc clear filter  ? help  q quit, tunnels stay                                 
+
+## Host unreachable
+┌─ Hosts 9 ────────────────┐┌─ * old-wiki ─────────────────────────────────────┐
+│ Connected                ││ root@198.51.100.80                 ! unreachable │
+│  atlas-staging 3 tunnels │├──────────────────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││                                                  │
+│                          ││                                                  │
+│ Other hosts              ││                                                  │
+│  birch-web-1   reachable ││                                                  │
+│  birch-web-2   reachable ││                                                  │
+│  cedar-build   reachable ││                                                  │
+│  edge-gate     reachable ││  Cannot reach old-wiki                           │
+│  maple-db    not checked ││                                                  │
+│  maple-cache not checked ││  198.51.100.80 did not answer on port 22. Check  │
+│> old-wiki    unreachable ││  that the server is on, and that you are on the  │
+│                          ││  right network or VPN.                           │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ r try again  h hide host  tab next pane  t all tunnels  ? help                 
+ q quit, tunnels stay                                                           
+
+## Scanning
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 0 tunnels │├─ Tunnels 0 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  None yet.                                       │
+│                          │├──────────────────────────────────────────────────┤
+│ Other hosts              ││*[ 1 Server ports ]   2 This machine 4            │
+│  birch-web-1   reachable ││                                                  │
+│  birch-web-2   reachable ││                                                  │
+│  cedar-build   reachable ││                                                  │
+│  edge-gate     reachable ││                                                  │
+│  maple-db    not checked ││                                                  │
+│  maple-cache not checked ││  Scanning ports                                  │
+│  old-wiki    unreachable ││                                                  │
+│                          ││  Reading what is listening on atlas-staging.     │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay     
+
+## No ports on the server
+┌─ Hosts 9 ────────────────┐┌─ cedar-build ────────────────────────────────────┐
+│ Connected                ││ ci@build.example.net            connected, 42 ms │
+│  atlas-staging 3 tunnels │├─ Tunnels 0 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  None yet.                                       │
+│> cedar-build   0 tunnels │├──────────────────────────────────────────────────┤
+│                          ││*[ 1 Server ports 0 ]   2 This machine 4          │
+│ Other hosts              ││                                                  │
+│  birch-web-1   reachable ││                                                  │
+│  birch-web-2   reachable ││                                                  │
+│  edge-gate     reachable ││                                                  │
+│  maple-db    not checked ││  No ports found                                  │
+│  maple-cache not checked ││                                                  │
+│  old-wiki    unreachable ││  The scan found nothing listening on             │
+│                          ││  cedar-build. It looks again every 10 seconds.   │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ r rescan  tab next pane  1 2 port lists  t all tunnels  ? help                 
+ q quit, tunnels stay                                                           
+
+## No ports on this machine
+┌─ Hosts 9 ────────────────┐┌─ cedar-build ────────────────────────────────────┐
+│ Connected                ││ ci@build.example.net            connected, 42 ms │
+│  atlas-staging 3 tunnels │├─ Tunnels 0 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  None yet.                                       │
+│> cedar-build   0 tunnels │├──────────────────────────────────────────────────┤
+│                          ││*  1 Server ports 0   [ 2 This machine 0 ]        │
+│ Other hosts              ││                                                  │
+│  birch-web-1   reachable ││                                                  │
+│  birch-web-2   reachable ││                                                  │
+│  edge-gate     reachable ││                                                  │
+│  maple-db    not checked ││  Nothing to expose                               │
+│  maple-cache not checked ││                                                  │
+│  old-wiki    unreachable ││  No program on this machine is listening on a    │
+│                          ││  port.                                           │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ r rescan  tab next pane  1 2 port lists  t all tunnels  ? help                 
+ q quit, tunnels stay                                                           
+
+## Port filter with no match
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││*[ 1 Server ports 14 ]   2 This machine 4         │
+│  edge-gate     reachable ││  / mysql                                         │
+│  maple-db    not checked ││                                                  │
+│  maple-cache not checked ││                                                  │
+│  old-wiki    unreachable ││  No match for "mysql"                            │
+│                          ││                                                  │
+│                          ││  The filter looks at port numbers and program    │
+│                          ││  names.                                          │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ esc clear filter  r rescan  tab next pane  t all tunnels  ? help               
+ q quit, tunnels stay                                                           
+
+## Programs the login cannot see
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 0 tunnels │├─ Tunnels 0 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  None yet. Pick a port and press enter.          │
+│                          │├──────────────────────────────────────────────────┤
+│ Other hosts              ││*[ 1 Server ports 14 ]   2 This machine 4         │
+│  birch-web-1   reachable ││     22  unknown        0.0.0.0                   │
+│  birch-web-2   reachable ││     80  unknown        0.0.0.0                   │
+│  cedar-build   reachable ││    443  unknown        0.0.0.0                   │
+│  edge-gate     reachable ││   3100  unknown        127.0.0.1                 │
+│  maple-db    not checked ││   4317  otelcol        127.0.0.1                 │
+│  maple-cache not checked ││>  5432  unknown        127.0.0.1                 │
+│  old-wiki    unreachable ││   5672  unknown        0.0.0.0                   │
+│                          ││   6379  unknown        127.0.0.1                 │
+│                          ││   8080  java           0.0.0.0                   │
+│                          ││   8443  unknown        0.0.0.0                   │
+│                          ││   9090  unknown        127.0.0.1                 │
+│                          ││   9100  unknown        0.0.0.0                   │
+│                          ││   9200  unknown        127.0.0.1                 │
+│                          │├───────────────────────────────────── 1-13 of 14 ─┤
+│                          ││  unknown program, 5432 is usually postgres       │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  enter forward  p pick local port  / filter  r rescan             
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay     
+
+## Host with no shell
+┌─ Hosts 10 ───────────────┐┌─ * code-forge ───────────────────────────────────┐
+│ Connected                ││ git@git.example.net             connected, 38 ms │
+│  atlas-staging 3 tunnels │├──────────────────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││                                                  │
+│> code-forge    0 tunnels ││                                                  │
+│                          ││                                                  │
+│ Other hosts              ││                                                  │
+│  birch-web-1   reachable ││                                                  │
+│  birch-web-2   reachable ││                                                  │
+│  cedar-build   reachable ││  code-forge has no shell                         │
+│  edge-gate     reachable ││                                                  │
+│  maple-db    not checked ││  The login works, but the server runs no         │
+│  maple-cache not checked ││  commands, so its ports cannot be scanned. Git   │
+│  old-wiki    unreachable ││  hosts usually work this way.                    │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ h hide host  tab next pane  t all tunnels  ? help  q quit, tunnels stay        
+
+## Host with no scan tool
+┌─ Hosts 9 ────────────────┐┌─ cedar-build ────────────────────────────────────┐
+│ Connected                ││ ci@build.example.net            connected, 42 ms │
+│  atlas-staging 3 tunnels │├─ Tunnels 0 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  None yet.                                       │
+│> cedar-build   0 tunnels │├──────────────────────────────────────────────────┤
+│                          ││*[ 1 Server ports ]   2 This machine 4            │
+│ Other hosts              ││                                                  │
+│  birch-web-1   reachable ││                                                  │
+│  birch-web-2   reachable ││                                                  │
+│  edge-gate     reachable ││  Cannot scan cedar-build                         │
+│  maple-db    not checked ││                                                  │
+│  maple-cache not checked ││  The server has none of the tools the scan       │
+│  old-wiki    unreachable ││  needs (ss, netstat or lsof). You can still      │
+│                          ││  forward a port if you know its number.          │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ p forward a port by number  h hide host  tab next pane  1 2 port lists         
+ t all tunnels  ? help  q quit, tunnels stay                                    
+
+## No scan tool: forward a port by number
+┌─ Hosts 9 ────────────────┐┌─ cedar-build ────────────────────────────────────┐
+│ Connected                ││ ci@build.example.net            connected, 42 ms │
+│  atlas-staging 3 tunnels │├─ Tunnels 0 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  None yet.                                       │
+│> cedar-build   0 tunnels │├──────────────────────────────────────────────────┤
+│                          ││*[ 1 Server ports ]   2 This machine 4            │
+│ Other hosts              ││                                                  │
+│  birch-web-1   reachable ││┌─ Forward a port by number ─────────────────────┐│
+│  birch-web-2   reachable │││ cedar-build cannot be scanned, so type the     ││
+│  edge-gate     reachable │││ number of the port you want.                   ││
+│  maple-db    not checked │││                                                ││
+│  maple-cache not checked │││ > Port on the server     5432                  ││
+│  old-wiki    unreachable │││   Port on this machine   5432                  ││
+│                          │││                                                ││
+│                          │││ tab next field  enter forward  esc cancel      ││
+│                          ││└────────────────────────────────────────────────┘│
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## No scan tool: exposing always asks first
+┌─ Hosts 9 ────────────────┐┌─ cedar-build ────────────────────────────────────┐
+│ Connected                ││ ci@build.example.net            connected, 42 ms │
+│  atlas-staging 3 tunnels │├─ Tunnels 0 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  None yet. Pick a port and press enter.          │
+│> cedar-build   0 tunnels │├──────────────────────────────────────────────────┤
+│                          ││*  1 Server ports   [ 2 This machine 4 ]          │
+│ Other hosts              ││   3000  node           127.0.0.1                 │
+│  birch-web-1   reachable ││>  4000  python3        127.0.0.1                 │
+│  birch-web-2   reachable ││┌─ ! Port 4000 may be open to anyone ────────────┐│
+│  edge-gate     reachable │││ cedar-build cannot be scanned, so the app      ││
+│  maple-db    not checked │││ cannot check who could connect to port 4000    ││
+│  maple-cache not checked │││ there. It may be open to anyone. Nothing is    ││
+│  old-wiki    unreachable │││ open yet.                                      ││
+│                          │││                                                ││
+│                          │││ enter cancel  y open anyway                    ││
+│                          ││└────────────────────────────────────────────────┘│
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  python3 on 127.0.0.1:4000                       │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## Asked for server only, the server would open it to anyone
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││┌─ ! Port 4000 would be open to anyone ──────────┐│
+│  edge-gate     reachable │││ atlas-staging would open port 4000 to anyone.  ││
+│  maple-db    not checked │││ Nothing is open yet.                           ││
+│  maple-cache not checked │││                                                ││
+│  old-wiki    unreachable │││ enter cancel  y open to anyone                 ││
+│                          ││└────────────────────────────────────────────────┘│
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  python3 on 127.0.0.1:4000                       │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## The scan cannot tell who could connect
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││┌─ ! Port 4000 may be open to anyone ────────────┐│
+│  edge-gate     reachable │││ The scan cannot tell who could connect to port ││
+│  maple-db    not checked │││ 4000 on atlas-staging. It may be open to       ││
+│  maple-cache not checked │││ anyone. Nothing is open yet.                   ││
+│  old-wiki    unreachable │││                                                ││
+│                          │││ enter cancel  y open anyway                    ││
+│                          ││└────────────────────────────────────────────────┘│
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  python3 on 127.0.0.1:4000                       │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## Local port used by another tunnel
+┌─ Hosts 9 ────────────────┐┌─ pine-metrics ───────────────────────────────────┐
+│ Connected                ││ ops@192.0.2.40                  connected, 31 ms │
+│  atlas-staging 3 tunnels │├─ Tunnels 1 ──────────────────────────────────────┤
+│> pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:9090  -> 9090  prometheus   listening │
+│ Other hosts              │├──────────────────────────────────────────────────┤
+│  birch-web-1   reachable ││*[ 1 Server ports 4 ]   2 This machine 4          │
+│  birch-web-2   reachable ││┌─ ! Port 5432 is taken ─────────────────────────┐│
+│  cedar-build   reachable │││ Port 5432 on this machine is used by the       ││
+│  edge-gate     reachable │││ tunnel to atlas-staging. 15432 is free.        ││
+│  maple-db    not checked │││                                                ││
+│  maple-cache not checked │││ Local port  15432                              ││
+│  old-wiki    unreachable │││                                                ││
+│                          │││ enter forward  esc cancel                      ││
+│                          ││└────────────────────────────────────────────────┘│
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  postgres on 127.0.0.1:5432                      │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## Local port used by a program
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├┌─ ! Port 8080 is taken ─────────────────────────┐┤
+│  cedar-build   reachable │││ Port 8080 on this machine is used by java.     ││
+│  edge-gate     reachable │││ 18080 is free.                                 ││
+│  maple-db    not checked │││                                                ││
+│  maple-cache not checked │││ Local port  18080                              ││
+│  old-wiki    unreachable │││                                                ││
+│                          │││ enter forward  esc cancel                      ││
+│                          ││└────────────────────────────────────────────────┘│
+│                          ││   5672  beam.smp       0.0.0.0                   │
+│                          ││   6379  redis-server   127.0.0.1  localhost:6379 │
+│                          ││>  8080  java           0.0.0.0                   │
+│                          ││   8443  caddy          0.0.0.0                   │
+│                          ││   9090  prometheus     127.0.0.1                 │
+│                          │├───────────────────────────────────── 1-11 of 14 ─┤
+│                          ││  java on 0.0.0.0:8080                            │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## Local port below 1024
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  localhost:5432  -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-1   reachable ││  3000 node       <- 3000  server only  listening │
+│  birch-web-2   reachable │├┌─ ! Port 80 needs an administrator ─────────────┐┤
+│  cedar-build   reachable │││ Ports below 1024 need an administrator on this ││
+│  edge-gate     reachable │││ machine. 8081 is free.                         ││
+│  maple-db    not checked │││                                                ││
+│  maple-cache not checked │││ Local port  8081                               ││
+│  old-wiki    unreachable │││                                                ││
+│                          │││ enter forward  esc cancel                      ││
+│                          ││└────────────────────────────────────────────────┘│
+│                          ││   5672  beam.smp       0.0.0.0                   │
+│                          ││   6379  redis-server   127.0.0.1  localhost:6379 │
+│                          ││   8080  java           0.0.0.0                   │
+│                          ││   8443  caddy          0.0.0.0                   │
+│                          ││   9090  prometheus     127.0.0.1                 │
+│                          │├───────────────────────────────────── 1-11 of 14 ─┤
+│                          ││  nginx on 0.0.0.0:80                             │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## Expose: checking first, nothing open yet
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging  1 tunnel │├─ Tunnels 1 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  3000 node       <- 3000            not open yet │
+│ Other hosts              ││    Checking who could connect to port 3000 on    │
+│  birch-web-1   reachable ││    atlas-staging. Nothing is open yet.           │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││*  1 Server ports 14   [ 2 This machine 4 ]       │
+│  edge-gate     reachable ││>  3000  node              checking, not open yet │
+│  maple-db    not checked ││   4000  python3        127.0.0.1                 │
+│  maple-cache not checked ││   8025  mailpit        127.0.0.1                 │
+│  old-wiki    unreachable ││   8080  java           0.0.0.0                   │
+│                          ││  v shows 2 system ports                          │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  node on 127.0.0.1:3000                          │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  x cancel  / filter  r rescan  tab next pane  1 2 port lists      
+ t all tunnels  ? help  q quit, tunnels stay                                    
+
+## After a reconnect: stays closed until the user chooses
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging 2 tunnels │├─ * Tunnels 2 ────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││> 3000 node       <- 3000                ! closed │
+│ Other hosts              ││    atlas-staging would now open port 3000 to     │
+│  birch-web-1   reachable ││    anyone. The tunnel stays closed until you     │
+│  birch-web-2   reachable ││    choose.                                       │
+│  cedar-build   reachable ││  4000 python3    <- 4000                ! closed │
+│  edge-gate     reachable ││    The scan cannot tell who could connect to     │
+│  maple-db    not checked ││    port 4000 on atlas-staging. The tunnel stays  │
+│  maple-cache not checked ││    closed until you choose.                      │
+│  old-wiki    unreachable │├──────────────────────────────────────────────────┤
+│                          ││   1 Server ports 14   [ 2 This machine 4 ]       │
+│                          ││   3000  node                 ! closed, port 3000 │
+│                          ││   4000  python3              ! closed, port 4000 │
+│                          ││   8025  mailpit        127.0.0.1                 │
+│                          ││   8080  java           0.0.0.0                   │
+│                          ││  v shows 2 system ports                          │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  node, saved, reconnects                         │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  e open to anyone  x keep closed  s unsave  tab next pane         
+ t all tunnels  ? help  q quit, tunnels stay                                    
+
+## Rare: opened to anyone after all, closed at once
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging  1 tunnel │├─ * Tunnels 1 ────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││> 3000 node       <- 3000                ! closed │
+│ Other hosts              ││    You asked for server only, but atlas-staging  │
+│  birch-web-1   reachable ││    opened port 3000 to anyone for a moment.      │
+│  birch-web-2   reachable ││    Forward Port closed it at once.               │
+│  cedar-build   reachable │├──────────────────────────────────────────────────┤
+│  edge-gate     reachable ││   1 Server ports 14   [ 2 This machine 4 ]       │
+│  maple-db    not checked ││   3000  node                 ! closed, port 3000 │
+│  maple-cache not checked ││   4000  python3        127.0.0.1                 │
+│  old-wiki    unreachable ││   8025  mailpit        127.0.0.1                 │
+│                          ││   8080  java           0.0.0.0                   │
+│                          ││  v shows 2 system ports                          │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  node, not saved                                 │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  e open to anyone  x keep closed  s save  tab next pane           
+ t all tunnels  ? help  q quit, tunnels stay                                    
+
+## Asked for anyone, server kept it server only
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> atlas-staging  1 tunnel │├─ Tunnels 1 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  3000 node       <- 3000  server only  listening │
+│ Other hosts              ││    You asked for anyone, but atlas-staging       │
+│  birch-web-1   reachable ││    keeps port 3000 to programs on the server     │
+│  birch-web-2   reachable ││    itself. Its GatewayPorts setting decides      │
+│  cedar-build   reachable ││    this. The tunnel works.                       │
+│  edge-gate     reachable │├──────────────────────────────────────────────────┤
+│  maple-db    not checked ││*  1 Server ports 14   [ 2 This machine 4 ]       │
+│  maple-cache not checked ││>  3000  node              server only, port 3000 │
+│  old-wiki    unreachable ││   4000  python3        127.0.0.1                 │
+│                          ││   8025  mailpit        127.0.0.1                 │
+│                          ││   8080  java           0.0.0.0                   │
+│                          ││  v shows 2 system ports                          │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  node on 127.0.0.1:3000                          │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  x stop  s save  c copy address  / filter  r rescan               
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay     
+
+## Reverse forward refused: port in use, below 1024
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging 3 tunnels │├─ * Tunnels 3 ────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││> 3000 node       <- 3100               ! refused │
+│ Other hosts              ││    Port 3100 on atlas-staging is already used    │
+│  birch-web-1   reachable ││    by grafana.                                   │
+│  birch-web-2   reachable ││  4000 python3    <- 4001               ! refused │
+│  cedar-build   reachable ││    Port 4001 on atlas-staging is already used    │
+│  edge-gate     reachable ││    by another program.                           │
+│  maple-db    not checked ││  8025 mailpit    <- 25                 ! refused │
+│  maple-cache not checked ││    Ports below 1024 on atlas-staging need a      │
+│  old-wiki    unreachable ││    root login. You are logged in as deploy.      │
+│                          │├──────────────────────────────────────────────────┤
+│                          ││   1 Server ports 14   [ 2 This machine 4 ]       │
+│                          ││   3000  node           127.0.0.1                 │
+│                          ││   4000  python3        127.0.0.1                 │
+│                          ││   8025  mailpit        127.0.0.1                 │
+│                          ││  v shows 2 system ports                          │
+│                          │├─────────────────────────────────────── 1-3 of 4 ─┤
+│                          ││  node, not saved                                 │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  enter retry  p pick server port  x remove  tab next pane         
+ t all tunnels  ? help  q quit, tunnels stay                                    
+
+## Reverse forward refused: turned off on the server
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging  1 tunnel │├─ * Tunnels 1 ────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││> 3000 node       <- 3000               ! refused │
+│ Other hosts              ││    atlas-staging refused port 3000 and gave no   │
+│  birch-web-1   reachable ││    reason. Reverse tunnels are probably turned   │
+│  birch-web-2   reachable ││    off there.                                    │
+│  cedar-build   reachable │├──────────────────────────────────────────────────┤
+│  edge-gate     reachable ││   1 Server ports 14   [ 2 This machine 4 ]       │
+│  maple-db    not checked ││   3000  node           127.0.0.1                 │
+│  maple-cache not checked ││   4000  python3        127.0.0.1                 │
+│  old-wiki    unreachable ││   8025  mailpit        127.0.0.1                 │
+│                          ││   8080  java           0.0.0.0                   │
+│                          ││  v shows 2 system ports                          │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  node, not saved                                 │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  enter retry  x remove  tab next pane  t all tunnels  ? help      
+ q quit, tunnels stay                                                           
+
+## Opened anyway, not confirmed who can connect
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging  1 tunnel │├─ Tunnels 1 ──────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  4000 python3    <- 4000  ? unknown    listening │
+│ Other hosts              ││    You opened port 4000 although the scan        │
+│  birch-web-1   reachable ││    cannot tell who can connect. Treat it as      │
+│  birch-web-2   reachable ││    open to anyone.                               │
+│  cedar-build   reachable │├──────────────────────────────────────────────────┤
+│  edge-gate     reachable ││*  1 Server ports 14   [ 2 This machine 4 ]       │
+│  maple-db    not checked ││   3000  node           127.0.0.1                 │
+│  maple-cache not checked ││>  4000  python3       ? not confirmed, port 4000 │
+│  old-wiki    unreachable ││   8025  mailpit        127.0.0.1                 │
+│                          ││   8080  java           0.0.0.0                   │
+│                          ││  v shows 2 system ports                          │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  python3 on 127.0.0.1:4000                       │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  x stop  s save  c copy address  / filter  r rescan               
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay     
+
+## Another program now uses the exposed port
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging 2 tunnels │├─ * Tunnels 2 ────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││> 4000 ruby       <- 4000                ! closed │
+│ Other hosts              ││    ruby now uses port 4000 on this machine, in   │
+│  birch-web-1   reachable ││    place of python3. Port 4000 was open to       │
+│  birch-web-2   reachable ││    anyone, so Forward Port closed it until you   │
+│  cedar-build   reachable ││    choose.                                       │
+│  edge-gate     reachable ││  3000 deno       <- 3000  server only  listening │
+│  maple-db    not checked ││    deno now answers on port 3000 of this         │
+│  maple-cache not checked ││    machine. It was node when you exposed it.     │
+│  old-wiki    unreachable │├──────────────────────────────────────────────────┤
+│                          ││   1 Server ports 14   [ 2 This machine 4 ]       │
+│                          ││   3000  deno              server only, port 3000 │
+│                          ││   4000  ruby                 ! closed, port 4000 │
+│                          ││   8025  mailpit        127.0.0.1                 │
+│                          ││   8080  java           0.0.0.0                   │
+│                          ││  v shows 2 system ports                          │
+│                          │├─────────────────────────────────────── 1-4 of 4 ─┤
+│                          ││  ruby, not saved                                 │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  e open to anyone  x keep closed  s save  tab next pane           
+ t all tunnels  ? help  q quit, tunnels stay                                    
+
+## The program behind a tunnel stopped
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging 3 tunnels │├─ * Tunnels 3 ────────────────────────────────────┤
+│  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││> 4000 python3    <- 4000  ! anyone     no answer │
+│ Other hosts              ││    python3 has stopped on this machine, but      │
+│  birch-web-1   reachable ││    port 4000 on atlas-staging is still open to   │
+│  birch-web-2   reachable ││    anyone.                                       │
+│  cedar-build   reachable ││  localhost:6379  -> 6379  redis-server no answer │
+│  edge-gate     reachable ││    Nothing answers on port 6379 of the server.   │
+│  maple-db    not checked ││    redis-server may have stopped. The tunnel is  │
+│  maple-cache not checked ││    still open.                                   │
+│  old-wiki    unreachable ││  3000 node       <- 3000  server only  no answer │
+│                          ││    node has stopped on this machine. The tunnel  │
+│                          ││    is still open, but nothing answers on port    │
+│                          ││    3000.                                         │
+│                          │├──────────────────────────────────────────────────┤
+│                          ││ [ 1 Server ports 13 ]   2 This machine 2         │
+│                          ││     22  sshd           0.0.0.0                   │
+│                          │├────────────────────────────────────── 1-1 of 13 ─┤
+│                          ││  python3, not saved                              │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  x stop  s save  c copy address  / filter  r rescan               
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay     
+
+## All tunnels, problems first
+┌─ * Tunnels, all hosts ───────────────────────────────────────────────────────┐
+│  This machine       Server              Host                          Tunnel │
+│ Needs a look 3                                                               │
+│> 3000 node       <- 3000                atlas-staging               ! closed │
+│  localhost:6379  -> 6379  redis-server  atlas-staging              no answer │
+│  4000 python3    <- 4000  ! anyone      atlas-staging              no answer │
+│ Active 3                                                                     │
+│  localhost:5432  -> 5432  postgres      atlas-staging              listening │
+│  localhost:15432 -> 5432  postgres      pine-metrics               listening │
+│  localhost:9090  -> 9090  prometheus    pine-metrics            reconnecting │
+│ Saved, not running 1                                                         │
+│  localhost:8443  -> 443   nginx         birch-web-1              not running │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  atlas-staging                                                               │
+│  node, saved, reconnects                                                     │
+│  atlas-staging would now open port 3000 to anyone. The tunnel stays closed   │
+│  until you choose.                                                           │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  e open to anyone  x keep closed  s unsave  a auto reconnect      
+ f pick host  / filter  esc hosts  Q stop all and quit  ? help                  
+ q quit, tunnels stay                                                           
+
+## All tunnels, problems first, NO_COLOR
+┌─ * Tunnels, all hosts ───────────────────────────────────────────────────────┐
+│  This machine       Server              Host                          Tunnel │
+│ Needs a look 3                                                               │
+│> 3000 node       <- 3000                atlas-staging               ! closed │
+│  localhost:6379  -> 6379  redis-server  atlas-staging              no answer │
+│  4000 python3    <- 4000  ! anyone      atlas-staging              no answer │
+│ Active 3                                                                     │
+│  localhost:5432  -> 5432  postgres      atlas-staging              listening │
+│  localhost:15432 -> 5432  postgres      pine-metrics               listening │
+│  localhost:9090  -> 9090  prometheus    pine-metrics            reconnecting │
+│ Saved, not running 1                                                         │
+│  localhost:8443  -> 443   nginx         birch-web-1              not running │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  atlas-staging                                                               │
+│  node, saved, reconnects                                                     │
+│  atlas-staging would now open port 3000 to anyone. The tunnel stays closed   │
+│  until you choose.                                                           │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  e open to anyone  x keep closed  s unsave  a auto reconnect      
+ f pick host  / filter  esc hosts  Q stop all and quit  ? help                  
+ q quit, tunnels stay                                                           
+
+## All tunnels, none yet
+┌─ * Tunnels, all hosts ───────────────────────────────────────────────────────┐
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│  No tunnels yet                                                              │
+│                                                                              │
+│  Open a host, then forward one of its ports.                                 │
+│  Tunnels you save stay here after they stop.                                 │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ esc hosts  ? help  q quit                                                      
+
+## Key passphrase, only for ssh's own question
+┌─ Hosts 9 ────────────────┐┌─ * atlas-staging ────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17            ! waiting for login │
+│  pine-metrics   1 tunnel │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+│ Other hosts              ││                                                  │
+│> atlas-staging ! waiting ││                                                  │
+│  birch┌─ Enter the passphrase for your key ──────────────────────────┐       │
+│  birch│ Your key ~/.ssh/id_ed25519 is locked. ssh on this machine    │       │
+│  cedar│ needs its passphrase to log in to atlas-staging.             │       │
+│  edge-│                                                              │       │
+│  maple│ Passphrase                                                   │       │
+│  maple│ Nothing shows while you type. Used once and not saved.       │       │
+│  old-w│                                                              │       │
+│       │ enter unlock  esc cancel                                     │       │
+│       └──────────────────────────────────────────────────────────────┘       │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## Password, after a wrong try
+┌─ Hosts 9 ────────────────┐┌─ * atlas-staging ────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17            ! waiting for login │
+│  pine-metrics   1 tunnel │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+│ Other ┌─ Log in to atlas-staging as deploy ──────────────────────────┐       │
+│> atlas│ The server says:                                             │       │
+│  birch│ "Password:"                                                  │       │
+│  birch│                                                              │       │
+│  cedar│ Your answer                                                  │       │
+│  edge-│ ! The server did not accept that. Try again.                 │       │
+│  maple│ Nothing shows while you type. Used once and not saved.       │       │
+│  maple│                                                              │       │
+│  old-w│ This question comes from atlas-staging, so never answer with │       │
+│       │ the passphrase of a key.                                     │       │
+│       │                                                              │       │
+│       │ enter send  esc cancel                                       │       │
+│       └──────────────────────────────────────────────────────────────┘       │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## 2FA code
+┌─ Hosts 9 ────────────────┐┌─ * atlas-staging ────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17            ! waiting for login │
+│  pine-metrics   1 tunnel │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+│ Other hosts              ││                                                  │
+│> atlas┌─ Log in to atlas-staging as deploy ──────────────────────────┐       │
+│  birch│ The server says:                                             │       │
+│  birch│ "Verification code:"                                         │       │
+│  cedar│                                                              │       │
+│  edge-│ Your answer                                                  │       │
+│  maple│ Nothing shows while you type. Used once and not saved.       │       │
+│  maple│                                                              │       │
+│  old-w│ This question comes from atlas-staging, so never answer with │       │
+│       │ the passphrase of a key.                                     │       │
+│       │                                                              │       │
+│       │ enter send  esc cancel                                       │       │
+│       └──────────────────────────────────────────────────────────────┘       │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## A server that imitates the passphrase question
+┌─ Hosts 9 ────────────────┐┌─ * atlas-staging ────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17            ! waiting for login │
+│  pine-metrics   1 tunnel │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+│ Other hosts              ││                                                  │
+│> atlas┌─ Log in to atlas-staging as deploy ──────────────────────────┐       │
+│  birch│ The server says:                                             │       │
+│  birch│ "Enter passphrase for key '/home/deploy/.ssh/id_ed25519':"   │       │
+│  cedar│                                                              │       │
+│  edge-│ Your answer                                                  │       │
+│  maple│ Nothing shows while you type. Used once and not saved.       │       │
+│  maple│                                                              │       │
+│  old-w│ This question comes from atlas-staging, so never answer with │       │
+│       │ the passphrase of a key.                                     │       │
+│       │                                                              │       │
+│       │ enter send  esc cancel                                       │       │
+│       └──────────────────────────────────────────────────────────────┘       │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## First connection, confirm host key
+┌─ Hosts 9 ────────────────┐┌─ * atlas-staging ────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17            ! waiting for login │
+│  pine-metrics   1 tunnel │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+│ Other hosts              ││                                                  │
+│> atlas┌─ Is this really atlas-staging? ──────────────────────────────┐       │
+│  birch│ This machine has not connected to 192.0.2.17 before. Compare │       │
+│  birch│ this fingerprint with one from the person who runs the       │       │
+│  cedar│ server.                                                      │       │
+│  edge-│                                                              │       │
+│  maple│ ED25519 fingerprint                                          │       │
+│  maple│ SHA256:q7VxN2mPzR4tYb8KcLw0HsJd5fGa1eUo9iXn3vTyMkE           │       │
+│  old-w│                                                              │       │
+│       │ If you trust it, it is saved in ~/.ssh/known_hosts.          │       │
+│       │                                                              │       │
+│       │ y trust and connect  esc cancel                              │       │
+│       └──────────────────────────────────────────────────────────────┘       │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## Host key changed, blocked
+┌─ Hosts 9 ────────────────┐┌─ * atlas-staging ────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17                      ! blocked │
+│  pine-metrics   1 tunnel │├──────────────────────────────────────────────────┤
+│       ┌─ ! The host key of atlas-staging changed ────────────────────┐       │
+│ Other │ Not connected. The server may have been reinstalled, or      │       │
+│> atlas│ someone may be intercepting the connection.                  │       │
+│  birch│                                                              │       │
+│  birch│ Saved fingerprint                                            │       │
+│  cedar│ SHA256:q7VxN2mPzR4tYb8KcLw0HsJd5fGa1eUo9iXn3vTyMkE           │       │
+│  edge-│ Fingerprint now                                              │       │
+│  maple│ SHA256:Zt3GkW8rBn6QpDe1YhCu4sLx7oVaMj2iTf9wKbR5NcA           │       │
+│  maple│                                                              │       │
+│  old-w│ Ask the person who runs the server. If the change is         │anged  │
+│       │ expected, remove the old key, then connect again:            │       │
+│       │ ssh-keygen -R 192.0.2.17                                     │       │
+│       │                                                              │       │
+│       │ c copy command  esc close                                    │       │
+│       └──────────────────────────────────────────────────────────────┘       │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## Host key changed, host on port 2222
+┌─ Hosts 9 ────────────────┐┌─ * edge-gate ────────────────────────────────────┐
+│ Connected                ││ jump@203.0.113.5:2222                  ! blocked │
+│  atlas-staging 3 tunnels │├──────────────────────────────────────────────────┤
+│  pine-┌─ ! The host key of edge-gate changed ────────────────────────┐       │
+│       │ Not connected. The server may have been reinstalled, or      │       │
+│ Other │ someone may be intercepting the connection.                  │       │
+│  birch│                                                              │       │
+│  birch│ Saved fingerprint                                            │       │
+│  cedar│ SHA256:Zt3GkW8rBn6QpDe1YhCu4sLx7oVaMj2iTf9wKbR5NcA           │       │
+│> edge-│ Fingerprint now                                              │       │
+│  maple│ SHA256:q7VxN2mPzR4tYb8KcLw0HsJd5fGa1eUo9iXn3vTyMkE           │       │
+│  maple│                                                              │       │
+│  old-w│ Ask the person who runs the server. If the change is         │anged  │
+│       │ expected, remove the old key, then connect again:            │       │
+│       │ ssh-keygen -R "[203.0.113.5]:2222"                           │       │
+│       │                                                              │       │
+│       │ c copy command  esc close                                    │       │
+│       └──────────────────────────────────────────────────────────────┘       │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+                                                                                
+
+## 40x24, host key changed
+┌─ < atlas-staging ────────────────────┐
+│┌─ ! Host key changed ───────────────┐│
+├│ Not connected. The server may have │┤
+││ been reinstalled, or someone may   ││
+││ be intercepting the connection.    ││
+││                                    ││
+││ Saved fingerprint                  ││
+││ SHA256:q7VxN2mPzR4tYb8KcLw0HsJd5fG ││
+││ a1eUo9iXn3vTyMkE                   ││
+││ Fingerprint now                    ││
+││ SHA256:Zt3GkW8rBn6QpDe1YhCu4sLx7oV ││
+││ aMj2iTf9wKbR5NcA                   ││
+││                                    ││
+││ Ask the person who runs the        ││
+││ server. If the change is expected, ││
+││ remove the old key, then connect   ││
+││ again:                             ││
+││ ssh-keygen -R 192.0.2.17           ││
+││                                    ││
+││ c copy command  esc close          ││
+│└────────────────────────────────────┘│
+│                                      │
+└──────────────────────────────────────┘
+                                        
+
+## 80x24, 60 hosts and 200 ports
+┌─ Hosts 60 ───────────────┐┌─ northwind-production-eu~-1-postgres-replica-02 ─┐
+│ Connected                ││ svc-forwarding~d.example.com  connected, 1204 ms │
+│>!northw~ca-02 12 tunnels │├─ Tunnels 12 ─────────────────────────────────────┤
+│  atlas-staging  1 tunnel ││  This machine       Server                Tunnel │
+│  pine-metrics  0 tunnels ││  49152 Google C~ <- 49152 ! anyone     listening │
+│                          ││  localhost:15432 -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:8844  -> 8844  com.northwi~ listening │
+│  northw~ica-03 reachable │├──────────────────────────────── 9 more, press t ─┤
+│  north~ca-04 not checked ││*[ 1 Server ports 200 ]   2 This machine 3        │
+│  x             reachable ││     22  sshd           0.0.0.0                   │
+│  nas         unreachable ││     80  nginx          127.0.0.1                 │
+│  fir-web       reachable ││    443  nginx          0.0.0.0                   │
+│  fir-api       reachable ││   5432  postgres       127.0.0.1 localhost:15432 │
+│  fir-db        reachable ││>  8844  com.northwind~ 0.0.0.0    localhost:8844 │
+│  fir-cache   not checked ││   9055  envoy                     localhost:9055 │
+│  fir-queue     reachable ││   9266  kubelet        0.0.0.0    localhost:9266 │
+│  fir-cron      reachable ││   9477  containerd     127.0.0.1  localhost:9477 │
+│  fir-logs      reachable ││   9688  gunicorn: wor~ 0.0.0.0    localhost:9688 │
+│  oak-web     not checked │├───────────────────────────────────── 1-9 of 200 ─┤
+│  oak-api     unreachable ││  com.northwind.payments.~n.Main on 0.0.0.0:8844  │
+└────────── 44 more below ─┘└──────────────────────────────────────────────────┘
+ up/down move  x stop  s save  c copy address  o open in browser  / filter      
+ r rescan  tab next pane  1 2 port lists  t all tunnels  ? help                 
+ q quit, tunnels stay                                                           
+
+## 60x24, 200 ports, scrolled
+┌─ < northwind-production-eu-c~tral-1-postgres-replica-02 ─┐
+│ svc-forwarding-rea~hwind.example.com  connected, 1204 ms │
+├─ Tunnels 12 ─────────────────────────────────────────────┤
+│  This machine       Server                        Tunnel │
+│  49152 Google C~ <- 49152 ! anyone             listening │
+│  localhost:15432 -> 5432  postgres             listening │
+│  localhost:8844  -> 8844  com.northwind.payme~ listening │
+├──────────────────────────────────────── 9 more, press t ─┤
+│*[ 1 Server ports 200 ]   2 This machine 3                │
+│  28678  gunicorn: worker ~ 0.0.0.0                       │
+│  28889  postgres           127.0.0.1                     │
+│  29100  java               0.0.0.0                       │
+│  29311  node               127.0.0.1                     │
+│  29522  beam.smp           0.0.0.0                       │
+│  29733  nginx              [2001:d~0:7334]               │
+│> 29944  python3.12         0.0.0.0                       │
+│  30155  envoy              127.0.0.1                     │
+│  30366  kubelet            0.0.0.0                       │
+├────────────────────────────────────────── 99-107 of 200 ─┤
+│  python3.12 on 0.0.0.0:29944                             │
+└──────────────────────────────────────────────────────────┘
+ up/down move  enter forward  p pick local port  / filter   
+ r rescan  tab next pane  t all tunnels  ? help  esc hosts  
+ q quit                                                     
+
+## 80x24, no tunnels, no local ports
+┌─ Hosts 58 ───────────────┐┌─ pine-metrics ───────────────────────────────────┐
+│ Connected                ││ ops@192.0.2.40                  connected, 31 ms │
+│> pine-metrics  0 tunnels │├─ Tunnels 0 ──────────────────────────────────────┤
+│                          ││  None yet.                                       │
+│ Other hosts              │├──────────────────────────────────────────────────┤
+│  northw~ica-03 reachable ││*  1 Server ports 1   [ 2 This machine 0 ]        │
+│  north~ca-04 not checked ││                                                  │
+│  x             reachable ││                                                  │
+│  nas         unreachable ││                                                  │
+│  fir-web       reachable ││                                                  │
+│  fir-api       reachable ││                                                  │
+│  fir-db        reachable ││                                                  │
+│  fir-cache   not checked ││                                                  │
+│  fir-queue     reachable ││                                                  │
+│  fir-cron      reachable ││                                                  │
+│  fir-logs      reachable ││                                                  │
+│  oak-web     not checked ││                                                  │
+│  oak-api     unreachable ││                                                  │
+│  oak-db        reachable ││                                                  │
+│  oak-cache     reachable │├──────────────────────────────────────── 0 ports ─┤
+│  oak-queue   not checked ││  Nothing is listening here.                      │
+└────────── 41 more below ─┘└──────────────────────────────────────────────────┘
+ / filter  r rescan  tab next pane  1 2 port lists  t all tunnels  ? help       
+ q quit, tunnels stay                                                           
+
+## 80x24, a port open to anyone
+┌─ Hosts 60 ───────────────┐┌─ northwind-production-eu~-1-postgres-replica-02 ─┐
+│ Connected                ││ svc-forwarding~d.example.com  connected, 1204 ms │
+│>!northw~ca-02 12 tunnels │├─ Tunnels 12 ─────────────────────────────────────┤
+│  atlas-staging  1 tunnel ││  This machine       Server                Tunnel │
+│  pine-metrics  0 tunnels ││  49152 Google C~ <- 49152 ! anyone     listening │
+│                          ││  localhost:15432 -> 5432  postgres     listening │
+│ Other hosts              ││  localhost:8844  -> 8844  com.northwi~ listening │
+│  northw~ica-03 reachable │├──────────────────────────────── 9 more, press t ─┤
+│  north~ca-04 not checked ││*  1 Server ports 200   [ 2 This machine 3 ]      │
+│  x             reachable ││    631  cupsd          127.0.0.1                 │
+│  nas         unreachable ││   8080  com.northwind~ [2001~7334]               │
+│  fir-web       reachable ││> 49152  Google Chr~ ! open to anyone, port 49152 │
+│  fir-api       reachable ││                                                  │
+│  fir-db        reachable ││                                                  │
+│  fir-cache   not checked ││                                                  │
+│  fir-queue     reachable ││                                                  │
+│  fir-cron      reachable ││                                                  │
+│  fir-logs      reachable ││                                                  │
+│  oak-web     not checked ││                                                  │
+│  oak-api     unreachable │├─────────────────────────────────────── 1-3 of 3 ─┤
+│  oak-db        reachable ││  Google Chrome Helper (R~er) on 127.0.0.1:49152  │
+└────────── 43 more below ─┘└──────────────────────────────────────────────────┘
+ up/down move  x stop  s save  c copy address  / filter  r rescan               
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay     
+
+## 80x24, 14 tunnels
+┌─ * Tunnels, all hosts ───────────────────────────────────────────────────────┐
+│  This machine       Server              Host                          Tunnel │
+│ Needs a look 1                                                               │
+│> 49152 Google C~ <- 49152 ! anyone      northwind-p~-replica-02    listening │
+│ Active 12                                                                    │
+│  localhost:5432  -> 5432  postgres      atlas-staging              listening │
+│  localhost:15432 -> 5432  postgres      northwind-p~-replica-02    listening │
+│  localhost:8844  -> 8844  com.northwin~ northwind-p~-replica-02    listening │
+│  localhost:9055  -> 9055  envoy         northwind-p~-replica-02    listening │
+│  localhost:9266  -> 9266  kubelet       northwind-p~-replica-02    listening │
+│  localhost:9477  -> 9477  containerd    northwind-p~-replica-02    listening │
+│  localhost:9688  -> 9688  gunicorn: wo~ northwind-p~-replica-02    listening │
+│  localhost:9899  -> 9899  postgres      northwind-p~-replica-02    listening │
+│  localhost:10110 -> 10110 java          northwind-p~-replica-02    listening │
+│  localhost:10321 -> 10321 node          northwind-p~-replica-02    listening │
+│  localhost:10532 -> 10532 beam.smp      northwind-p~-replica-02    listening │
+│  localhost:10743 -> 10743 nginx         northwind-p~-replica-02    listening │
+│                                                                              │
+├─────────────────────────────────────────────────────────────── 1 more below ─┤
+│  northwind-production-eu-central-1-postgres-replica-02                       │
+│  Google Chrome Helper (Renderer), not saved                                  │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  x stop  s save  c copy address  f pick host  / filter  esc hosts 
+ Q stop all and quit  ? help  q quit, tunnels stay                              
+
+## 40x24, 200 ports
+┌─ < northwind-produ~tgres-replica-02 ─┐
+│ svc-forwardin~d.example.com  1204 ms │
+├─ Tunnels 12 ─────────────────────────┤
+│  This machine       Server     State │
+│  49152 Google C~ <- 49152   ! anyone │
+│  localhost:15432 -> 5432   listening │
+│  localhost:8844  -> 8844   listening │
+├──────────────────── 9 more, press t ─┤
+│*[ 1 Server 200 ]  2 This machine 3   │
+│     22  sshd                         │
+│     80  nginx                        │
+│    443  nginx                        │
+│   5432  postgres     localhost:15432 │
+│>  8844  com.northwin~ localhost:8844 │
+│   9055  envoy         localhost:9055 │
+│   9266  kubelet       localhost:9266 │
+│   9477  containerd    localhost:9477 │
+├───────────────────────── 1-8 of 200 ─┤
+│  com.northwind.pay~ on 0.0.0.0:8844  │
+└──────────────────────────────────────┘
+ up/down move  x stop  s save  / filter 
+ tab next pane  1 2 port lists          
+ t all tunnels  ? help  esc hosts       
+ q quit                                 
+
+## 80x24, long alias in a warning
+┌─ Hosts 60 ───────────────┐┌─ northwind-production-eu~-1-postgres-replica-02 ─┐
+│ Connected                ││ svc-forwarding~d.example.com  connected, 1204 ms │
+│>!northwi~ica-02 1 tunnel │├─ Tunnels 1 ──────────────────────────────────────┤
+│  atlas-staging  1 tunnel ││  This machine       Server                Tunnel │
+│  pine-metrics  0 tunnels ││  49152 Google C~ <- 49152               ! closed │
+│                          ││    northwind-production-eu-central-1-postgres-r  │
+│ Other hosts              ││    eplica-02 would now open port 49152 to        │
+│  northw~ica-03 reachable ││    anyone. The tunnel stays closed until you     │
+│  north~ca-04 not checked ││    choose.                                       │
+│  x             reachable │├──────────────────────────────────────────────────┤
+│  nas         unreachable ││*  1 Server ports 200   [ 2 This machine 3 ]      │
+│  fir-web       reachable ││    631  cupsd          127.0.0.1                 │
+│  fir-api       reachable ││   8080  com.northwind~ [2001~7334]               │
+│  fir-db        reachable ││> 49152  Google Chrome~      ! closed, port 49152 │
+│  fir-cache   not checked ││                                                  │
+│  fir-queue     reachable ││                                                  │
+│  fir-cron      reachable ││                                                  │
+│  fir-logs      reachable ││                                                  │
+│  oak-web     not checked ││                                                  │
+│  oak-api     unreachable │├─────────────────────────────────────── 1-3 of 3 ─┤
+│  oak-db        reachable ││  Google Chrome Helper (R~er) on 127.0.0.1:49152  │
+└────────── 43 more below ─┘└──────────────────────────────────────────────────┘
+ up/down move  e open to anyone  x keep closed  s save  / filter  r rescan      
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay     
+
+## 80x24, tunnels of one host
+┌─ * Tunnels, northwind-production-eu-central-1-postgres-replica-02 ───────────┐
+│  This machine       Server              Host                          Tunnel │
+│ Needs a look 1                                                               │
+│> 49152 Google C~ <- 49152 ! anyone      northwind-p~-replica-02    listening │
+│ Active 11                                                                    │
+│  localhost:15432 -> 5432  postgres      northwind-p~-replica-02    listening │
+│  localhost:8844  -> 8844  com.northwin~ northwind-p~-replica-02    listening │
+│  localhost:9055  -> 9055  envoy         northwind-p~-replica-02    listening │
+│  localhost:9266  -> 9266  kubelet       northwind-p~-replica-02    listening │
+│  localhost:9477  -> 9477  containerd    northwind-p~-replica-02    listening │
+│  localhost:9688  -> 9688  gunicorn: wo~ northwind-p~-replica-02    listening │
+│  localhost:9899  -> 9899  postgres      northwind-p~-replica-02    listening │
+│  localhost:10110 -> 10110 java          northwind-p~-replica-02    listening │
+│  localhost:10321 -> 10321 node          northwind-p~-replica-02    listening │
+│  localhost:10532 -> 10532 beam.smp      northwind-p~-replica-02    listening │
+│  localhost:10743 -> 10743 nginx         northwind-p~-replica-02    listening │
+│                                                                              │
+│                                                                              │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  northwind-production-eu-central-1-postgres-replica-02                       │
+│  Google Chrome Helper (Renderer), not saved                                  │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  x stop  s save  c copy address  f pick host  / filter  esc hosts 
+ Q stop all and quit  ? help  q quit, tunnels stay                              

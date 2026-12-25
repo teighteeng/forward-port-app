@@ -1,0 +1,9 @@
+# Per machine: build output (Drive drops target/ too).
+target/
+macos/.build/
+macos/.swiftpm/
+docs/design-src/canvas/
+.DS_Store
+# Secrets: never in git, never on Drive.
+.env
+.env.*
