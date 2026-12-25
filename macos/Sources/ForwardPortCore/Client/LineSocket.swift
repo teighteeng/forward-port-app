@@ -16,32 +16,33 @@ final class LineSocket: @unchecked Sendable {
     /// Only the reading thread uses these.
     private var buffer = Data()
     private var searched = 0
+    private let closeFile: @Sendable (Int32) -> Int32
 
-    init(path: String) throws {
+    /// Only a test gives its own `closeFile`.
+    init(path: String, closeFile: @escaping @Sendable (Int32) -> Int32 = { close($0) }) throws {
         #if canImport(Darwin)
-            file = socket(AF_UNIX, SOCK_STREAM, 0)
+            let new = socket(AF_UNIX, SOCK_STREAM, 0)
         #else
-            file = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+            let new = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
         #endif
-        guard file >= 0 else { throw SocketError.failed(errno) }
-        do {
-            #if canImport(Darwin)
-                // Without it, writing to a socket the daemon has closed ends the whole app.
-                var on: Int32 = 1
-                let size = socklen_t(MemoryLayout<Int32>.size)
-                guard setsockopt(file, SOL_SOCKET, SO_NOSIGPIPE, &on, size) == 0 else {
-                    throw SocketError.failed(errno)
-                }
-            #endif
-            _ = fcntl(file, F_SETFD, FD_CLOEXEC)
-            try connect(to: path)
-        } catch {
-            close(file)
-            throw error
-        }
+        guard new >= 0 else { throw SocketError.failed(errno) }
+        file = new
+        self.closeFile = closeFile
+        // From here on every value is set, so `deinit` also runs when this throws. It is the
+        // one place that closes: a second close can hit a file another thread just opened.
+        #if canImport(Darwin)
+            // Without it, writing to a socket the daemon has closed ends the whole app.
+            var on: Int32 = 1
+            let size = socklen_t(MemoryLayout<Int32>.size)
+            guard setsockopt(file, SOL_SOCKET, SO_NOSIGPIPE, &on, size) == 0 else {
+                throw SocketError.failed(errno)
+            }
+        #endif
+        _ = fcntl(file, F_SETFD, FD_CLOEXEC)
+        try connect(to: path)
     }
 
-    deinit { close(file) }
+    deinit { _ = closeFile(file) }
 
     private func connect(to path: String) throws {
         var address = sockaddr_un()

@@ -180,6 +180,51 @@ final class PopoverModelTests: XCTestCase {
         }
     }
 
+    /// The same action again is a double click: its error would be about the first click.
+    func testADoubleClickSendsOnce() throws {
+        for action in [
+            DaemonAction.forward("h1", serverPort: 5432, localPort: 5432), .stop("t1"),
+        ] {
+            var model = try connected()
+            XCTAssertEqual(model.perform(.send(action)), [.send(action)])
+            model.sent(action, id: "a1")
+            XCTAssertEqual(model.perform(.send(action)), [])
+            XCTAssertEqual(model.perform(.send(.stop("t2"))), [.send(.stop("t2"))])
+            _ = model.handle(.reply("a1", .done(tunnelId: nil, hostId: nil)))
+            XCTAssertNil(model.notice)
+            XCTAssertEqual(model.perform(.send(action)), [.send(action)], "after the reply")
+        }
+        var model = try connected()
+        XCTAssertEqual(model.perform(.showHost("h3")), [.send(.connect("h3"))])
+        model.sent(.connect("h3"), id: "a1")
+        XCTAssertEqual(model.perform(.showHost("h3")), [])
+    }
+
+    func testAnotherPortForAnyoneIsNeverTheDefault() throws {
+        for (openTo, confirm, isDefault) in [
+            (OpenTo.anyone, "Open to Anyone", false), (.serverOnly, "Expose", true),
+        ] {
+            var model = try connected()
+            _ = model.perform(.showHost("h1"))
+            model.page.side = .thisMac
+            let action = DaemonAction.expose(
+                "h1", localPort: 4000, serverPort: 4000, openTo: openTo)
+            model.sent(action, id: "a1")
+            let error = ActionError.refused(.serverPortTaken(usedBy: .program(nil)), tunnelId: nil)
+            _ = model.handle(.reply("a1", .failed(error, sshText: [])))
+            let form = try XCTUnwrap(model.page.form)
+            XCTAssertEqual(form.confirm, confirm)
+            XCTAssertEqual(form.confirmIsDefault, isDefault)
+            XCTAssertEqual(
+                form.text.hasSuffix(
+                    " Anyone who can reach atlas-staging will be able to connect to the new "
+                        + "port."), !isDefault)
+            XCTAssertEqual(
+                model.confirmForm(typed: "4001"),
+                [.send(.expose("h1", localPort: 4000, serverPort: 4001, openTo: openTo))])
+        }
+    }
+
     func testAQuestionAboutAPortThatIsNotListedIsAboveTheList() throws {
         var model = try connected()
         _ = model.perform(.showHost("h1"))

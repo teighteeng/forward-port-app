@@ -92,15 +92,19 @@ public struct PortForm: Equatable, Sendable {
         // A port on the wrong side cannot be changed with this action.
         guard (label == Self.local) == tunnel.isForward else { return nil }
         let host = state.host(tunnel.hostId)
+        let name = host?.name ?? "the server"
+        var toAnyone = false
+        if case .expose(.anyone, _) = tunnel.direction { toAnyone = true }
         self.init(
             place: .tunnel(tunnel.id),
-            text: refusal.sentence(
-                tunnel, host: host?.name ?? "the server", user: host?.target?.user, in: state),
+            text: refusal.sentence(tunnel, host: name, user: host?.target?.user, in: state)
+                + (toAnyone ? Self.newPortToAnyone(name) : ""),
             isWarning: true,
             field: Field(
                 label: label,
                 value: "\(free ?? (tunnel.isForward ? tunnel.localPort : tunnel.serverPort))"),
-            confirm: tunnel.isForward ? "Forward" : "Expose", confirmIsDefault: true,
+            confirm: Self.confirm(isForward: tunnel.isForward, toAnyone: toAnyone),
+            confirmIsDefault: !toAnyone,
             action: .changePort(tunnel.id, port: tunnel.serverPort))
     }
 
@@ -128,15 +132,19 @@ public struct PortForm: Equatable, Sendable {
             var isForward = false
             if case .forward = action { isForward = true }
             guard (label == Self.local) == isForward else { return nil }
+            var toAnyone = false
+            if case .expose(_, _, _, .anyone) = action { toAnyone = true }
             self.init(
                 place: place,
                 text: refusal.sentence(
                     localPort: localPort, serverPort: serverPort, host: name,
-                    user: host?.target?.user, in: state),
+                    user: host?.target?.user, in: state)
+                    + (toAnyone ? Self.newPortToAnyone(name) : ""),
                 isWarning: true,
                 field: Field(
                     label: label, value: "\(free ?? (isForward ? localPort : serverPort))"),
-                confirm: isForward ? "Forward" : "Expose", confirmIsDefault: true, action: action)
+                confirm: Self.confirm(isForward: isForward, toAnyone: toAnyone),
+                confirmIsDefault: !toAnyone, action: action)
         case .closed(let reason, nil):
             guard case .expose = action else { return nil }
             let nothing = "Nothing is open yet."
@@ -178,6 +186,14 @@ public struct PortForm: Equatable, Sendable {
         self.confirm = confirm
         self.confirmIsDefault = confirmIsDefault
         self.action = action
+    }
+
+    private static func confirm(isForward: Bool, toAnyone: Bool) -> String {
+        toAnyone ? "Open to Anyone" : isForward ? "Forward" : "Expose"
+    }
+
+    private static func newPortToAnyone(_ host: String) -> String {
+        " Anyone who can reach \(host) will be able to connect to the new port."
     }
 
     fileprivate static let local = "Local port"

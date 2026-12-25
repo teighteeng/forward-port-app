@@ -238,6 +238,7 @@ public final class DaemonClient: @unchecked Sendable {
             while !isClosed {
                 switch connect(mayStart: mayStart) {
                 case .failure(let stop):
+                    client?.leave()
                     output.yield(.link(stop.link))
                     return
                 case .success(let socket):

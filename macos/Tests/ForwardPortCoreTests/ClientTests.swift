@@ -307,10 +307,17 @@ final class ClientTests: XCTestCase {
     }
 
     func testADaemonThatSaysNothingIsNoAnswer() async throws {
-        let daemon = try FakeDaemon(path) { peer, _ in peer.waitForEnd() }
+        let left = expectation(description: "the client closed its connection")
+        let daemon = try FakeDaemon(path) { peer, _ in
+            peer.waitForEnd()
+            left.fulfill()
+        }
         defer { daemon.stop() }
-        let seen = await events(client(.init(welcome: 0.2)))
+        let client = client(.init(welcome: 0.2))
+        let seen = await events(client)
         XCTAssertEqual(seen, [.link(.starting), .link(.failed(.noAnswer))])
+        await fulfillment(of: [left], timeout: 2)
+        withExtendedLifetime(client) {}
     }
 
     func testNothingComesAfterClose() async throws {
@@ -373,6 +380,21 @@ final class ClientTests: XCTestCase {
         var worked = true
         for _ in 0..<5 where worked { worked = socket.write(Data("x\n".utf8)) }
         XCTAssertFalse(worked)
+    }
+
+    /// This happens on every try while no daemon is there.
+    func testAFailedConnectClosesItsFileOnce() {
+        let results = Box<[Int32]>([])
+        let closing: @Sendable (Int32) -> Int32 = { file in
+            let result = close(file)
+            results.change { $0.append(result) }
+            return result
+        }
+        for path in [path, "/" + String(repeating: "a", count: 200)] {
+            results.change { $0 = [] }
+            XCTAssertThrowsError(try LineSocket(path: path, closeFile: closing))
+            XCTAssertEqual(results.value, [0])
+        }
     }
 
     func testTellsNoDaemonFromOtherTrouble() throws {

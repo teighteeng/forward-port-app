@@ -268,6 +268,22 @@ final class ScreenTests: XCTestCase {
         }
         XCTAssertEqual(form.field, .init(label: "Server port", value: "3100"))
         XCTAssertEqual(form.action(typed: "3200"), .changePort("t3", port: 3200))
+        XCTAssertEqual(form.confirm, "Expose")
+        XCTAssertTrue(form.confirmIsDefault)
+        let anyone = try tunnels(
+            "h1",
+            state.changing("t3") {
+                $0.direction = .expose(askedFor: .anyone, whoCanConnect: .nobody)
+            })
+        guard case .ask(let risky) = anyone[0].noticeChoices.first?.command else {
+            return XCTFail("no form")
+        }
+        XCTAssertEqual(risky.confirm, "Open to Anyone")
+        XCTAssertFalse(risky.confirmIsDefault, "Return must cancel")
+        XCTAssertEqual(
+            risky.text,
+            "Port 3100 on atlas-staging is already used by grafana. Anyone who can reach "
+                + "atlas-staging will be able to connect to the new port.")
         let open = try host("h1", state) { $0.form = form }
         XCTAssertEqual(open.tunnels?.rows.map { $0.form != nil }, [true, false, false])
 

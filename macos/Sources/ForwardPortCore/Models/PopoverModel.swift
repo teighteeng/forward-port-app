@@ -135,7 +135,7 @@ public struct PopoverModel: Equatable, Sendable {
                 notice = Notice("This is sample data, so nothing was sent.")
                 return []
             }
-            return [.send(action)]
+            return isPending(action) ? [] : [.send(action)]
         case .ask(let form): page.form = form
         case .copy(let text): return [.copy(text)]
         case .openInBrowser(let url): return sample == nil ? [.openInBrowser(url)] : []
@@ -145,7 +145,7 @@ public struct PopoverModel: Equatable, Sendable {
             go(to: .host(id))
             // Picking a host connects it. One that failed waits for "Try Again".
             guard sample == nil, state?.host(id)?.connection == .notConnected else { break }
-            return tellShownHost() + [.send(.connect(id))]
+            return tellShownHost() + (isPending(.connect(id)) ? [] : [.send(.connect(id))])
         case .showSystemPorts(let shows): page.showsSystemPorts = shows
         case .clearFilter:
             switch screen {
@@ -183,6 +183,11 @@ public struct PopoverModel: Equatable, Sendable {
     }
 
     // MARK: inside
+
+    /// The second click of a double click. The daemon would refuse it because of the first.
+    private func isPending(_ action: DaemonAction) -> Bool {
+        pending.values.contains(action)
+    }
 
     private mutating func go(to screen: Screen) {
         self.screen = screen
