@@ -30,7 +30,7 @@ const CANCELLED: Error = Error::LoginCancelled { timed_out: None };
 
 /// A connection, or the attempt to make one.
 pub struct Link {
-    number: u64,
+    pub number: u64,
     pub master: Arc<Master>,
     pub jobs: Sender<Job>,
     connected: bool,
@@ -41,6 +41,22 @@ pub struct Link {
     scans: Scans,
     /// No scan shows it.
     pub probe: Option<Probe>,
+}
+
+impl Link {
+    /// Without a login and without anybody who waits for it.
+    pub fn new(number: u64, master: Arc<Master>, jobs: Sender<Job>) -> Self {
+        Self {
+            number,
+            master,
+            jobs,
+            connected: false,
+            askers: vec![],
+            login: None,
+            scans: Scans::default(),
+            probe: None,
+        }
+    }
 }
 
 /// The last one of a connection.
@@ -89,9 +105,9 @@ impl Scans {
 
 /// A tunnel that is open or on its way there. The others are only in the state.
 pub struct Run {
-    spec: Spec,
+    pub spec: Spec,
     /// The job to open it is on its way or done.
-    sent: bool,
+    pub sent: bool,
     /// Never open so far: if that fails, it leaves the list again.
     pub new: bool,
     pub open_askers: Vec<Asker>,
@@ -99,6 +115,20 @@ pub struct Run {
     pub stop_askers: Vec<Asker>,
     /// Only of an expose.
     pub watch: Option<Watch>,
+}
+
+impl Run {
+    /// One that was open under an earlier daemon, and still `is_open` or waits to come back.
+    pub fn restored(spec: Spec, watch: Option<Watch>, is_open: bool) -> Self {
+        Self {
+            spec,
+            sent: is_open,
+            new: false,
+            open_askers: vec![],
+            stop_askers: vec![],
+            watch,
+        }
+    }
 }
 
 pub fn done() -> Outcome {
@@ -183,7 +213,7 @@ impl Daemon {
 
     /// `who` did something that needs the connection. If that is a client with a screen, ssh may
     /// ask it questions.
-    fn start_link(
+    pub fn start_link(
         &mut self,
         host_id: &HostId,
         connection: Connection,
@@ -220,6 +250,7 @@ impl Daemon {
             events: self.events.clone(),
             host_id: host_id.clone(),
             number: self.last_number,
+            journal: self.journal.clone(),
         };
         self.masters.add(master.clone());
         let started = link::start(master.clone(), earlier, reporter);
@@ -230,14 +261,9 @@ impl Daemon {
             Err(e) => (std::sync::mpsc::channel().0, Some(e.to_string())),
         };
         let link = Link {
-            number: self.last_number,
-            master,
-            jobs,
-            connected: false,
             askers,
             login,
-            scans: Scans::default(),
-            probe: None,
+            ..Link::new(self.last_number, master, jobs)
         };
         self.links.insert(host_id.clone(), link);
         if let Some(error) = error {
@@ -281,6 +307,8 @@ impl Daemon {
             self.end_link(&id, Connection::NotConnected, &cancelled);
             self.remove_tunnels_of(&id);
         }
+        // Else a crash right now would bring them back.
+        self.write_journal();
         // Before the thread starts, so that it also happens without one.
         closing.iter().for_each(|master| master.begin_close());
         let (events, late) = (self.events.clone(), asker.clone());
@@ -395,11 +423,8 @@ impl Daemon {
             Direction::Forward => {
                 let spec = Forward {
                     local_port: tunnel.local_port,
-                    target: match scan::reached_by(&self.host(&host_id).scan, server_port) {
-                        Some((_, std::net::IpAddr::V6(address))) => format!("[{address}]"),
-                        Some((_, address)) => address.to_string(),
-                        None => "localhost".to_string(),
-                    },
+                    address: scan::reached_by(&self.host(&host_id).scan, server_port)
+                        .map(|(_, address)| address),
                     server_port,
                 };
                 (Spec::Forward(spec), None)
@@ -457,6 +482,11 @@ impl Daemon {
         if let Some(watch) = &run.watch {
             watch.stopped.store(true, Ordering::Relaxed);
         }
+        // Before ssh hears of it: from now on, nobody knows whether the port is open.
+        self.write_journal();
+        let Some(run) = self.runs.get(&id) else {
+            return;
+        };
         // Comes after the job that opens it, should that one still wait. When it fails, the
         // connection just ended, and the report of that answers.
         if let Some(link) = self.links.get(&host_id).filter(|_| first) {
@@ -496,6 +526,7 @@ impl Daemon {
             events: self.events.clone(),
             host_id: id.clone(),
             number: link.number,
+            journal: self.journal.clone(),
         };
         let scan = move || reporter.send(Report::Scanned(scan::server(&master)));
         match thread::Builder::new().spawn(scan) {
@@ -514,11 +545,14 @@ impl Daemon {
 
     fn scanned(&mut self, id: &HostId, mut scan: Scan) {
         let started = self.links.get(id).and_then(|link| link.scans.last_start);
-        self.look_at_exposed(id, &mut scan, started);
+        let is_first = self.look_at_exposed(id, &mut scan, started);
         // Now, because a forward is made after what is left in the list.
         scan::mark_not_reached(&mut scan);
         self.host(id).scan = scan;
         self.look_behind_tunnels(id);
+        if is_first {
+            self.scan_this_machine(None);
+        }
         let Some(link) = self.links.get_mut(id) else {
             return;
         };
@@ -534,20 +568,23 @@ impl Daemon {
         let host = self.state.hosts.iter().find(|host| host.id == *id);
         let Some(host) = host else { return };
         for tunnel in &mut self.state.tunnels {
-            let is_forward = tunnel.direction == Direction::Forward;
-            if tunnel.host_id != *id || tunnel.status != TunnelStatus::Open || !is_forward {
+            if tunnel.host_id != *id || tunnel.status != TunnelStatus::Open {
                 continue;
             }
-            let row = scan::reached_by(&host.scan, tunnel.server_port).map(|(row, _)| row);
-            tunnel.answering = match row {
-                Some(_) => Answering::Yes,
-                None if scan::is_complete_for(&host.scan, tunnel.server_port) => Answering::No,
-                None => Answering::NotChecked,
+            let Some(Spec::Forward(spec)) = self.runs.get(&tunnel.id).map(|run| &run.spec) else {
+                continue;
             };
-            // Also when it has no name: then it is not the one from before. Without a row, the
-            // name says what has stopped.
-            if let Some(row) = row {
-                tunnel.program.clone_from(&row.program);
+            // Not where a new tunnel would lead: another program can have come since.
+            let (answers, row) = scan::behind(&host.scan, spec.server_port, spec.address);
+            tunnel.answering = match answers {
+                true => Answering::Yes,
+                false if scan::is_complete_for(&host.scan, spec.server_port) => Answering::No,
+                false => Answering::NotChecked,
+            };
+            // Also when it has no name: then it is not the one from before. When nothing
+            // answers, the name says what has stopped.
+            if answers {
+                tunnel.program = row.and_then(|row| row.program.clone());
             }
         }
     }

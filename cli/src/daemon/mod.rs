@@ -1,5 +1,7 @@
 //! List of tunnels, reconnects, start and exit, crash recovery.
 //!
+//! `fwd daemon` itself is only the [`parent`] of the process with all this in it, the worker.
+//!
 //! One thread owns everything and handles one [`Event`] after the other. Other threads read
 //! and write the sockets and run ssh, so it never waits for a client or a server.
 
@@ -9,10 +11,13 @@ mod directory;
 mod expose;
 mod helper;
 mod hosts;
+mod journal;
 mod link;
 mod login;
 mod outbox;
+pub mod parent;
 mod probe;
+mod recovery;
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -43,6 +48,7 @@ use claim::Claim;
 use directory::{Directory, Found};
 use helper::{Asked, Helper};
 use hosts::{Links, Runs, Scans, done, failed};
+use journal::Journal;
 use outbox::{LAST_WORDS, Outbox};
 
 /// How often the daemon makes sure that clients can still find it.
@@ -100,15 +106,17 @@ pub enum Event {
     },
     /// The system or the user ends the daemon.
     Signal(i32),
+    /// Nobody would start the daemon again after a crash.
+    ParentGone,
 }
 
-/// `fwd daemon`. Ends when it is told to, or at once when another daemon already runs.
+/// `fwd worker`, which only the [`parent`] starts. Ends when it is told to, or at once when another
+/// daemon already runs.
 pub fn run(paths: &Paths) -> ExitCode {
     claim::close_inherited_files();
     claim::leave_terminal();
     forbid_core_files();
-    // Now, because later the file can be another build, or deleted.
-    let program = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"));
+    let program = crate::program().map_err(|e| format!("cannot find this program: {e}"));
     let started = paths
         .make_state_dir()
         .and_then(|()| Ok((Claim::take(paths)?, program?)))
@@ -119,16 +127,21 @@ pub fn run(paths: &Paths) -> ExitCode {
             // A bounded channel, so that clients cannot fill the memory with messages.
             let (sender, events) = sync_channel(64);
             watch_signals(sender.clone())?;
+            parent::watch(sender.clone()).map_err(|e| format!("cannot watch the parent: {e}"))?;
             claim::log_to_file(paths)?;
-            let daemon = Daemon::new(paths, program, sender.clone());
+            paths.delete_unfinished_files();
+            let found = journal::read(paths);
+            let daemon = Daemon::new(paths, program, sender.clone(), Journal::new(paths));
             thread::spawn(move || connection::accept(listener, sender));
-            Ok(Some((claim, daemon, events)))
+            Ok(Some((claim, daemon, events, found)))
         });
     match started {
         // In this order: if this thread panics, the daemon closes its connections first.
-        Ok(Some((claim, mut daemon, events))) => {
+        Ok(Some((claim, mut daemon, events, found))) => {
             log(&format!("started, build {}", crate::build_number()));
             daemon.look_up_environment();
+            daemon.recover(found);
+            daemon.publish();
             let reason = daemon.handle_events(&claim, &events);
             daemon.end(&claim, &events, reason);
             ExitCode::SUCCESS
@@ -155,15 +168,18 @@ fn forbid_core_files() {
 fn watch_signals(events: SyncSender<Event>) -> Result<(), String> {
     let mut signals = Signals::new([SIGTERM, SIGINT, SIGHUP])
         .map_err(|e| format!("cannot catch signals: {e}"))?;
-    // Writing past a file size limit then fails instead of ending the daemon.
-    signal_hook::flag::register(SIGXFSZ, Arc::new(AtomicBool::new(false)))
-        .map_err(|e| format!("cannot catch signals: {e}"))?;
+    survive_file_limits().map_err(|e| format!("cannot catch signals: {e}"))?;
     thread::spawn(move || {
         for signal in signals.forever() {
             let _ = events.send(Event::Signal(signal));
         }
     });
     Ok(())
+}
+
+/// Writing past a file size limit then fails instead of ending the process.
+fn survive_file_limits() -> std::io::Result<()> {
+    signal_hook::flag::register(SIGXFSZ, Arc::new(AtomicBool::new(false))).map(drop)
 }
 
 /// To `log/daemon.log`. Never what a client sent: it can hold a typed answer. A log that cannot
@@ -215,6 +231,7 @@ struct Daemon {
     masters: Masters,
     links: Links,
     runs: Runs,
+    journal: Arc<Journal>,
     local_scans: Scans,
     /// The last number that a connection or a tunnel got.
     last_number: u64,
@@ -223,7 +240,7 @@ struct Daemon {
 }
 
 impl Daemon {
-    fn new(paths: &Paths, program: PathBuf, events: SyncSender<Event>) -> Self {
+    fn new(paths: &Paths, program: PathBuf, events: SyncSender<Event>, journal: Journal) -> Self {
         let state = State {
             hosts: vec![],
             tunnels: vec![],
@@ -249,9 +266,10 @@ impl Daemon {
             masters: Masters::default(),
             links: BTreeMap::new(),
             runs: BTreeMap::new(),
+            journal: Arc::new(journal),
             local_scans: Scans::default(),
             last_number: 0,
-            tunnel_prefix: format!("t{:x}", now.map_or(0, |time| time.as_secs())),
+            tunnel_prefix: format!("t{:x}", now.map_or(0, |time| time.as_millis())),
         }
     }
 
@@ -300,6 +318,7 @@ impl Daemon {
 
     /// Sends what changed: the state first, then the replies.
     fn publish(&mut self) {
+        self.write_journal();
         self.drop_gone_hosts();
         (self.state.tunnels.iter_mut()).for_each(|tunnel| tunnel.update_needs_look());
         if self.state != self.sent {
@@ -403,6 +422,22 @@ impl Daemon {
             Event::Signal(signal) => {
                 log(&format!("ending on signal {signal}"));
                 return Some(ClosingReason::Stopping);
+            }
+            Event::ParentGone => {
+                log("the parent is gone: handing over to a new daemon");
+                if !self.program.exists() {
+                    log("there is no program to start: going on without a parent");
+                    return None;
+                }
+                // First, or the new one would find this one and end.
+                claim.remove_socket();
+                match parent::start_daemon(&self.program, &self.paths) {
+                    Ok(()) => return Some(ClosingReason::Handover),
+                    Err(e) => {
+                        log(&format!("cannot start a new daemon: {e}"));
+                        return Some(ClosingReason::Stopping);
+                    }
+                }
             }
         }
         None
@@ -515,11 +550,19 @@ impl Daemon {
         }
     }
 
-    /// The one way out. A daemon cannot adopt connections yet (plan, task 10), so the ones
-    /// that are open have to be closed here, whatever the reason.
+    /// The one way out. After a handover, the next daemon goes on with what is connected. In every
+    /// other case nothing stays open, and nothing opens again by itself.
     fn end(&mut self, claim: &Claim, events: &Receiver<Event>, reason: ClosingReason) {
         claim.remove_socket();
         let closed_by = Instant::now() + CLOSE_LIMIT;
+        if reason == ClosingReason::Handover {
+            self.write_journal();
+            let connected = self.links.values().map(|link| link.master.clone());
+            let connected: Vec<_> = connected.filter(|it| it.is_connected()).collect();
+            self.masters.leave(&connected);
+        } else if claim.holds_lock() {
+            self.journal.end();
+        }
         self.masters.begin_close();
         let clients = std::mem::take(&mut self.clients).into_values();
         let mut leaving: Vec<_> = clients.map(|client| client.outbox).collect();

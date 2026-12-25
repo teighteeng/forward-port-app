@@ -305,7 +305,8 @@ fn ports(
     pane.range = Some(words::range(first.ports + 1, end, rows.len(), left_out));
     if let Some(selected) = selected {
         let port = rows[selected].1;
-        pane.footer = words::port(port, lists::reached_instead(&host.scan, port));
+        let has_tunnel = !lists::forwards_of(state, host, port).is_empty();
+        pane.footer = words::port(port, lists::reached_instead(&host.scan, port), has_tunnel);
     }
     pane.rows = (rows[first.ports..end].iter().enumerate())
         .map(|(number, (_, port))| {

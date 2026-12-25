@@ -150,17 +150,7 @@ impl Daemon {
         let hidden = &self.directory.file.hidden;
         let mut host = |name: &String, source| {
             let id = HostId(name.clone());
-            let mut host = old.remove(&id).unwrap_or_else(|| Host {
-                id,
-                name: Label::new(name),
-                source,
-                hidden: false,
-                target: None,
-                reach: Reach::NotChecked,
-                connection: Connection::NotConnected,
-                touch_key: None,
-                scan: Scan::NotScanned,
-            });
+            let mut host = old.remove(&id).unwrap_or_else(|| new_host(name));
             (host.source, host.hidden) = (source, hidden.contains(name));
             host
         };
@@ -182,6 +172,13 @@ impl Daemon {
                     (host.target, host.reach) = (None, Reach::NotChecked);
                 }
             }
+        }
+    }
+
+    /// A tunnel from an earlier daemon can have a host that has left the config meanwhile.
+    pub fn ensure_host(&mut self, id: &HostId) {
+        if !self.knows(id) {
+            self.state.hosts.push(new_host(&id.0));
         }
     }
 
@@ -536,6 +533,20 @@ impl Daemon {
         })?;
         self.read_hosts();
         Ok(())
+    }
+}
+
+fn new_host(name: &str) -> Host {
+    Host {
+        id: HostId(name.to_string()),
+        name: Label::new(name),
+        source: HostSource::SshConfig,
+        hidden: false,
+        target: None,
+        reach: Reach::NotChecked,
+        connection: Connection::NotConnected,
+        touch_key: None,
+        scan: Scan::NotScanned,
     }
 }
 

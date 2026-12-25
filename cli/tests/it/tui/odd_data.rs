@@ -151,6 +151,32 @@ fn long_and_wide_names_stay_in_their_column() {
     }
 }
 
+/// A program of another user has no name, so nobody knows whether it is still the same one.
+#[test]
+fn a_program_without_a_name_is_not_called_another_one() {
+    let mut state = fixture("state-program-changed");
+    let tunnel = &mut state.tunnels[0];
+    (tunnel.program, tunnel.program_before) = (None, None);
+    let (local, port) = (tunnel.local_port, tunnel.server_port);
+    let mut screen = Screen::new(state);
+    // Only the pane on the right.
+    let pane = |line: String| line.chars().skip(29).take(48).collect::<String>();
+    let lines: Vec<_> = screen
+        .keys("enter tab")
+        .lines()
+        .into_iter()
+        .map(pane)
+        .collect();
+    let text = lines.join(" ");
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let expected = format!(
+        "Forward Port cannot see whether port {local} on this machine still belongs to the same \
+         program. Port {port} was open to anyone, so Forward Port closed it until you choose."
+    );
+    assert!(text.contains(&expected), "{text}");
+    assert!(!text.contains("Another program"), "{text}");
+}
+
 /// Text from outside must not move the cursor or change colours.
 #[test]
 fn control_characters_do_not_reach_the_terminal() {

@@ -110,7 +110,7 @@ pub fn connect(paths: &Paths, client: ClientKind, start_one: Start) -> Result<Co
 /// The daemon detaches itself from the terminal. The receiver gets its end, with what it
 /// wrote before it was ready.
 fn start(paths: &Paths) -> io::Result<Receiver<io::Result<Output>>> {
-    let mut command = Command::new(std::env::current_exe()?);
+    let mut command = Command::new(crate::program()?);
     command.arg("--state-dir").arg(&paths.state_dir);
     if let Some(config) = &paths.ssh_config {
         command.arg("--ssh-config").arg(config);

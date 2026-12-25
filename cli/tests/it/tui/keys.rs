@@ -1,11 +1,13 @@
 //! What a key does, and that it does it to the row the user saw.
 
-use app::proto::state::{Connection, Scan, TunnelStatus};
-use app::proto::{Action, HostId, TunnelId};
+use app::proto::state::{Connection, Direction, ListeningPort, Scan, TunnelStatus};
+use app::proto::{Action, HostId, Label, State, TunnelId};
 use app::tui::app::{Command, Effect, Pane};
 use app::tui::keyboard;
+use app::tui::lists;
 use app::tui::view::HostLine;
 use app::tui::view::{Body, DetailBody};
+use app::tui::words;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use super::{Screen, fixture};
@@ -168,6 +170,43 @@ fn a_tunnel_stops_from_both_lists() {
         &from_tunnel[..],
         [Effect::Send(Action::Stop { .. })]
     ));
+}
+
+/// It is older than the program that ssh reaches now.
+#[test]
+fn a_tunnel_to_a_program_that_ssh_does_not_reach_any_more_stays_at_its_row() {
+    let mut state = fixture("state-same-port-twice");
+    let port_id = |state: &State, program: &str| {
+        let host = state
+            .hosts
+            .iter()
+            .find(|h| h.id == HostId::from("h2"))
+            .unwrap();
+        let rows = lists::ports(&host.scan, "");
+        let row = |(_, row): &&(_, &ListeningPort)| row.program == Some(program.into());
+        let row = rows.iter().find(row).unwrap().1.clone();
+        (host.clone(), row)
+    };
+    let (pine, node) = port_id(&state, "node");
+    let (_, java) = port_id(&state, "java");
+    assert!(node.not_reached && !java.not_reached);
+    let mut tunnel = (fixture("state-main").tunnels.into_iter())
+        .find(|tunnel| tunnel.direction == Direction::Forward)
+        .unwrap();
+    (tunnel.host_id, tunnel.server_port) = (pine.id.clone(), 8080);
+    tunnel.status = TunnelStatus::Open;
+    for (program, at_node) in [(Some("node"), true), (Some("java"), false), (None, false)] {
+        tunnel.program = program.map(Label::from);
+        state.tunnels = vec![tunnel.clone()];
+        let has_it = |row| !lists::forwards_of(&state, &pine, row).is_empty();
+        assert_eq!(
+            (has_it(&node), has_it(&java)),
+            (at_node, !at_node),
+            "{program:?}"
+        );
+        let footer = words::port(&node, Some(&java), has_it(&node));
+        assert_eq!(footer.starts_with("ssh reaches java"), !at_node, "{footer}");
+    }
 }
 
 #[test]

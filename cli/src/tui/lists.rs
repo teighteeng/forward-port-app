@@ -170,15 +170,31 @@ pub fn reached_instead<'a>(scan: &'a Scan, port: &ListeningPort) -> Option<&'a L
     others.find(|row| port.not_reached && !row.not_reached)
 }
 
-/// The running tunnels that lead to this row.
+/// The running tunnels that lead to this row. A new one never leads to a row that is not reached,
+/// but one from before the other program came still does: its program tells.
 pub fn forwards_of<'a>(state: &'a State, host: &Host, port: &ListeningPort) -> Vec<&'a Tunnel> {
-    if port.not_reached {
-        return vec![];
-    }
+    let is_behind = |tunnel: &Tunnel, row: &ListeningPort| {
+        tunnel.program.is_some() && row.program == tunnel.program
+    };
+    let same_port: Vec<_> = match &host.scan {
+        Scan::Done { ports, .. } => ports.iter().filter(|row| row.port == port.port).collect(),
+        _ => vec![],
+    };
+    // Of two rows with the right program, or of none, the one that ssh reaches.
+    let leads_here = |tunnel: &Tunnel| {
+        let mut others = same_port
+            .iter()
+            .filter(|row| row.not_reached != port.not_reached);
+        match port.not_reached {
+            true => is_behind(tunnel, port) && !others.any(|row| is_behind(tunnel, row)),
+            false => is_behind(tunnel, port) || !others.any(|row| is_behind(tunnel, row)),
+        }
+    };
     let mut tunnels = tunnels(state, &host.id);
     tunnels.retain(|tunnel| {
         tunnel.direction == Direction::Forward
             && tunnel.server_port == port.port
+            && leads_here(tunnel)
             && !matches!(
                 tunnel.status,
                 TunnelStatus::Refused { .. } | TunnelStatus::Stopped | TunnelStatus::NotRunning

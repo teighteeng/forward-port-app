@@ -230,9 +230,13 @@ fn a_lost_daemon_is_started_again_and_an_ended_one_is_not() {
     let first = home.daemons()[0];
     signal(first, "-KILL");
     pty.wait_for("started again");
-    let second = home.daemons();
-    assert!(second.len() == 1 && second[0] != first);
-
+    // The parent of the first one and the screen both start one, and one of them ends again.
+    let mut second = vec![];
+    wait_until("there is one", || {
+        second = home.daemons();
+        second.len() == 1 && home.parents().len() == 1
+    });
+    assert_ne!(second[0], first);
     signal(second[0], "-TERM");
     pty.wait_for("r start again");
     assert!(!pty.text().contains("> one"), "{}", pty.text());

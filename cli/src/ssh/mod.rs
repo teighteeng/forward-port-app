@@ -5,6 +5,7 @@ pub mod changed;
 pub mod environment;
 pub mod hosts;
 pub mod master;
+pub mod processes;
 pub mod question;
 pub mod reach;
 pub mod run;

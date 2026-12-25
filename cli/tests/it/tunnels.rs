@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::{BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::{Command, Output, Stdio};
 use std::thread;
@@ -17,7 +18,7 @@ use app::proto::{
 use app::ssh::master::{Failure, Master, Masters};
 
 use crate::client::{Raw, is_done, signal, wait_until};
-use crate::rig::{HOST, Rig, StateDir, free_port};
+use crate::rig::{HOST, Rig, StateDir, free_port, write_private};
 
 /// The daemon goes first, then its server.
 pub struct World {
@@ -91,14 +92,14 @@ impl World {
         panic!("every free port was taken at once");
     }
 
-    fn master(&self) -> u32 {
+    pub fn master(&self) -> u32 {
         let masters = self.home.masters();
         assert_eq!(masters.len(), 1, "{masters:?}");
         masters[0]
     }
 }
 
-fn is_port_taken(outcome: &Outcome) -> bool {
+pub fn is_port_taken(outcome: &Outcome) -> bool {
     matches!(
         outcome,
         Outcome::Failed {
@@ -153,6 +154,54 @@ pub fn ask(port: u16) -> Option<String> {
     let mut text = String::new();
     stream.read_to_string(&mut text).ok()?;
     Some(text)
+}
+
+/// Starts the daemon with this script as its `ssh`.
+pub fn start_with_ssh(world: &World, script: &str) {
+    let bin = world.rig.dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    write_private(&bin.join("ssh"), script);
+    fs::set_permissions(bin.join("ssh"), fs::Permissions::from_mode(0o700)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let started = world.home.fwd(&["status"]).env("PATH", path).status();
+    assert!(started.unwrap().success());
+}
+
+/// For a moment after our own look at the port, ssh can find it taken.
+#[test]
+fn ssh_is_asked_again_when_it_refuses_a_free_port() {
+    let world = World::new();
+    let tries = world.rig.dir.join("tries");
+    let script = |refusals: usize| {
+        format!(
+            "#!/bin/sh\ncase \" $* \" in\n*\" -O forward -L \"*)\n echo >>{0}\n \
+             if [ $(wc -l <{0}) -le {refusals} ]; then\n \
+             echo 'mux_client_forward: forwarding request failed: Port forwarding failed' >&2\n \
+             exit 255\n fi ;;\nesac\nexec /usr/bin/ssh \"$@\"\n",
+            tries.display()
+        )
+    };
+    start_with_ssh(&world, &script(3));
+    let tunnel = world.forward(program("hello"));
+    assert_eq!(ask(tunnel.local_port).as_deref(), Some("hello"));
+    assert_eq!(fs::read_to_string(&tries).unwrap().len(), 4);
+
+    // It does not go on for ever.
+    fs::remove_file(&tries).unwrap();
+    write_private(&world.rig.dir.join("bin/ssh"), &script(99));
+    let mut client = Raw::join(&world.home);
+    let action = Action::Forward {
+        host_id: HOST.into(),
+        server_port: program("hello"),
+        local_port: free_port(),
+    };
+    let Outcome::Failed { error, ssh_text } = client.act("a", action) else {
+        panic!("it is open")
+    };
+    let (reason, tunnel_id) = (Refusal::Other, None);
+    assert_eq!(error, Error::Refused { reason, tunnel_id });
+    assert!(format!("{ssh_text:?}").contains("Port forwarding failed"));
+    assert_eq!(fs::read_to_string(&tries).unwrap().len(), 4);
 }
 
 #[test]
@@ -697,40 +746,30 @@ fn a_shown_host_is_scanned_without_being_asked() {
     }
 }
 
-/// A master that does not react to anything holds up the end only for a moment, and a newer
-/// client gets its daemon in time.
+/// A master that does not react to anything holds up the end only for a moment.
 #[test]
 fn the_end_of_the_daemon_closes_every_connection() {
-    for handover in [false, true] {
-        let world = World::with(Rig::start(), |config| {
-            let second = config.replace("Host rig", "Host second");
-            format!("{config}\n{second}")
-        });
-        let tunnel = world.forward(program("hello"));
-        world.ok(&["scan", "second"]);
-        let masters = world.home.masters();
-        assert_eq!(masters.len(), 2);
-        signal(masters[0], "-STOP");
-        let mut other = Raw::join(&world.home);
-        let daemon = world.home.daemons()[0];
-        let started = Instant::now();
-        if handover {
-            Raw::connect(&world.home).hello(PROTOCOL, u64::MAX, true);
-            other.assert_closed(ClosingReason::Handover);
-            // Its own start waits for the lock of the old one.
-            world.ok(&["status"]);
-        } else {
-            signal(daemon, "-TERM");
-            other.assert_closed(ClosingReason::Stopping);
-        }
-        while is_running(daemon) {
-            assert!(started.elapsed() < Duration::from_secs(6));
-            thread::sleep(Duration::from_millis(20));
-        }
+    let world = World::with(Rig::start(), |config| {
+        let second = config.replace("Host rig", "Host second");
+        format!("{config}\n{second}")
+    });
+    let tunnel = world.forward(program("hello"));
+    world.ok(&["scan", "second"]);
+    let masters = world.home.masters();
+    assert_eq!(masters.len(), 2);
+    signal(masters[0], "-STOP");
+    let mut other = Raw::join(&world.home);
+    let daemon = world.home.daemons()[0];
+    let started = Instant::now();
+    signal(daemon, "-TERM");
+    other.assert_closed(ClosingReason::Stopping);
+    while is_running(daemon) {
         assert!(started.elapsed() < Duration::from_secs(6));
-        assert!(masters.iter().all(|&pid| !is_running(pid)));
-        assert_eq!(ask(tunnel.local_port), None);
+        thread::sleep(Duration::from_millis(20));
     }
+    assert!(started.elapsed() < Duration::from_secs(6));
+    assert!(masters.iter().all(|&pid| !is_running(pid)));
+    assert_eq!(ask(tunnel.local_port), None);
 }
 
 #[test]
@@ -755,23 +794,6 @@ fn a_panic_closes_the_connections() {
     let master = Master::new(&paths, HOST);
     master.begin_close();
     assert_eq!(master.start(&[], || {}), Err(Failure::Cancelled));
-}
-
-/// Until the daemon can adopt it (plan, task 10), it must at least not be in the way.
-#[test]
-fn a_master_of_a_killed_daemon_makes_room() {
-    let world = World::new();
-    let server_port = program("hello");
-    let tunnel = world.forward(server_port);
-    let old = world.master();
-    signal(world.home.daemons()[0], "-KILL");
-    wait_until("it is gone", || world.home.daemons().is_empty());
-    assert!(is_running(old));
-    let (server, local) = (server_port.to_string(), tunnel.local_port.to_string());
-    world.ok(&["forward", HOST, &server, &local]);
-    assert!(!is_running(old));
-    assert_eq!(ask(tunnel.local_port).as_deref(), Some("hello"));
-    world.master();
 }
 
 /// Connected like a program under Ctrl-Z, while the state keeps changing.

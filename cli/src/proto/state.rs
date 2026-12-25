@@ -256,9 +256,10 @@ pub struct ListeningPort {
     pub usually: Option<Label>,
     /// Belongs to the operating system: hidden until the user asks for it.
     pub system: bool,
-    /// Another program has the same port on an address that ssh prefers, so a tunnel to this
-    /// port leads to that one and never here. That one can be missing in the list, when it is a
-    /// tunnel of ours. Left out when it is reached.
+    /// Another program has the same port on an address that ssh prefers, so a new tunnel to this
+    /// port leads to that one and never here. One that was open before that one came can still
+    /// lead here: [`Tunnel::program`] is then the program of this row. That one can be missing in
+    /// the list, when it is a tunnel of ours. Left out when it is reached.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_reached: bool,
 }
@@ -377,7 +378,7 @@ pub enum ClosedReason {
     /// The check was fine, but the real port was open to anyone. It was closed at once.
     OpenedToAnyone,
     /// Another program took the local port of a tunnel open to anyone, see `program` and
-    /// `program_before`.
+    /// `program_before`. When both are missing, nobody can tell whether it is another one.
     ProgramChanged,
 }
 
@@ -429,6 +430,11 @@ pub enum PortUser {
 }
 
 impl Tunnel {
+    /// Whether nobody can tell which program it was or is.
+    pub fn has_no_names(&self) -> bool {
+        self.program.is_none() && self.program_before.is_none()
+    }
+
     /// The one place that decides what counts as a problem. The daemon calls it before it
     /// sends a tunnel, so that every client sorts and marks the same ones.
     pub fn update_needs_look(&mut self) {

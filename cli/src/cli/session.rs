@@ -6,7 +6,7 @@ use crate::paths::Paths;
 use crate::proto::action::Action;
 use crate::proto::reply::Error;
 use crate::proto::state::{
-    CannotTell, ClosedReason, ConnectFailure, Host, PortUser, Refusal, Scan, State,
+    CannotTell, ClosedReason, ConnectFailure, Host, PortUser, Refusal, Scan, State, Tunnel,
 };
 use crate::proto::{ClientKind, DaemonMessage, ForeignText, HostId, Outcome, TunnelId};
 
@@ -81,7 +81,11 @@ impl Session {
             }
             Error::NotConnected { reason } => not_connected(*reason).to_string(),
             Error::Refused { reason, .. } => self.refused(reason),
-            Error::Closed { reason, .. } => closed(reason),
+            Error::Closed { reason, tunnel_id } => {
+                let mut tunnels = self.state.tunnels.iter();
+                let tunnel = tunnels.find(|tunnel| Some(&tunnel.id) == tunnel_id.as_ref());
+                closed(reason, tunnel)
+            }
             Error::LoginElsewhere { client, .. } => {
                 let place = match client {
                     ClientKind::Tui => "the terminal screen",
@@ -149,7 +153,7 @@ fn next(connection: &mut client::Connection) -> Result<DaemonMessage, String> {
 }
 
 /// There is no question on the command line, so it ends here.
-fn closed(reason: &ClosedReason) -> String {
+fn closed(reason: &ClosedReason, tunnel: Option<&Tunnel>) -> String {
     let what = match reason {
         ClosedReason::WouldOpenToAnyone => {
             "the server would open the port to anyone who can reach it, so nothing was opened"
@@ -165,6 +169,10 @@ fn closed(reason: &ClosedReason) -> String {
         } => "the scan cannot tell who could connect, so the port is closed",
         ClosedReason::OpenedToAnyone => {
             "the server opened the port to anyone for a moment, so it was closed at once"
+        }
+        ClosedReason::ProgramChanged if tunnel.is_some_and(Tunnel::has_no_names) => {
+            "nobody can tell which program has the local port now, so the port of the server is \
+             closed"
         }
         ClosedReason::ProgramChanged => {
             "another program has the local port now, so the port of the server is closed"
@@ -213,4 +221,30 @@ fn update_needed(daemon_is_older: bool) -> String {
         )
     };
     format!("Update needed: {older}. {what_to_do}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_known_program_is_called_another_one() {
+        let tunnel = |names: &str| -> Tunnel {
+            let text = format!(
+                r#"{{"id":"t1","host_id":"h1","direction":{{"type":"forward"}},"local_port":1,
+                "server_port":2,"status":{{"type":"open"}},"answering":"yes",{names}"saved":false,
+                "auto_reconnect":false,"start_at_login":false,"needs_look":false}}"#
+            );
+            serde_json::from_str(&text).unwrap()
+        };
+        let text = |names| closed(&ClosedReason::ProgramChanged, Some(&tunnel(names)));
+        let another = "another program has the local port now";
+        assert!(closed(&ClosedReason::ProgramChanged, None).starts_with(another));
+        for names in [r#""program":"a","#, r#""program_before":"a","#] {
+            assert!(text(names).starts_with(another));
+        }
+        let unknown = "nobody can tell which program has the local port now, so the port of the \
+                       server is closed. To open it";
+        assert!(text("").starts_with(unknown));
+    }
 }

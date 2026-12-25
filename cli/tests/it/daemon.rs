@@ -88,10 +88,31 @@ fn the_daemon_leaves_the_session_of_its_starter() {
 fn a_killed_daemon_is_replaced() {
     let home = StateDir::new();
     let pid = start(&home);
-    signal(pid, "-KILL");
-    wait_until("it is gone", || home.daemons().is_empty());
+    home.kill_daemon_and_parent();
     assert!(home.paths().socket().exists(), "nobody removed the old one");
-    assert_ne!(start(&home), pid);
+    let second = start(&home);
+    assert_ne!(second, pid);
+    // With its parent there, nobody has to ask for it.
+    let parent = home.parents();
+    signal(second, "-KILL");
+    wait_until("there is another one", || {
+        let daemons = home.daemons();
+        daemons.len() == 1 && daemons[0] != second
+    });
+    wait_until("it answers", || status(&home).status.success());
+    assert_eq!(home.parents(), parent);
+    // Told to end, it stays away.
+    signal(home.daemons()[0], "-TERM");
+    wait_until("both are gone", || {
+        home.daemons().is_empty() && home.parents().is_empty()
+    });
+    // And the same through the parent.
+    start(&home);
+    signal(home.parents()[0], "-TERM");
+    wait_until("both are gone", || {
+        home.daemons().is_empty() && home.parents().is_empty()
+    });
+    assert!(!home.paths().socket().exists());
 }
 
 #[test]
@@ -440,11 +461,23 @@ fn a_daemon_that_ends_while_starting_leads_to_its_log() {
     lock.lock().unwrap();
     let client = home.fwd(&["status"]).stderr(Stdio::piped()).spawn();
     wait_until("it starts", || !home.daemons().is_empty());
-    signal(home.daemons()[0], "-KILL");
+    // It is tried again, but not for ever.
+    let mut killed = Vec::new();
+    while killed.len() < 3 {
+        let new = home.daemons().into_iter().find(|pid| !killed.contains(pid));
+        match new {
+            Some(pid) => {
+                signal(pid, "-KILL");
+                killed.push(pid);
+            }
+            None => thread::sleep(Duration::from_millis(10)),
+        }
+    }
     let output = client.unwrap().wait_with_output().unwrap();
+    assert!(home.daemons().is_empty() && home.parents().is_empty());
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("signal: 9"), "{stderr}");
+    assert!(stderr.contains("exit status: 1"), "{stderr}");
     assert!(stderr.contains("daemon.log"), "{stderr}");
 }
 

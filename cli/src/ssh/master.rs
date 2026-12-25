@@ -13,6 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::Askpass;
+use super::processes::{self, Folder};
 use super::run::{Output, RunError, run};
 use super::way::{self, Leg, Way};
 use crate::paths::Paths;
@@ -28,6 +29,14 @@ const CONTROL_LIMIT: Duration = Duration::from_secs(5);
 
 /// For an answer that the server gives, as for a port that it has to open.
 const SERVER_LIMIT: Duration = Duration::from_secs(10);
+
+/// For a master of an earlier daemon to say that it is there.
+const ADOPT_LIMIT: Duration = Duration::from_secs(3);
+
+/// How often one that was adopted is looked at: whether it is there, and whether it is still the
+/// same program.
+const LOOK_EVERY: Duration = Duration::from_millis(100);
+const LOOK_CLOSELY_EVERY: Duration = Duration::from_secs(2);
 
 /// For a jump host to show its key.
 const GREETING_LIMIT: Duration = Duration::from_secs(10);
@@ -77,6 +86,8 @@ impl Failure {
 pub struct Master {
     paths: Paths,
     host: String,
+    /// The name of its socket.
+    id: String,
     /// Else it fails where it would ask.
     askpass: Option<Askpass>,
     socket: PathBuf,
@@ -104,6 +115,9 @@ enum Phase {
     /// Making room for the socket. Nobody else may use its path until this is over.
     Preparing,
     Running(Child),
+    /// The daemon before this one has started it, so the system does not tell when it ends, and
+    /// its number can belong to another process then.
+    Adopted(u32),
     Ended,
 }
 
@@ -124,8 +138,9 @@ impl Master {
             paths: paths.clone(),
             host: host.to_string(),
             askpass,
-            socket: paths.state_dir.join("s").join(&id),
+            socket: paths.sockets().join(&id),
             log: paths.state_dir.join("log").join(format!("ssh-{id}.log")),
+            id,
             process: Mutex::new(Process {
                 phase: Phase::NotStarted,
                 ready: false,
@@ -142,7 +157,84 @@ impl Master {
     pub fn pid(&self) -> Option<u32> {
         match &self.lock().phase {
             Phase::Running(child) => Some(child.id()),
+            Phase::Adopted(pid) => Some(*pid),
             _ => None,
+        }
+    }
+
+    /// The master that an earlier daemon has started for this host, when `rows` say that the
+    /// process is it and it answers. Everything in its group stays as it is, and so does its log.
+    pub fn adopt(
+        paths: &Paths,
+        host: &str,
+        pid: u32,
+        rows: &[processes::Row],
+    ) -> Option<Arc<Self>> {
+        let master = Self::make(paths, host, None);
+        if !Folder::new(&paths.state_dir).is_master(rows, pid, &master.id) {
+            return None;
+        }
+        {
+            let mut process = master.lock();
+            process.phase = Phase::Adopted(pid);
+            process.ready = true;
+        }
+        let command = master.control_command(&["-O", "check"]);
+        let output = master.call(command, b"", ADOPT_LIMIT).ok()?;
+        // The socket can belong to another one.
+        let says = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success() && says.contains(&format!("(pid={pid})"))).then_some(master)
+    }
+
+    /// The name of its socket.
+    pub fn socket_name(&self) -> &str {
+        &self.id
+    }
+
+    /// The login has worked, and nothing has ended it since.
+    pub fn is_connected(&self) -> bool {
+        let process = self.lock();
+        let runs = matches!(process.phase, Phase::Running(_) | Phase::Adopted(_));
+        runs && process.ready && !process.closing && !process.died
+    }
+
+    /// `on_drop` as in [`Master::start`]. Until this, nobody notices the end of an adopted one.
+    pub fn watch_adopted(
+        self: &Arc<Self>,
+        on_drop: impl FnOnce() + Send + 'static,
+    ) -> io::Result<()> {
+        let master = self.clone();
+        thread::Builder::new().spawn(move || {
+            master.wait_for_adopted();
+            master.has_ended(on_drop);
+        })?;
+        Ok(())
+    }
+
+    /// For an adopted one that nobody can watch.
+    pub fn give_up(&self) {
+        self.kill();
+        self.reap();
+    }
+
+    fn wait_for_adopted(&self) {
+        let folder = Folder::new(&self.paths.state_dir);
+        let mut looked = Instant::now();
+        let mut process = self.lock();
+        while let Phase::Adopted(pid) = process.phase {
+            drop(process);
+            if !processes::exists(pid) {
+                return;
+            }
+            if looked.elapsed() >= LOOK_CLOSELY_EVERY {
+                looked = Instant::now();
+                let rows = processes::list();
+                if rows.is_some_and(|rows| !folder.is_master(&rows, pid, &self.id)) {
+                    return;
+                }
+            }
+            let waited = self.changed.wait_timeout(self.lock(), LOOK_EVERY);
+            process = waited.unwrap_or_else(PoisonError::into_inner).0;
         }
     }
 
@@ -313,6 +405,10 @@ impl Master {
     /// belong to another process yet.
     fn watch(&self, pid: u32, on_drop: impl FnOnce()) {
         wait_without_reaping(pid);
+        self.has_ended(on_drop);
+    }
+
+    fn has_ended(&self, on_drop: impl FnOnce()) {
         {
             // Before the rest is killed: the end of a helper makes the daemon close the login,
             // which must not count as the reason then.
@@ -341,25 +437,33 @@ impl Master {
     }
 
     /// To the process and what it started.
-    fn signal(&self, signal: i32) {
-        if let Phase::Running(child) = &self.lock().phase {
-            // SAFETY: touches no memory. The process is not reaped, so the group is its own.
-            unsafe { libc::kill(-(child.id() as i32), signal) };
-        }
+    fn signal(&self, signals: &[i32]) {
+        let adopted = match &self.lock().phase {
+            Phase::Running(child) => {
+                for &signal in signals {
+                    // SAFETY: touches no memory. The process is not reaped, so the group is its
+                    // own.
+                    unsafe { libc::kill(-(child.id() as i32), signal) };
+                }
+                return;
+            }
+            Phase::Adopted(pid) => *pid,
+            _ => return,
+        };
+        Folder::new(&self.paths.state_dir).signal(adopted, &self.id, signals);
     }
 
     /// During a login, an ssh that loses its question sends an empty password, up to three
     /// times, and servers block an address for that. So none of them may run on when the first
     /// one, or a helper, is gone: they are all stopped before they are all killed.
     fn kill(&self) {
-        self.signal(libc::SIGSTOP);
-        self.signal(libc::SIGKILL);
+        self.signal(&[libc::SIGSTOP, libc::SIGKILL]);
     }
 
     fn end_group(&self) {
         let ready = self.lock().ready;
         match ready {
-            true => self.signal(libc::SIGTERM),
+            true => self.signal(&[libc::SIGTERM]),
             false => self.kill(),
         }
     }
@@ -371,7 +475,7 @@ impl Master {
         match process.phase {
             Phase::Ended => return,
             Phase::NotStarted => process.phase = Phase::Ended,
-            Phase::Preparing | Phase::Running(_) => {}
+            Phase::Preparing | Phase::Running(_) | Phase::Adopted(_) => {}
         }
         // Why it ended counts, not that it would have been closed.
         process.closing |= !process.died;
@@ -589,6 +693,11 @@ impl Masters {
         self.0.iter().for_each(|master| master.begin_close());
     }
 
+    /// Lets go of these, so that they outlive this daemon.
+    pub fn leave(&mut self, kept: &[Arc<Master>]) {
+        (self.0).retain(|master| !kept.iter().any(|kept| Arc::ptr_eq(kept, master)));
+    }
+
     pub fn close(&mut self, limit: Duration) {
         close_all(&std::mem::take(&mut self.0), limit);
     }
@@ -600,7 +709,8 @@ impl Drop for Masters {
     }
 }
 
-fn wait_without_reaping(pid: u32) {
+/// Returns when a child of this process has ended.
+pub fn wait_without_reaping(pid: u32) {
     loop {
         // SAFETY: an all-zero `siginfo_t` is valid, and the call only writes into it.
         let result = unsafe {

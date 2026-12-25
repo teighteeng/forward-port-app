@@ -98,6 +98,9 @@ pub fn line(session: &Session, tunnel: &Tunnel) -> String {
             ClosedReason::WouldOpenToAnyone => "closed, the server would open it to anyone",
             ClosedReason::CannotTell { .. } => "closed, nobody can tell who could connect",
             ClosedReason::OpenedToAnyone => "closed, the server had opened it to anyone",
+            ClosedReason::ProgramChanged if tunnel.has_no_names() => {
+                "closed, cannot tell which program has the local port"
+            }
             ClosedReason::ProgramChanged => "closed, another program has the local port",
         },
         TunnelStatus::Refused { .. } => "could not open",

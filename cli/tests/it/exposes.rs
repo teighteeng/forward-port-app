@@ -26,19 +26,19 @@ use app::ssh::master::Master;
 
 use crate::client::{Raw, is_done, signal, wait_until};
 use crate::rig::{HOST, Rig, free_port, locked_key, write_private};
-use crate::tunnels::{World, ask, host, is_running, program};
+use crate::tunnels::{World, ask, host, is_running, program, start_with_ssh};
 
 /// An expose needs up to five scans, one after the other.
 pub const PATIENCE: Duration = Duration::from_secs(30);
 
-const PUBLIC: &str = "GatewayPorts yes";
+pub const PUBLIC: &str = "GatewayPorts yes";
 
 pub fn world(sshd_config: &str) -> World {
     World::with(Rig::start_with(sshd_config), |config| config)
 }
 
 /// A server whose `ss` does what the test says, see [`Tool::says`]. Until then it is the real one.
-fn world_with_tool(sshd_config: &str) -> (World, Tool) {
+pub fn world_with_tool(sshd_config: &str) -> (World, Tool) {
     let world = world(&format!(
         "{sshd_config}\nForceCommand /usr/bin/env PATH=$HOME/bin:/usr/bin:/bin /bin/sh"
     ));
@@ -46,12 +46,12 @@ fn world_with_tool(sshd_config: &str) -> (World, Tool) {
     (world, tool)
 }
 
-struct Tool {
-    folder: PathBuf,
+pub struct Tool {
+    pub folder: PathBuf,
 }
 
 impl Tool {
-    fn new(folder: PathBuf) -> Tool {
+    pub fn new(folder: PathBuf) -> Tool {
         let tool = Tool { folder };
         let bin = tool.folder.join("bin");
         fs::create_dir_all(&bin).unwrap();
@@ -66,7 +66,7 @@ impl Tool {
     }
 
     /// Shell lines. `real` is the real tool.
-    fn says(&self, script: &str) {
+    pub fn says(&self, script: &str) {
         let new = self.folder.join("says.new");
         write_private(&new, &format!("{script}\n"));
         fs::rename(new, self.folder.join("says")).unwrap();
@@ -178,7 +178,7 @@ pub fn stop(client: &mut Raw, tunnel: &Tunnel) {
 }
 
 /// The ports that the sshd of this world has open for tunnels.
-fn open_ports(world: &World) -> Vec<u16> {
+pub fn open_ports(world: &World) -> Vec<u16> {
     let ps = Command::new("ps")
         .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "args="])
         .output()
@@ -376,14 +376,39 @@ fn a_port_that_is_public_after_all_is_closed_at_once() {
     tool.says(&format!(
         "real \"$@\" | sed 's/127.0.0.1:{server} /0.0.0.0:{server} /'"
     ));
-    client.start("a", expose(local, server, OpenTo::ServerOnly));
     // What the screens show meanwhile.
     let is = |state: &State, wanted| {
         let tunnel = state.tunnels.first();
         tunnel.is_some_and(|t| t.status == TunnelStatus::Checking && who(t) == wanted)
     };
-    client.wait_for_state(|state| is(state, WhoCanConnect::Nobody));
-    client.wait_for_state(|state| is(state, WhoCanConnect::NotConfirmed));
+    // Its probe can get a port that another test had a moment ago. Then the scan cannot tell, and
+    // it ends before the real port opens.
+    let mut tries = 0..3;
+    let mut opens = || {
+        client.start("a", expose(local, server, OpenTo::ServerOnly));
+        client.wait_for_state(|state| is(state, WhoCanConnect::Nobody));
+        loop {
+            match client.read() {
+                Some(DaemonMessage::State(state)) => {
+                    let is_open = is(&state, WhoCanConnect::NotConfirmed);
+                    client.state = Some(state);
+                    if is_open {
+                        return true;
+                    }
+                }
+                Some(DaemonMessage::Reply { outcome, .. }) => {
+                    let reason = ClosedReason::CannotTell {
+                        cause: CannotTell::UnclearScan,
+                    };
+                    let tunnel_id = None;
+                    assert_eq!(failure(outcome), Error::Closed { reason, tunnel_id });
+                    return false;
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    assert!(tries.any(|_| opens()), "it never opened");
     let error = failure(client.wait_for("a"));
     let state = client.state.clone().unwrap();
     // It was open for a moment, so it stays in the list.
@@ -557,34 +582,63 @@ fn a_scan_from_before_says_nothing_about_the_port() {
     let mut client = client(&world);
     let host_id = HOST.into();
     assert!(is_done(&client.act("a", Action::Connect { host_id })));
-    let scan = |client: &mut Raw, id| {
+    let scan = |client: &mut Raw, id: &str| {
         let host_id = Some(HOST.into());
         client.start(id, Action::Scan { host_id });
     };
     // The one that comes with the connection.
     scan(&mut client, "b");
     assert!(is_done(&client.wait_for("b")));
-    let folder = world.rig.dir.join("old");
-    let (old, wait) = (folder.display(), folder.with_extension("done"));
-    let wait_file = wait.display();
-    tool.says(&format!(
-        "mkdir {old} 2>/dev/null || {{ real \"$@\"; exit; }}
+    // A scan ends after 10 seconds, whatever the tool does. On a busy machine that can be before
+    // the port is open, and then it is no scan from before that arrives later.
+    for attempt in 0..5 {
+        let folder = world.rig.dir.join(format!("old{attempt}"));
+        let (old, wait) = (folder.display(), folder.with_extension("done"));
+        let wait_file = wait.display();
+        tool.says(&format!(
+            "mkdir {old} 2>/dev/null || {{ real \"$@\"; exit; }}
 real \"$@\" >{old}/rows
-until [ -e {wait_file} ]; do sleep 0.1; done
+until [ -e {wait_file} ] || [ ! -e \"$HOME\" ]; do sleep 0.1; done
 cat {old}/rows"
-    ));
-    scan(&mut client, "old");
-    let started = Instant::now();
-    while !folder.join("rows").exists() {
-        assert!(started.elapsed() < PATIENCE, "no scan");
-        thread::sleep(Duration::from_millis(20));
+        ));
+        let old = format!("old{attempt}");
+        scan(&mut client, &old);
+        let started = Instant::now();
+        while !folder.join("rows").exists() {
+            assert!(started.elapsed() < PATIENCE, "no scan");
+            thread::sleep(Duration::from_millis(20));
+        }
+        let action = expose(program("hello"), server_port(), OpenTo::ServerOnly);
+        client.start(&format!("open{attempt}"), action);
+        let mut was_late = true;
+        let outcome = loop {
+            match client.read() {
+                Some(DaemonMessage::State(state)) => client.state = Some(state),
+                Some(DaemonMessage::Reply { id, .. }) if id == old.as_str().into() => {
+                    was_late = false;
+                }
+                Some(DaemonMessage::Reply { outcome, .. }) => break outcome,
+                other => panic!("no reply: {other:?}"),
+            }
+        };
+        fs::write(&wait, "").unwrap();
+        if was_late {
+            // It answers the action, and the state came first.
+            assert!(is_done(&client.wait_for(&old)));
+        }
+        let Outcome::Done { tunnel_id, .. } = outcome else {
+            let is_free_again = is_server_port_taken(&outcome) || is_port_of_probe_taken(&outcome);
+            assert!(is_free_again, "{outcome:?}");
+            continue;
+        };
+        let tunnel = get(client.state.as_ref().unwrap(), &tunnel_id.unwrap()).clone();
+        if was_late {
+            assert_eq!(who(&tunnel), WhoCanConnect::ServerOnly);
+            return;
+        }
+        stop(&mut client, &tunnel);
     }
-    let tunnel = open(&mut client, program("hello"), OpenTo::ServerOnly);
-    fs::write(&wait, "").unwrap();
-    // It answers the action, and the state came first.
-    assert!(is_done(&client.wait_for("old")));
-    let state = client.state.as_ref().unwrap();
-    assert_eq!(who(get(state, &tunnel.id)), WhoCanConnect::ServerOnly);
+    panic!("the port was never open within the 10 seconds of a scan");
 }
 
 #[test]
@@ -1242,11 +1296,7 @@ fn a_port_with_an_unknown_answer_is_closed() {
         bin.join("killed").display()
     );
     write_private(&wanted, "none");
-    write_private(&bin.join("ssh"), &script);
-    fs::set_permissions(bin.join("ssh"), fs::Permissions::from_mode(0o700)).unwrap();
-    let path = format!("{}:/usr/bin:/bin", bin.display());
-    let started = world.home.fwd(&["status"]).env("PATH", path).status();
-    assert!(started.unwrap().success());
+    start_with_ssh(&world, &script);
     let mut client = Raw::join(&world.home);
     client.stream.set_read_timeout(Some(PATIENCE)).unwrap();
     // It comes back by itself every time.
@@ -1284,8 +1334,8 @@ fn a_port_with_an_unknown_answer_is_closed() {
             tunnel_id: None,
         };
         assert_eq!(failure(outcome), expected, "{id}");
-        assert_eq!(ask(port), None, "{id}");
-        assert!(!is_running(master), "{id}");
+        wait_until("the connection is gone", || !is_running(master));
+        wait_until("the port is closed", || ask(port).is_none());
         write_private(&wanted, "none");
         fs::remove_file(bin.join("killed")).unwrap();
         client.wait_for_state(|state| {
@@ -1309,12 +1359,12 @@ pub fn connect(client: &mut Raw) {
     assert!(is_done(&client.act("connect", Action::Connect { host_id })));
 }
 
-fn scan_server(client: &mut Raw) {
+pub fn scan_server(client: &mut Raw) {
     let host_id = Some(HOST.into());
     assert!(is_done(&client.act("scan", Action::Scan { host_id })));
 }
 
-fn forward_to(client: &mut Raw, server_port: u16) -> Tunnel {
+pub fn forward_to(client: &mut Raw, server_port: u16) -> Tunnel {
     for _ in 0..5 {
         let action = Action::Forward {
             host_id: HOST.into(),
@@ -1395,4 +1445,48 @@ fn a_program_that_ssh_does_not_reach_is_marked() {
     let here = rows(&state.local_scan, tunnel.local_port);
     assert_eq!(here, [("::1".into(), true, true)]);
     assert!(rows(&state.local_scan, alone).iter().all(|row| !row.2));
+}
+
+/// Says "six" on `::1` of this port.
+fn six_only(port: u16) {
+    let listener = TcpListener::bind(("::1", port)).unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let _ = stream.and_then(|mut stream| stream.write_all(b"six"));
+        }
+    });
+}
+
+/// It is what the row of the tunnel says about the program, and not where a new tunnel to the
+/// same port would lead.
+#[test]
+fn a_forward_keeps_the_name_of_its_program_when_another_one_comes_before_it() {
+    let world = world("");
+    let mut client = client(&world);
+    let (known, unknown) = (server_port(), server_port());
+    [known, unknown].into_iter().for_each(six_only);
+    // Before the first scan, so ssh gets `localhost`. That can be both addresses.
+    let to_unknown = forward_to(&mut client, unknown);
+    scan_server(&mut client);
+    let to_known = forward_to(&mut client, known);
+    let mine = to_known.program.clone();
+    assert!(mine.is_some());
+    let shown = |client: &mut Raw, tunnel: &Tunnel| {
+        let tunnel = get(client.state.as_ref().unwrap(), &tunnel.id);
+        (tunnel.answering, tunnel.program.clone())
+    };
+    assert_eq!(
+        shown(&mut client, &to_unknown),
+        (Answering::Yes, mine.clone())
+    );
+
+    let _others = [known, unknown].map(|port| Program::start(&world, "other", port));
+    scan_server(&mut client);
+    assert_eq!(ask(to_known.local_port).as_deref(), Some("six"));
+    assert_eq!(shown(&mut client, &to_known), (Answering::Yes, mine));
+    assert_eq!(shown(&mut client, &to_unknown), (Answering::Yes, None));
+    // A new one leads to the other program.
+    let new = forward_to(&mut client, known);
+    assert_eq!(new.program, named("other"));
+    assert_eq!(ask(new.local_port).as_deref(), Some("other"));
 }

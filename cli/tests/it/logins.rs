@@ -32,7 +32,7 @@ use crate::tunnels::{World, config_port, host};
 const TYPED: &str = "typed-marker-5d1c";
 
 /// Without its key, `rig` asks for a password, which is always wrong.
-fn password_world() -> World {
+pub fn password_world() -> World {
     let rig = Rig::start_with("Match all\n  PasswordAuthentication yes");
     World::with(rig, |config| {
         let config = config.replace("/client_key", "/host_key");
@@ -56,14 +56,14 @@ Host other
     })
 }
 
-fn screen(home: &StateDir, kind: ClientKind) -> Raw {
+pub fn screen(home: &StateDir, kind: ClientKind) -> Raw {
     if home.daemons().is_empty() {
         assert!(home.fwd(&["status"]).status().unwrap().success());
     }
     Raw::join_as(home, kind)
 }
 
-fn connect(name: &str) -> Action {
+pub fn connect(name: &str) -> Action {
     let host_id = name.into();
     Action::Connect { host_id }
 }
@@ -88,7 +88,7 @@ fn prompt(client: &mut Raw) -> Prompt {
     }
 }
 
-fn ask(client: &mut Raw, name: &str) -> Prompt {
+pub fn ask(client: &mut Raw, name: &str) -> Prompt {
     client.start("a1", connect(name));
     let prompt = prompt(client);
     assert_eq!(prompt.action_id, "a1".into());
@@ -127,7 +127,7 @@ fn refused() -> Error {
 }
 
 /// Every ssh of this world.
-fn login_processes(world: &World) -> Vec<String> {
+pub fn login_processes(world: &World) -> Vec<String> {
     let folder = format!("{}/", world.home.paths().state_dir.display());
     let ps = Command::new("ps")
         .args(["-A", "-o", "args="])
@@ -153,7 +153,7 @@ fn failed_passwords(world: &World) -> usize {
 
 /// No ssh is left, and none has sent a password. A wrong one takes the server far less time than
 /// this to log.
-fn assert_killed_in_silence(world: &World) {
+pub fn assert_killed_in_silence(world: &World) {
     wait_until("every ssh is gone", || login_processes(world).is_empty());
     thread::sleep(Duration::from_millis(500));
     assert_eq!(failed_passwords(world), 0);
@@ -291,7 +291,7 @@ fn a_login_that_ends_without_an_answer_sends_no_password() {
 }
 
 /// The helpers that wait for an answer: the children of an ssh of this world.
-fn helpers_of(world: &World) -> Vec<u32> {
+pub fn helpers_of(world: &World) -> Vec<u32> {
     let ps = Command::new("ps")
         .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "args="])
         .output()
@@ -625,7 +625,7 @@ fn a_question_after_the_login_gets_a_no() {
     // Asks as an ssh does that ours has started, and tells when the helper has ended.
     let proxy = folder.join("proxy");
     let script = format!(
-        "(until [ -e {0}/go ]; do sleep 0.1; done; \"$SSH_ASKPASS\" late; echo $? >{0}/said) \\\n\
+        "(until [ -e {0}/go ] || [ ! -e {0} ]; do sleep 0.1; done; \"$SSH_ASKPASS\" late; echo $? >{0}/said) \\\n\
          >/dev/null & exec /usr/sbin/sshd -i -f {0}/sshd_config\n",
         folder.display()
     );
@@ -644,8 +644,8 @@ fn a_question_after_the_login_gets_a_no() {
     assert_eq!(world.home.masters(), master);
 }
 
-/// The daemon is killed after ssh has started and before it asks. The question then comes to the
-/// next daemon, which does not know the login.
+/// The daemon is killed after ssh has started and before it asks. The next daemon ends that ssh
+/// before it can ask anybody.
 #[test]
 fn a_login_of_a_killed_daemon_sends_no_password() {
     let rig = Rig::start_with("Match all\n  PasswordAuthentication yes");
@@ -666,11 +666,12 @@ fn a_login_of_a_killed_daemon_sends_no_password() {
     client.start("a1", connect(HOST));
     let (near, _) = relay.accept().unwrap();
     let orphan = world.home.masters()[0];
-    signal(world.home.daemons()[0], "-KILL");
-    wait_until("the daemon is gone", || world.home.daemons().is_empty());
-    let next = screen(&world.home, ClientKind::Tui);
+    world.home.kill_daemon_and_parent();
     assert_eq!(world.home.masters(), [orphan]);
+    let next = screen(&world.home, ClientKind::Tui);
+    assert!(world.home.masters().is_empty());
 
+    // If it was still there, it would get as far as its question now.
     let far = std::net::TcpStream::connect(("127.0.0.1", sshd)).unwrap();
     let pipe = |mut from: std::net::TcpStream, mut to: std::net::TcpStream| {
         thread::spawn(move || {
@@ -680,10 +681,6 @@ fn a_login_of_a_killed_daemon_sends_no_password() {
     };
     pipe(near.try_clone().unwrap(), far.try_clone().unwrap());
     pipe(far, near);
-    wait_until("the next daemon got the question", || {
-        let log = fs::read_to_string(world.home.paths().daemon_log()).unwrap();
-        log.contains("a login that is not ours asked something")
-    });
     assert_killed_in_silence(&world);
     drop(next);
 }

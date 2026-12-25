@@ -56,6 +56,8 @@ enum Command {
     Screen,
     SelfCheck,
     Daemon,
+    /// Only the daemon starts it.
+    Worker,
     Status,
     Scan {
         host: String,
@@ -103,6 +105,7 @@ impl Command {
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         let command = match words[..] {
             ["daemon"] => Self::Daemon,
+            ["worker"] => Self::Worker,
             ["status"] => Self::Status,
             ["scan", host] => Self::Scan { host: host.into() },
             ["forward", host, server] => Self::Forward {
@@ -132,7 +135,7 @@ impl Command {
                 which: which.into(),
             },
             [
-                "status" | "scan" | "forward" | "expose" | "stop" | "daemon",
+                "status" | "scan" | "forward" | "expose" | "stop" | "daemon" | "worker",
                 ..,
             ] => {
                 return Err(format!("wrong number of words after {}", words[0]));
@@ -207,7 +210,12 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
             Err(message) => return wrong_usage(&message),
         },
     };
-    if json && matches!(command, Command::SelfCheck | Command::Daemon) {
+    if json
+        && matches!(
+            command,
+            Command::SelfCheck | Command::Daemon | Command::Worker
+        )
+    {
         return wrong_usage("--json needs a command that has it");
     }
     let paths = match Paths::new(ssh_config, state_dir) {
@@ -217,7 +225,8 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
     match command {
         Command::Screen => crate::tui::run(&paths),
         Command::SelfCheck => self_check::run(&paths),
-        Command::Daemon => crate::daemon::run(&paths),
+        Command::Daemon => crate::daemon::parent::run(&paths),
+        Command::Worker => crate::daemon::run(&paths),
         command => talk(&paths, command, json),
     }
 }
@@ -243,7 +252,11 @@ fn talk(paths: &Paths, command: Command, json: bool) -> ExitCode {
         } => tunnels::expose(&mut session, host, *local, *server, *open_to, json),
         Command::Stop { which } => tunnels::stop(&mut session, which, json),
         Command::StopAll => tunnels::stop_all(&mut session, json),
-        Command::Status | Command::Screen | Command::SelfCheck | Command::Daemon => {
+        Command::Status
+        | Command::Screen
+        | Command::SelfCheck
+        | Command::Daemon
+        | Command::Worker => {
             status::print(&session, json);
             Ok(())
         }

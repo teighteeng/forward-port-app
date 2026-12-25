@@ -81,16 +81,63 @@ impl Paths {
         self.state_dir.join("hosts.json")
     }
 
+    /// What is open right now, for the next daemon after a crash, see [`crate::daemon`].
+    pub fn session_file(&self) -> PathBuf {
+        self.state_dir.join("session.json")
+    }
+
+    /// One control socket for each host.
+    pub fn sockets(&self) -> PathBuf {
+        self.state_dir.join("s")
+    }
+
+    /// What a daemon left that was killed while it wrote a file. Only for the one that has the
+    /// lock: nobody else writes here.
+    pub fn delete_unfinished_files(&self) {
+        let files = fs::read_dir(&self.state_dir).into_iter().flatten();
+        for file in files.flatten() {
+            if file.file_name().to_str().is_some_and(is_unfinished) {
+                let _ = fs::remove_file(file.path());
+            }
+        }
+    }
+
     pub fn daemon_log(&self) -> PathBuf {
         self.state_dir.join("log/daemon.log")
     }
 }
 
+/// Whether [`replace`] has made it: one of our files is called like this until it is complete.
+/// Everything else in the folder can belong to the user, who may have picked one with files in it.
+fn is_unfinished(name: &str) -> bool {
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let parts: Vec<_> = name.split('.').collect();
+    let [file, pid, count] = parts[..] else {
+        return false;
+    };
+    let is_ours = ["session", "hosts", "ssh_config", LOGIN_SSH_CONFIG].contains(&file);
+    is_ours && is_number(pid) && is_number(count)
+}
+
 /// In one step, so that nobody ever reads half of it and a crash leaves the old one.
 pub fn replace_file(file: &Path, text: &[u8]) -> io::Result<()> {
+    replace(file, text, true)
+}
+
+/// The same without waiting for the disk: the new one is there after a crash of this program, but
+/// maybe not after one of the system.
+pub fn replace_file_fast(file: &Path, text: &[u8]) -> io::Result<()> {
+    replace(file, text, false)
+}
+
+fn unfinished(file: &Path, number: u32) -> PathBuf {
+    file.with_extension(format!("{}.{number}", std::process::id()))
+}
+
+fn replace(file: &Path, text: &[u8], safely: bool) -> io::Result<()> {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let number = COUNT.fetch_add(1, Ordering::Relaxed);
-    let new = file.with_extension(format!("{}.{number}", std::process::id()));
+    let new = unfinished(file, number);
     let written = fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -99,11 +146,41 @@ pub fn replace_file(file: &Path, text: &[u8]) -> io::Result<()> {
         .open(&new)
         .and_then(|mut new| {
             new.write_all(text)?;
-            new.sync_all()
+            match safely {
+                true => new.sync_all(),
+                false => Ok(()),
+            }
         })
         .and_then(|()| fs::rename(&new, file));
     if written.is_err() {
         let _ = fs::remove_file(&new);
     }
     written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_our_own_unfinished_files_are_deleted() {
+        for name in ["session.12.0", "hosts.12.345", "ssh_config_login.1.2"] {
+            assert!(is_unfinished(name), "{name}");
+        }
+        for name in [
+            "session.json",
+            "session.12",
+            "session.12.",
+            "session.12.x",
+            "session.json.12.0",
+            "library.1.2",
+            "daemon.lock",
+        ] {
+            assert!(!is_unfinished(name), "{name}");
+        }
+        // The name that is really used.
+        let new = unfinished(Path::new("/x/session.json"), 7);
+        let name = new.file_name().unwrap().to_str().unwrap();
+        assert!(is_unfinished(name), "{name}");
+    }
 }
