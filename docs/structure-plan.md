@@ -411,3 +411,11 @@ Linux results are from OpenSSH 10.2 against a throwaway server, 2026-12-25. Appl
 | `lsof` on macOS gives full program names; sleep shows up as a clock jump | From memory. **Mac** |
 | The split Swift package builds, and its test reads a JSON fixture outside the package, in the container | Tested on Linux with a small sample; the app target is not compiled |
 | Detecting a stopped program behind a tunnel | Use the scan (nothing listens on the port). My test of ssh's own log for this was inconclusive |
+
+## 11. Notes from reviews, for later tasks
+
+- **Own state folder per tab.** From task 3 on, every tab runs the program with its own `--state-dir`. Otherwise tabs and the owner's own use share `~/.local/state/fwd`, and the newer build takes over the daemon.
+- **Task 4:** rig sessions run the owner's real login shell, so zsh reads the owner's `~/.zshenv`; it can slow or change scan tests. The scan and `-O` calls need `-F /dev/null` always, so give them their own function next to `ssh::command()`.
+- **Tasks 7 and 8:** the rig config has `BatchMode` on and fixed sshd settings; both need options.
+- **M1:** to get the built binary for the app, run `bin/fwd --version` to trigger the build, then copy from `target/<OS>-<arch>/release/`. Do not repeat the build logic.
+- **Integration tests** live in one test program (`tests/it/main.rs` with modules), so a test that uses part of the rig does not fail clippy.
