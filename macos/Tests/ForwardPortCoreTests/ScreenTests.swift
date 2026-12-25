@@ -5,12 +5,12 @@ import XCTest
 
 final class ScreenTests: XCTestCase {
     private func host(
-        _ id: HostId, _ state: DaemonState, now: Int = Fixtures.now,
+        _ id: HostId, _ state: DaemonState,
         _ change: (inout HostDetail.Input) -> Void = { _ in }
     ) throws -> HostDetail {
         var input = HostDetail.Input()
         change(&input)
-        return try XCTUnwrap(HostDetail(id, in: state, clientId: "c1", input: input, now: now))
+        return try XCTUnwrap(HostDetail(id, in: state, clientId: "c1", input: input))
     }
 
     func testDraw() throws {
@@ -251,6 +251,85 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(rows[1].noticeChoices.map(\.title), ["Open Anyway", "Keep Closed"])
     }
 
+    /// The buttons that Return may press, in the order of the page.
+    private func defaults(_ page: HostDetail) -> [String] {
+        var choices = page.tunnels?.rows.flatMap(\.noticeChoices) ?? []
+        var forward = false
+        switch page.body {
+        case .message(let message): choices += message.choices
+        case .byNumber(let form):
+            choices += form.others
+            forward = form.forwardIsDefault
+        case .ports: break
+        }
+        return choices.filter(\.isDefault).map(\.title) + (forward ? ["Forward"] : [])
+    }
+
+    func testReturnPressesOneButtonAtMost() throws {
+        for (name, state) in try Fixtures.states() {
+            for remote in state.hosts {
+                for side in HostDetail.Side.allCases {
+                    let page = try host(remote.id, state) { $0.side = side }
+                    XCTAssertLessThanOrEqual(defaults(page).count, 1, name)
+                }
+            }
+            let rows = TunnelList(state).sections.flatMap(\.rows)
+            XCTAssertLessThanOrEqual(
+                rows.flatMap(\.noticeChoices).filter(\.isDefault).count, 1, name)
+        }
+        let closed = try Fixtures.state("state-expose-closed")
+        XCTAssertEqual(defaults(try host("h1", closed)), ["Keep Closed"])
+        // Return belongs to the field the user types in.
+        XCTAssertEqual(defaults(try host("h1", closed) { $0.filter = "80" }), [])
+        XCTAssertEqual(
+            TunnelList(closed, filter: "4000").sections[0].rows[0].noticeChoices
+                .map(\.isDefault), [false, false])
+        let remote = try XCTUnwrap(closed.host("h1"))
+        let port = ListeningPort(port: 80, addresses: [], program: nil, system: false)
+        XCTAssertEqual(
+            defaults(try host("h1", closed) { $0.form = .chooseLocalPort(remote, port) }), [])
+
+        // A closed tunnel above the two fields for a port by number.
+        let byNumber = closed.changing("h1") { $0.scan = .noTool }
+        XCTAssertEqual(defaults(try host("h1", byNumber)), ["Keep Closed"])
+        XCTAssertEqual(defaults(try host("h1", byNumber) { $0.serverPort = "5" }), ["Forward"])
+        // Going on after a changed host key is never one key away.
+        let changed = try Fixtures.state("state-host-key-changed")
+        XCTAssertEqual(defaults(try host("h1", changed)), [])
+        for (reason, expected) in [
+            (ConnectFailure.hostKeyChanged, []), (.unreachable, ["Try Again"]),
+        ] {
+            let failed = changed.changing("h1") { $0.connection = .failed(reason, sshText: []) }
+            XCTAssertEqual(defaults(try host("h1", failed)), expected)
+        }
+
+        let alone = try Fixtures.state("state-no-scan-tool")
+        XCTAssertEqual(defaults(try host("h5", alone)), ["Forward"])
+    }
+
+    /// Their windows come with M4, which takes this test away.
+    func testNoButtonForAWindowThatDoesNotExistYet() throws {
+        for (name, state) in try Fixtures.states() {
+            var hidden = state
+            hidden.tunnels = []
+            for index in hidden.hosts.indices { hidden.hosts[index].hidden = true }
+            var choices =
+                [HostList(state, clientId: "c1"), HostList(hidden, clientId: "c1")]
+                .flatMap { ($0.message?.choices ?? []) + $0.banners.compactMap(\.choice) }
+            for remote in state.hosts {
+                if case .message(let message) = try host(remote.id, state).body {
+                    choices += message.choices
+                }
+            }
+            for choice in choices {
+                switch choice.command {
+                case .addHost, .showLogin, .showKeyChange: XCTFail("\(name): \(choice.title)")
+                default: break
+                }
+            }
+        }
+    }
+
     func testRefusedTunnelsOfferAnotherPort() throws {
         let state = try Fixtures.state("state-expose-refused")
         let rows = try tunnels("h1", state)
@@ -411,7 +490,7 @@ final class ScreenTests: XCTestCase {
         let server = try host("h1", state)
         XCTAssertEqual(server.tabs.map(\.title), ["Server Ports (14)", "This Mac’s Ports (4)"])
         XCTAssertEqual(server.status, .good("Connected, 24 ms"))
-        XCTAssertEqual(server.scanned, "Scanned 8 s ago")
+        XCTAssertEqual(server.scanned?.text(now: Fixtures.now), "Scanned 8 s ago")
         guard case .ports(let ports) = server.body else { return XCTFail("no ports") }
         XCTAssertEqual(ports.rows[5].tunnel, .good("At localhost:5432"))
         XCTAssertNil(ports.rows[5].main)
@@ -508,12 +587,12 @@ final class ScreenTests: XCTestCase {
             ("state-dropped", "h1", "The connection dropped", ["Reconnect"]),
             ("state-reconnecting", "h1", "Waiting for the connection", []),
             ("state-connecting", "h5", "Connecting to cedar-build", ["Cancel"]),
-            ("state-login-in-menu-bar", "h1", "atlas-staging is waiting for you", ["Show Window"]),
+            ("state-login-in-menu-bar", "h1", "atlas-staging needs you to log in", []),
             ("state-login-in-terminal", "h1", "Logging in from the terminal", []),
             ("state-unreachable", "h9", "Cannot reach old-wiki", ["Hide Host", "Try Again"]),
             (
                 "state-host-key-changed", "h1", "The host key of atlas-staging changed",
-                ["Show Details…"]
+                ["Try Again"]
             ),
             ("state-scanning", "h1", "Scanning ports", []),
             ("state-no-server-ports", "h5", "No ports found", []),
@@ -550,7 +629,7 @@ final class ScreenTests: XCTestCase {
         let page = try host("h5", try Fixtures.state("state-no-scan-tool"))
         guard case .byNumber(let form) = page.body else { return XCTFail("no form") }
         XCTAssertEqual(form.title, "Cannot scan cedar-build")
-        XCTAssertEqual(page.scanned, "Not scanned")
+        XCTAssertEqual(page.scanned?.text(now: 0), "Not scanned")
         XCTAssertEqual(
             form.action(serverPort: " 5432 ", localPort: "15432"),
             .forward("h5", serverPort: 5432, localPort: 15432))

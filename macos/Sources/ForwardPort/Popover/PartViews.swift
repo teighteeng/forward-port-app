@@ -1,12 +1,17 @@
 import ForwardPortCore
 import SwiftUI
 
+// The parts that several screens share. The SwiftUI calls that are new in this folder were
+// looked up on 2026-12-25 at developer.apple.com/documentation/swiftui: all exist in macOS 15.
+// Text fields set no style: `roundedBorder` is deprecated in macOS 27.3, and the default one
+// is "the recommended style based on the current platform".
+
 /// A sign and a text, such as a tick and "Connected".
 struct StatusLineView: View {
     let line: StatusLine
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
             if let sign = line.sign {
                 Image(systemName: sign.symbol)
                     .foregroundStyle(line.tone.color)
@@ -14,6 +19,34 @@ struct StatusLineView: View {
             }
             Text(line.text).foregroundStyle(.secondary)
         }
+    }
+}
+
+struct WarningSign: View {
+    var body: some View {
+        Image(systemName: StatusLine.Sign.warning.symbol)
+            .foregroundStyle(Color.orange)
+            .accessibilityHidden(true)
+    }
+}
+
+/// What ssh or a server wrote, apart from our own words.
+struct QuoteView: View {
+    let lines: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(Message.sshTextTitle)
+            Text(lines.joined(separator: "\n"))
+                .font(.system(.subheadline, design: .monospaced))
+                .lineLimit(8)
+                .textSelection(.enabled)
+                .help(lines.joined(separator: "\n"))
+        }
+        .multilineTextAlignment(.leading)
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
@@ -28,21 +61,14 @@ struct MessageView: View {
                 .fontWeight(.semibold)
                 .accessibilityAddTraits(.isHeader)
             Text(message.text).foregroundStyle(.secondary)
-            if !message.sshText.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Message.sshTextTitle)
-                    Text(message.sshText.joined(separator: "\n"))
-                        .font(.system(.subheadline, design: .monospaced))
-                        .lineLimit(8)
-                        .textSelection(.enabled)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            if !message.sshText.isEmpty { QuoteView(lines: message.sshText) }
             ChoicesView(choices: message.choices, perform: perform)
         }
         .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 32)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -51,15 +77,40 @@ struct BannerView: View {
     let perform: (Command) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(banner.text).fixedSize(horizontal: false, vertical: true)
-            if let choice = banner.choice {
-                ChoicesView(choices: [choice], perform: perform)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            WarningSign()
+            VStack(alignment: .leading, spacing: 8) {
+                Text(banner.text).fixedSize(horizontal: false, vertical: true)
+                if let choice = banner.choice {
+                    ChoicesView(choices: [choice], perform: perform)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
+        .background(Color.orange.opacity(0.12))
+    }
+}
+
+/// What went wrong with the last click.
+struct NoticeView: View {
+    let notice: Notice
+    let perform: (Command) -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            WarningSign()
+            VStack(alignment: .leading, spacing: 8) {
+                Text(notice.text).fixedSize(horizontal: false, vertical: true)
+                if !notice.sshText.isEmpty { QuoteView(lines: notice.sshText) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            IconButton(symbol: "xmark", label: Notice.dismissLabel) { perform(.dismissNotice) }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Color.orange.opacity(0.12))
     }
 }
 
@@ -69,13 +120,130 @@ struct ChoicesView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            // The window to add a host comes later.
-            ForEach(choices.filter { $0.command != .addHost }, id: \.title) { choice in
+            ForEach(choices, id: \.title) { choice in
                 Button(choice.title) { perform(choice.command) }
                     .keyboardShortcut(choice.isDefault ? KeyboardShortcut.defaultAction : nil)
                     .accessibilityLabel(choice.label)
             }
         }
+    }
+}
+
+struct IconButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Image(systemName: symbol) }
+            .buttonStyle(.borderless)
+            .help(label)
+            .accessibilityLabel(label)
+    }
+}
+
+/// A menu behind a sign. It has a border next to a button, as the second half of it.
+struct IconMenu: View {
+    let symbol: String
+    let label: String
+    let entries: [MenuEntry]
+    let perform: (Command) -> Void
+
+    var body: some View {
+        Menu {
+            // By place: an entry has no name of its own.
+            ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                MenuEntryView(entry: entry, perform: perform)
+            }
+        } label: {
+            Image(systemName: symbol)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+private struct MenuEntryView: View {
+    let entry: MenuEntry
+    let perform: (Command) -> Void
+
+    var body: some View {
+        switch entry {
+        case .divider:
+            Divider()
+        case .item(let title, let command, nil):
+            Button(title) { perform(command) }
+        case .item(let title, let command, let isOn?):
+            // In a menu a toggle is an entry with a tick. The daemon's next state moves it.
+            Toggle(title, isOn: Binding(get: { isOn }, set: { _ in perform(command) }))
+        }
+    }
+}
+
+/// The usual action, and an arrow with the others.
+struct SplitButton: View {
+    let main: Choice?
+    let menuLabel: String
+    let menu: [MenuEntry]
+    let perform: (Command) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            if let main {
+                Button(main.title) { perform(main.command) }
+                    .accessibilityLabel(main.label)
+            }
+            if !menu.isEmpty {
+                IconMenu(
+                    symbol: "chevron.down", label: menuLabel, entries: menu, perform: perform)
+            }
+        }
+        .controlSize(.small)
+        .fixedSize()
+    }
+}
+
+/// A whole row that leads to another screen.
+struct RowButton<Content: View>: View {
+    let action: () -> Void
+    @ViewBuilder let content: Content
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                content
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 10)
+            .background(
+                isHovered ? Color.primary.opacity(0.08) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .padding(.horizontal, 6)
+    }
+}
+
+struct SectionTitle: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
     }
 }
 

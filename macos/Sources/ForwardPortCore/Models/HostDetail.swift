@@ -58,6 +58,7 @@ public struct HostDetail: Equatable, Sendable {
     public static let filterHint = "Filter by port or program"
     public static let backLabel = "Back to hosts"
     public static let menuLabel = "Host actions"
+    public static let tabsLabel = "Ports to show"
     public static let scanLabel = "Scan again"
 
     public let id: HostId
@@ -76,25 +77,55 @@ public struct HostDetail: Equatable, Sendable {
     public let body: Body
     /// About a port that is not in the list, so no row has it. Goes above the list.
     public let form: PortForm?
-    /// "Scanned 8 s ago". Missing when there is nothing to scan.
-    public let scanned: String?
+    /// Missing when there is nothing to scan.
+    public let scanned: ScanAge?
     public let scanAgain: Command
 
-    /// What the user has set on this page. `now` is in Unix seconds.
+    /// "Scanned 8 s ago". Apart from the rest of the page, because it changes every second.
+    public struct ScanAge: Equatable, Sendable {
+        fileprivate let scan: Scan
+
+        /// `now` is in Unix seconds.
+        public func text(now: Int) -> String { HostDetail.scanned(scan, now: now) }
+    }
+
+    /// What the user has set on this page.
     public struct Input: Equatable, Sendable {
         public var side = Side.server
         public var filter = ""
         public var showsSystemPorts = false
-        public var form: PortForm?
+        public var form: PortForm? {
+            didSet {
+                typed = form?.field?.value ?? ""
+                formProblem = nil
+            }
+        }
+        // A text field may write the same text again when Return ends the editing. That must not
+        // take away the message that Return has just brought.
+        /// In the field of `form`.
+        public var typed = "" {
+            didSet { if typed != oldValue { formProblem = nil } }
+        }
+        /// Below that field, after a try with something that is no port number.
+        public internal(set) var formProblem: String?
+        /// In the two fields of `ByNumber`.
+        public var serverPort = "" {
+            didSet { if serverPort != oldValue { numberProblem = nil } }
+        }
+        public var localPort = "" {
+            didSet { if localPort != oldValue { numberProblem = nil } }
+        }
+        public internal(set) var numberProblem: String?
         public var accepted: Set<ProgramChange> = []
 
         public init() {}
+
+        fileprivate var typesNumbers: Bool { !serverPort.isBlank || !localPort.isBlank }
     }
 
     /// `nil` when the host has left the list.
     public init?(
-        _ hostId: HostId, in state: DaemonState, clientId: ClientId?, input: Input = Input(),
-        now: Int
+        _ hostId: HostId, in state: DaemonState, clientId: ClientId?, input: Input = Input()
     ) {
         guard let host = state.host(hostId) else { return nil }
         let all = state.tunnels(of: hostId)
@@ -114,11 +145,10 @@ public struct HostDetail: Equatable, Sendable {
         var list = Self.Listing(
             host, all, scan: scan, input: input, every: state.settings.scanEverySeconds)
         if let message = whole ?? connection { list.body = .message(message) }
-        body = list.body
         let hasList = whole == nil && connection == nil
         notes = hasList ? list.notes : []
         showsFilter = hasList && list.showsFilter
-        scanned = hasList ? Self.scanned(scan, now: now) : nil
+        scanned = hasList ? ScanAge(scan: scan) : nil
 
         tabs =
             whole != nil
@@ -134,7 +164,27 @@ public struct HostDetail: Equatable, Sendable {
             ]
         var hint: String?
         if case .ports = list.body { hint = isServer ? "Forward" : "Expose" }
-        tunnels = Self.tunnels(all, in: state, input: input, hint: hint, showsEmpty: whole == nil)
+        // The field in use comes first, then what is highest on the page.
+        var numbersHaveKey = false
+        if hasList, case .byNumber = list.body {
+            numbersHaveKey = input.form == nil && input.typesNumbers
+        }
+        var returnKey = ReturnKey(
+            isTaken: input.form != nil || numbersHaveKey
+                || (showsFilter && !input.filter.isBlank))
+        tunnels = Self.tunnels(
+            all, in: state, input: input, hint: hint, showsEmpty: whole == nil,
+            returnKey: &returnKey)
+        switch list.body {
+        case .message(var message):
+            message.choices = returnKey.give(to: message.choices)
+            list.body = .message(message)
+        case .byNumber(var numbers):
+            numbers.forwardIsDefault = numbersHaveKey || returnKey.take()
+            list.body = .byNumber(numbers)
+        case .ports: break
+        }
+        body = list.body
 
         // A form that no row on this page has. The one for another side waits there.
         var loose: PortForm?
@@ -177,7 +227,8 @@ public struct HostDetail: Equatable, Sendable {
     // MARK: tunnels
 
     private static func tunnels(
-        _ all: [Tunnel], in state: DaemonState, input: Input, hint: String?, showsEmpty: Bool
+        _ all: [Tunnel], in state: DaemonState, input: Input, hint: String?, showsEmpty: Bool,
+        returnKey: inout ReturnKey
     ) -> Tunnels? {
         let active = all.filter(\.isActive)
         guard !active.isEmpty else {
@@ -191,7 +242,9 @@ public struct HostDetail: Equatable, Sendable {
         let left = Array(shown.dropFirst(limit)).openToAnyoneText.map { ", \($0)" } ?? ""
         return Tunnels(
             rows: shown.prefix(limit).map {
-                TunnelRow($0, in: state, accepted: input.accepted, form: input.form)
+                TunnelRow(
+                    $0, in: state, accepted: input.accepted, form: input.form,
+                    returnKey: &returnKey)
             },
             empty: nil,
             showAll: active.count > limit
@@ -207,7 +260,9 @@ public struct HostDetail: Equatable, Sendable {
         _ host: RemoteHost, _ tunnels: [Tunnel], clientId: ClientId?
     ) -> Message? {
         let name = host.name
-        let tryAgain = Choice("Try Again", .send(.connect(host.id)), isDefault: true)
+        func tryAgain(isDefault: Bool) -> Choice {
+            Choice("Try Again", .send(.connect(host.id)), isDefault: isDefault)
+        }
         let hide = Choice("Hide Host", .send(.hideHost(host.id, hidden: true)))
         switch host.connection {
         case .notConnected:
@@ -220,21 +275,24 @@ public struct HostDetail: Equatable, Sendable {
                 [Choice("Cancel", .send(.disconnect(host.id)))])
         case .loggingIn(let holder, let client):
             if holder == clientId {
+                // Until M4 brings the window, see `PopoverModel.handle`.
                 return Message(
-                    "\(name) is waiting for you", "It asks a question in a separate window.",
-                    [Choice("Show Window", .showLogin(host.id), isDefault: true)])
+                    "\(name) needs you to log in",
+                    "This version cannot ask you anything yet, so it cancels the login.")
             }
             let closing = client == .tui ? "the terminal version" : "the other window"
             return Message(
                 "Logging in from \(client.place)",
                 "Finish the login there. If \(closing) closes, the login is cancelled.")
         case .failed(let reason, let text):
-            return failed(reason, host, sshText: text, [hide, tryAgain])
+            return failed(reason, host, sshText: text,
+                [hide, tryAgain(isDefault: reason != .hostKeyChanged)])
         case .hostKeyChanged:
             return Message(
                 "The host key of \(name) changed",
-                "Forward Port did not connect. See what changed before you go on.",
-                [Choice("Show Details…", .showKeyChange(host.id), isDefault: true)])
+                // Until M4 brings the window with the details.
+                "Forward Port did not connect. This version cannot show what changed yet.",
+                [tryAgain(isDefault: false)])
         case .connected where host.scan == .noShell:
             return Message(
                 "\(name) has no shell",
@@ -403,10 +461,11 @@ public struct HostDetail: Equatable, Sendable {
         private static func list(
             _ ports: [ListeningPort], _ host: RemoteHost, _ tunnels: [Tunnel], _ input: Input
         ) -> Body {
-            let filtered = !input.filter.trimmingCharacters(in: .whitespaces).isEmpty
+            let filtered = !input.filter.isBlank
             // The filter also looks at the hidden ones.
             let hidden =
                 input.side == .server || filtered ? 0 : ports.filter { $0.isHidden(tunnels) }.count
+            let samePort = Dictionary(grouping: ports, by: \.port)
             var copies: [PortRow.ID: Int] = [:]
             let rows = ports.compactMap { port -> PortRow? in
                 guard
@@ -418,7 +477,7 @@ public struct HostDetail: Equatable, Sendable {
                     port: port.port, addresses: port.addresses, program: port.program, copy: 0)
                 let copy = copies[plain, default: 0]
                 copies[plain] = copy + 1
-                let twins = ports.filter { $0.port == port.port }
+                let twins = samePort[port.port] ?? []
                 return PortRow(port, copy: copy, twins: twins, host, tunnels, input)
             }
             guard !rows.isEmpty || hidden > 0 else {
@@ -545,6 +604,7 @@ public struct ByNumber: Equatable, Sendable {
     public static let localPort = "Port on this Mac"
     public static let forward = "Forward"
     public let others: [Choice]
+    public internal(set) var forwardIsDefault = false
 
     private let host: HostId
 

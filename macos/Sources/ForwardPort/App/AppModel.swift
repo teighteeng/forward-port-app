@@ -66,11 +66,21 @@ final class AppModel: ObservableObject {
         carryOut(popover.perform(command))
     }
 
+    func confirmForm() {
+        carryOut(popover.confirmForm())
+    }
+
+    func forwardByNumber() {
+        carryOut(popover.forwardByNumber())
+    }
+
     private func carryOut(_ effects: [PopoverModel.Effect]) {
         for effect in effects {
             switch effect {
             case .send(let action):
                 popover.sent(action, id: client?.send(action))
+            case .answer(let prompt, let answer):
+                client?.answer(prompt, answer)
             case .copy(let text):
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
@@ -84,7 +94,7 @@ final class AppModel: ObservableObject {
                     NSWorkspace.shared.open(url)
                 }
             case .addHost, .showLogin, .showKeyChange:
-                break  // Their windows come later, and so do the buttons for them.
+                break  // Their windows come later (M4). Until then no screen offers them.
             }
         }
     }

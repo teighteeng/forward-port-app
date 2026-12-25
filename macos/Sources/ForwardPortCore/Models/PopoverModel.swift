@@ -12,6 +12,7 @@ public struct PopoverModel: Equatable, Sendable {
     public enum Effect: Equatable, Sendable {
         /// Give the id that the client returns to `sent`.
         case send(DaemonAction)
+        case answer(PromptId, Answer)
         case copy(String)
         case openInBrowser(URL)
         /// Make a new client and open it.
@@ -38,7 +39,7 @@ public struct PopoverModel: Equatable, Sendable {
     public var hostFilter = ""
     public var tunnelFilter = ""
 
-    private var isShown = false
+    public private(set) var isShown = false
     /// The host the daemon was last told about.
     private var toldHost: HostId?
     private var pending: [ActionId: DaemonAction] = [:]
@@ -68,12 +69,14 @@ public struct PopoverModel: Equatable, Sendable {
         state.map { HostList($0, clientId: clientId, filter: hostFilter) }
     }
 
-    /// `now` is in Unix seconds, for "Scanned 8 s ago".
-    public func hostDetail(now: Int) -> HostDetail? {
+    public var hostDetail: HostDetail? {
         guard let state, case .host(let id) = screen else { return nil }
-        return HostDetail(
-            id, in: state, clientId: clientId, input: page,
-            now: sample == nil ? now : SampleData.now)
+        return HostDetail(id, in: state, clientId: clientId, input: page)
+    }
+
+    /// For "Scanned 8 s ago", in Unix seconds. The samples have a clock of their own.
+    public func now(_ clock: Date) -> Int {
+        sample == nil ? Int(clock.timeIntervalSince1970) : SampleData.now
     }
 
     public var tunnelList: TunnelList? {
@@ -95,6 +98,12 @@ public struct PopoverModel: Equatable, Sendable {
             if case .host(let id) = screen, state.host(id) == nil { go(to: .hosts) }
         case .prompt(let prompt):
             prompts[prompt.actionId] = prompt
+            // Until M4 brings the window. A login nobody can answer would stay open.
+            let host = state?.host(prompt.hostId)?.name ?? prompt.loginHost
+            notice = Notice(
+                "The login to \(host) was cancelled, because this version cannot ask you "
+                    + "anything yet.")
+            return [.answer(prompt.id, .cancel)] + tellShownHost()
         case .reply(let id, let outcome):
             prompts[id] = nil
             guard let action = pending.removeValue(forKey: id) else { break }
@@ -117,11 +126,28 @@ public struct PopoverModel: Equatable, Sendable {
         return tellShownHost()
     }
 
-    /// What the form's field holds goes in `typed`. `nil` when that is not a port number: the
-    /// form stays, and `PortForm.wrongPort` says why.
-    public mutating func confirmForm(typed: String = "") -> [Effect]? {
-        guard let action = page.form?.action(typed: typed) else { return nil }
+    /// With something in the field that is no port number, the form stays and says so.
+    public mutating func confirmForm() -> [Effect] {
+        guard let form = page.form else { return [] }
+        guard let action = form.action(typed: page.typed) else {
+            page.formProblem = PortForm.wrongPort
+            return []
+        }
         page.form = nil
+        return perform(.send(action))
+    }
+
+    /// The same for the two fields of `ByNumber`.
+    public mutating func forwardByNumber() -> [Effect] {
+        guard case .byNumber(let numbers) = hostDetail?.body else { return [] }
+        guard
+            let action = numbers.action(serverPort: page.serverPort, localPort: page.localPort)
+        else {
+            page.numberProblem = PortForm.wrongPort
+            return []
+        }
+        page.serverPort = ""
+        page.localPort = ""
         return perform(.send(action))
     }
 
@@ -158,6 +184,7 @@ public struct PopoverModel: Equatable, Sendable {
             guard sample == nil else { break }
             link = .starting
             return [.connectAgain]
+        case .dismissNotice: break
         case .addHost: return [.addHost]
         case .openNetworkSettings: return [.openNetworkSettings]
         case .showLogin(let host): return [.showLogin(host)]

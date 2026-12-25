@@ -87,6 +87,10 @@ public struct TunnelRow: Equatable, Sendable, Identifiable {
 
     public let id: TunnelId
     public let pointsToServer: Bool
+    /// What VoiceOver reads for the arrow.
+    public var arrowLabel: String {
+        pointsToServer ? "leads to the server" : "is reached from the server"
+    }
     public let thisMac: Side
     public let server: Side
     /// Whole sentences below the row.
@@ -95,6 +99,7 @@ public struct TunnelRow: Equatable, Sendable, Identifiable {
     public let noticeChoices: [Choice]
     /// Missing while the user has to choose in the notice.
     public let main: Choice?
+    public let menuLabel: String
     public let menu: [MenuEntry]
     public let isSaved: Bool
     public let save: Choice
@@ -106,7 +111,7 @@ public struct TunnelRow: Equatable, Sendable, Identifiable {
 
     init(
         _ tunnel: Tunnel, in state: DaemonState, accepted: Set<ProgramChange> = [],
-        form: PortForm? = nil
+        form: PortForm? = nil, returnKey: inout ReturnKey
     ) {
         let words = TunnelWords(tunnel, in: state, accepted: accepted)
         id = tunnel.id
@@ -122,8 +127,9 @@ public struct TunnelRow: Equatable, Sendable, Identifiable {
             line: tunnel.isForward ? program : tunnel.statusLine)
         notice = words.notice
         sshText = words.sshText
-        noticeChoices = words.choices
+        noticeChoices = returnKey.give(to: words.choices)
         main = Self.main(tunnel)
+        menuLabel = "More for tunnel \(tunnel.localPort)"
         menu = Self.menu(tunnel)
         isSaved = tunnel.saved
         save = Choice(

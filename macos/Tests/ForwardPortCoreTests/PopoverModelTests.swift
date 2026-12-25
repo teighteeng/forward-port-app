@@ -27,7 +27,7 @@ final class PopoverModelTests: XCTestCase {
             _ = model.handle(.link(link))
             XCTAssertNil(model.state)
             XCTAssertNil(model.hostList)
-            XCTAssertNil(model.hostDetail(now: 0))
+            XCTAssertNil(model.hostDetail)
             XCTAssertEqual(model.message?.title, title)
             XCTAssertEqual(model.menuBar.status, icon, title)
         }
@@ -60,7 +60,7 @@ final class PopoverModelTests: XCTestCase {
             model.perform(.showHost("h3")), [.send(.showHost("h3")), .send(.connect("h3"))])
         // It is connected already.
         XCTAssertEqual(model.perform(.showHost("h1")), [.send(.showHost("h1"))])
-        XCTAssertEqual(model.hostDetail(now: 0)?.name, "atlas-staging")
+        XCTAssertEqual(model.hostDetail?.name, "atlas-staging")
         XCTAssertEqual(model.popover(isShown: false), [.send(.showHost(nil))])
         XCTAssertEqual(model.popover(isShown: true), [.send(.showHost("h1"))])
         XCTAssertEqual(model.perform(.showTunnels("h1")), [.send(.showHost(nil))])
@@ -133,7 +133,7 @@ final class PopoverModelTests: XCTestCase {
             XCTAssertEqual(form.confirm, confirm)
             XCTAssertFalse(form.confirmIsDefault, "Return must cancel")
             XCTAssertNil(form.field)
-            guard case .ports(let ports) = model.hostDetail(now: 0)?.body else {
+            guard case .ports(let ports) = model.hostDetail?.body else {
                 return XCTFail("no ports")
             }
             XCTAssertEqual(ports.rows.filter { $0.form != nil }.map(\.port), ["4000"])
@@ -172,10 +172,17 @@ final class PopoverModelTests: XCTestCase {
             let form = try XCTUnwrap(model.page.form, fixture)
             XCTAssertEqual(form.text, text)
             XCTAssertEqual(form.field, .init(label: "Local port", value: free))
-            XCTAssertNil(model.confirmForm(typed: "none"))
+            XCTAssertEqual(model.page.typed, free)
+            model.page.typed = "none"
+            XCTAssertEqual(model.confirmForm(), [])
             XCTAssertNotNil(model.page.form, "stays for another try")
+            XCTAssertEqual(model.page.formProblem, PortForm.wrongPort)
+            model.page.typed = "none"
+            XCTAssertEqual(model.page.formProblem, PortForm.wrongPort, "the same text again")
+            model.page.typed = free
+            XCTAssertNil(model.page.formProblem)
             XCTAssertEqual(
-                model.confirmForm(typed: free),
+                model.confirmForm(),
                 [.send(.forward("h1", serverPort: port, localPort: UInt16(free)!))])
         }
     }
@@ -219,8 +226,9 @@ final class PopoverModelTests: XCTestCase {
                 form.text.hasSuffix(
                     " Anyone who can reach atlas-staging will be able to connect to the new "
                         + "port."), !isDefault)
+            model.page.typed = "4001"
             XCTAssertEqual(
-                model.confirmForm(typed: "4001"),
+                model.confirmForm(),
                 [.send(.expose("h1", localPort: 4000, serverPort: 4001, openTo: openTo))])
         }
     }
@@ -235,9 +243,31 @@ final class PopoverModelTests: XCTestCase {
                 "a1",
                 .failed(
                     .refused(.localPortNeedsAdmin(freePort: nil), tunnelId: nil), sshText: [])))
-        XCTAssertEqual(model.hostDetail(now: 0)?.form?.field?.value, "80")
+        XCTAssertEqual(model.hostDetail?.form?.field?.value, "80")
         model.page.side = .thisMac
-        XCTAssertNil(model.hostDetail(now: 0)?.form)
+        XCTAssertNil(model.hostDetail?.form)
+    }
+
+    func testForwardsByNumber() throws {
+        var model = try connected("state-no-scan-tool")
+        _ = model.perform(.showHost("h5"))
+        model.page.serverPort = "5432"
+        XCTAssertEqual(model.forwardByNumber(), [])
+        XCTAssertEqual(model.page.numberProblem, PortForm.wrongPort)
+        model.page.serverPort = "5432"
+        model.page.localPort = ""
+        XCTAssertEqual(model.page.numberProblem, PortForm.wrongPort, "the same text again")
+        model.page.localPort = "15432"
+        XCTAssertNil(model.page.numberProblem)
+        let action = DaemonAction.forward("h5", serverPort: 5432, localPort: 15432)
+        XCTAssertEqual(model.forwardByNumber(), [.send(action)])
+        XCTAssertEqual(model.page.serverPort, "")
+        // The page has no row for the port, so the question goes above the two fields.
+        model.sent(action, id: "a1")
+        let (error, text) = try Fixtures.error("reply-local-port-taken")
+        _ = model.handle(.reply("a1", .failed(error, sshText: text)))
+        XCTAssertEqual(model.hostDetail?.form, model.page.form)
+        XCTAssertNotNil(model.page.form)
     }
 
     /// The answer comes later, when the user is somewhere else or already types in a form.
@@ -328,13 +358,17 @@ final class PopoverModelTests: XCTestCase {
             case .state(let state): _ = model.handle(.state(state))
             case .reply(let id, let outcome): _ = model.handle(.reply(id, outcome))
             case .prompt(let prompt):
-                _ = model.handle(.prompt(prompt))
+                XCTAssertEqual(model.handle(.prompt(prompt)), [.answer(prompt.id, .cancel)])
+                XCTAssertTrue(model.notice?.text.contains("cannot ask you anything yet") == true)
                 questions.append(model.prompts.values.map(\.id))
             case .closing: XCTFail("closing")
             }
         }
         XCTAssertEqual(questions, [["p1"], ["p2"]], "the second takes the place of the first")
         XCTAssertEqual(model.prompts, [:])
+        XCTAssertNotNil(model.notice, "stays after the reply")
+        _ = model.perform(.dismissNotice)
+        XCTAssertNil(model.notice)
     }
 
     // MARK: icon
@@ -371,7 +405,7 @@ final class PopoverModelTests: XCTestCase {
             var commands: [Command] = [.tryAgain, .showTunnels(nil)]
             for host in state.hosts {
                 XCTAssertEqual(model.perform(.showHost(host.id)), [])
-                let page = try XCTUnwrap(model.hostDetail(now: 0))
+                let page = try XCTUnwrap(model.hostDetail)
                 commands += page.menu.compactMap(\.command) + [page.scanAgain]
             }
             for tunnel in TunnelList(state).sections.flatMap(\.rows) {
@@ -408,7 +442,7 @@ final class PopoverModelTests: XCTestCase {
         var model = PopoverModel()
         model.show(try Fixtures.state("state-main"), sample: "Main")
         _ = model.perform(.showHost("h1"))
-        XCTAssertEqual(model.hostDetail(now: 0)?.scanned, "Scanned 8 s ago")
+        XCTAssertEqual(model.hostDetail?.scanned?.text(now: model.now(Date())), "Scanned 8 s ago")
         XCTAssertEqual(model.perform(.send(.stop("t1"))), [])
         XCTAssertEqual(model.notice?.text, "This is sample data, so nothing was sent.")
     }

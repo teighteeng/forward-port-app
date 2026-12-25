@@ -1,11 +1,12 @@
-# Try the menu bar app on the Mac, about 10 minutes
+# Try the menu bar app on the Mac, about 15 minutes
 
 A script builds the app, then tells you what to click and saves what it finds. This is the
 first time the app is compiled at all, so a failed build is a useful result too.
 
 The app starts its real background program, `fwd`. This version of it reads no hosts yet and
 opens no connection. So "No hosts yet" is expected, although the app says that it looked in
-`~/.ssh/config`. To see the app with hosts, click the gear, then Sample Data.
+`~/.ssh/config`. To see the app with hosts, click the gear, then Sample Data. There you can
+open hosts, ports, menus and tunnels. Nothing in it is real, and nothing is sent.
 
 ## Before you start
 
@@ -42,6 +43,9 @@ macos/mac-check.sh
 |---|---|
 | The app compiles and is signed | It was written on Linux, where only its spelling can be checked |
 | The icon shows, changes between its three states, and the window opens and closes | Same |
+| The screens in Sample Data: a host with its tunnels, both lists of ports, the Tunnels screen, no text cut off | They were never drawn before, only read as text |
+| **Return on "Open to Anyone…" cancels** | The most important question. If "This is sample data, so nothing was sent." shows, Return pressed the wrong button, and with a real server the port would open to anyone |
+| A wrong port number gets a message that stays | Return and the text field work together in a way only a Mac shows |
 | The Swift tests run on the Mac | The first run of the Mac's own code for sockets and for starting `fwd` |
 | The app starts its `fwd` | On Linux only stand-in programs were started this way |
 | That `fwd` still runs after Quit | Tunnels must be able to outlive the app |

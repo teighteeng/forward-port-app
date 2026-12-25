@@ -72,6 +72,8 @@ extension Link {
 
 /// What to tell the user after a reply that is no form and that no list shows.
 public struct Notice: Equatable, Sendable {
+    public static let dismissLabel = "Dismiss"
+
     public let text: String
     public let sshText: [String]
     /// The field it is about, in a form that adds a host or changes settings.
