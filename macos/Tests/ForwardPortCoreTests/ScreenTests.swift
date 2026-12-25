@@ -527,6 +527,8 @@ final class ScreenTests: XCTestCase {
         let rows = ports.rows.filter { $0.port == "8080" }
         XCTAssertEqual(rows.map(\.program), ["java", "node"])
         XCTAssertEqual(rows.map { $0.tunnel != nil }, [true, false])
+        XCTAssertEqual(rows[1].detail, "ssh reaches java on port 8080, not this one")
+        XCTAssertEqual(rows[1].detailHelp, "192.0.2.40")
         // Not told apart: both say it.
         guard
             case .ports(let ports) = try host(
@@ -541,6 +543,84 @@ final class ScreenTests: XCTestCase {
         }
         guard case .ports(let ports) = try host("h2", twice).body else { return XCTFail("none") }
         XCTAssertEqual(Set(ports.rows.map(\.id)).count, 6)
+    }
+
+    func testAPortThatSshDoesNotReach() throws {
+        let state = try Fixtures.state("state-same-port-twice")
+        func rows(_ state: DaemonState, form: PortForm? = nil) throws -> [HostDetail.PortRow] {
+            let page = try host("h2", state) { $0.form = form }
+            guard case .ports(let ports) = page.body else { throw XCTSkip("no ports") }
+            return ports.rows.filter { $0.port == "8080" }
+        }
+        let found = try rows(state)
+        XCTAssertEqual(found.map(\.isNotReached), [false, true])
+        XCTAssertEqual(found[0].detail, "127.0.0.1")
+        XCTAssertNotNil(found[0].main)
+        XCTAssertNil(found[1].main)
+        XCTAssertEqual(found[1].menu, [])
+        XCTAssertEqual(found[1].detail, "ssh reaches java on port 8080, not this one")
+
+        func changing(_ change: ([ListeningPort]) -> [ListeningPort]) -> DaemonState {
+            state.changing("h2") {
+                guard case .done(let at, let ports, let out, _) = $0.scan else { return }
+                $0.scan = .done(scannedAt: at, ports: change(ports), portsLeftOut: out)
+            }
+        }
+        // The reached one is a system port: hidden on This Mac, still named.
+        var hidden = state
+        if case .done(let at, var ports, let out, _) = state.localScan {
+            ports[0].system = true
+            hidden.localScan = .done(scannedAt: at, ports: ports, portsLeftOut: out)
+        }
+        let local = try host("h2", hidden) { $0.side = .thisMac }
+        guard case .ports(let left) = local.body else { return XCTFail("no ports") }
+        XCTAssertEqual(left.rows.map(\.detail), ["ssh reaches vite on port 5173, not this one"])
+
+        // The reached one has no name.
+        let unnamed = changing { ports in
+            ports.map {
+                var port = $0
+                if port.addresses == ["127.0.0.1"] { port.program = nil }
+                return port
+            }
+        }
+        XCTAssertEqual(
+            try rows(unnamed)[1].detail, "ssh reaches an unknown program on port 8080, not this one")
+
+        // Without its twin: the port is one of our tunnels.
+        let alone = changing { $0.filter { $0.port != 8080 || $0.notReached == true } }
+        XCTAssertEqual(
+            try rows(alone).map(\.detail),
+            ["Port 8080 leads to one of your tunnels, not to this program"])
+
+        // A tunnel on the port: the row shows it, as any other.
+        let tunneled = state.changing("t4") {
+            $0.serverPort = 8080
+            $0.program = nil
+        }
+        let shown = try rows(tunneled)[1]
+        XCTAssertNotNil(shown.tunnel)
+        XCTAssertFalse(shown.isNotReached)
+        XCTAssertEqual(shown.detail, "192.0.2.40")
+
+        // The form goes to the reached row, also when the other one comes first.
+        let turned = changing { $0.reversed() }
+        let remote = try XCTUnwrap(turned.host("h2"))
+        let port = ListeningPort(
+            port: 8080, addresses: ["127.0.0.1"], program: "java", system: false)
+        let open = try rows(turned, form: .chooseLocalPort(remote, port))
+        XCTAssertEqual(open.map(\.program), ["node", "java"])
+        XCTAssertEqual(open.map { $0.form != nil }, [false, true])
+    }
+
+    func testAPortThatSshDoesNotReachOnThisMac() throws {
+        let state = try Fixtures.state("state-same-port-twice")
+        let page = try host("h2", state) { $0.side = .thisMac }
+        guard case .ports(let ports) = page.body else { return XCTFail("no ports") }
+        XCTAssertEqual(
+            ports.rows.map(\.detail),
+            ["127.0.0.1", "ssh reaches vite on port 5173, not this one"])
+        XCTAssertEqual(ports.rows.map { $0.main != nil }, [true, false])
     }
 
     func testUnknownProgramsAndPortsLeftOut() throws {

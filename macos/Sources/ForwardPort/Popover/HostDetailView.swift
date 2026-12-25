@@ -176,12 +176,15 @@ private struct PortRowView: View {
                 Text(row.program)
                     .foregroundStyle(row.programIsKnown ? Color.primary : Color.secondary)
                     .help(row.program)
+                    .lineLimit(1)
                 Text(row.detail)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .help(row.detail)
+                    .help(row.detailHelp)
+                    // The note is a sentence: cut off, it says nothing.
+                    .lineLimit(row.isNotReached ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: row.isNotReached)
             }
-            .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
@@ -193,7 +196,7 @@ private struct PortRowView: View {
             StatusLineView(line: tunnel)
                 .font(.subheadline)
                 .fixedSize()
-        } else {
+        } else if !row.isNotReached {
             SplitButton(
                 main: row.main, menuLabel: row.menuLabel, menu: row.menu, perform: model.perform)
         }

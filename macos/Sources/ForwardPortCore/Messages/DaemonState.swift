@@ -194,6 +194,9 @@ public struct ListeningPort: Equatable, Sendable, Decodable {
     public var usually: String?
     /// Belongs to the operating system: hidden until the user asks for it.
     public var system: Bool
+    /// Another program has this port on an address that ssh prefers, so a tunnel to the port
+    /// never leads to this one. Left out when false.
+    public var notReached: Bool?
 }
 
 // Tunnels
