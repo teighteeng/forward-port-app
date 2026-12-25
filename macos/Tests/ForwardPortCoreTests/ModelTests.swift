@@ -3,6 +3,17 @@ import XCTest
 @testable import ForwardPortCore
 
 final class ModelTests: XCTestCase {
+    func testTheClickThatClosedThePopoverDoesNotReopenIt() {
+        var reopen = ReopenGuard()
+        XCTAssertTrue(reopen.allowsOpening(at: 0))
+        reopen.closed(at: 10)
+        XCTAssertFalse(reopen.allowsOpening(at: 10.1))
+        XCTAssertTrue(reopen.allowsOpening(at: 10.5))
+        reopen.closed(at: 10.25)  // the closing animation ended
+        XCTAssertFalse(reopen.allowsOpening(at: 10.5))
+        XCTAssertTrue(reopen.allowsOpening(at: 10.6))
+    }
+
     func testIconsStayInsideTheirSquare() {
         for status in MenuBarStatus.allCases {
             XCTAssertFalse(status.icon.isEmpty)
