@@ -19,8 +19,8 @@ use app::proto::action::{Action, OpenTo};
 use app::proto::reply::Error;
 use app::proto::state::*;
 use app::proto::{
-    Answer, ClientKind, ClientMessage, DaemonMessage, Label, Outcome, Prompt, Secret, State,
-    TunnelId,
+    ActionId, Answer, ClientKind, ClientMessage, DaemonMessage, Label, Outcome, Prompt, Secret,
+    State, TunnelId,
 };
 use app::ssh::master::Master;
 
@@ -681,6 +681,102 @@ fn a_stop_that_nothing_confirms_closes_the_whole_connection() {
     }
 }
 
+/// Until the reply to this action, with all others on the way. All of them have to be done.
+fn read_until(client: &mut Raw, done: &mut Vec<ActionId>, wanted: &str) {
+    while !done.contains(&wanted.into()) {
+        match client.read() {
+            Some(DaemonMessage::State(state)) => client.state = Some(state),
+            Some(DaemonMessage::Reply { id, outcome }) => {
+                assert!(is_done(&outcome), "{id:?} {outcome:?}");
+                done.push(id);
+            }
+            other => panic!("not the reply to {wanted}: {other:?}"),
+        }
+    }
+}
+
+/// The jobs of a connection run one after the other, and here each scan takes its time.
+#[test]
+fn a_public_port_closes_at_once_while_another_one_opens() {
+    let (world, tool) = world_with_tool(PUBLIC);
+    let mut client = client(&world);
+    let port = server_port();
+    let first = Program::start(&world, "first", port);
+    let stopped = open(&mut client, program("stopped"), OpenTo::Anyone);
+    let changed = open(&mut client, port, OpenTo::Anyone);
+    let limit = Duration::from_secs(2);
+    let answers = |tunnel: &Tunnel| ask(tunnel.server_port).is_some_and(|text| !text.is_empty());
+
+    let master = world.home.masters();
+    let is_slow = world.rig.dir.join("slow");
+    tool.says(&format!(
+        "echo >>{}; sleep 5; real \"$@\"",
+        is_slow.display()
+    ));
+    client.start("b", expose(program("b"), server_port(), OpenTo::Anyone));
+    let started = Instant::now();
+    while !is_slow.exists() {
+        assert!(started.elapsed() < PATIENCE, "no scan");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(answers(&stopped) && answers(&changed));
+    let tunnel_id = stopped.id.clone();
+    let started = Instant::now();
+    client.start("c", Action::Stop { tunnel_id });
+    while answers(&stopped) {
+        assert!(started.elapsed() < limit, "still open after a stop");
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    // The same when the daemon closes one by itself.
+    drop(first);
+    let _second = Program::start(&world, "second", port);
+    // It sees the change before it answers.
+    client.start("d", Action::Scan { host_id: None });
+    let mut done = vec![];
+    read_until(&mut client, &mut done, "d");
+    let started = Instant::now();
+    while answers(&changed) {
+        assert!(started.elapsed() < limit, "still open for another program");
+        thread::sleep(Duration::from_millis(20));
+    }
+    // Nothing above waited for the other one.
+    assert!(!done.contains(&"b".into()));
+
+    tool.says("real \"$@\"");
+    read_until(&mut client, &mut done, "b");
+    read_until(&mut client, &mut done, "c");
+    // Both were closed for certain, so the connection is still the same.
+    client.wait_for_state(|state| {
+        let is = |status, tunnel: &Tunnel| tunnel.status == status;
+        let changed = TunnelStatus::Closed {
+            reason: ClosedReason::ProgramChanged,
+        };
+        // In the order in which they were made.
+        matches!(&state.tunnels[..], [one, two] if is(changed, one) && is(TunnelStatus::Open, two))
+    });
+    assert_eq!(world.home.masters(), master);
+}
+
+/// Its tool runs and shows only the heading, as where the kernel does not let it look.
+#[test]
+fn a_scan_that_sees_nothing_does_not_prove_that_a_port_is_closed() {
+    let (world, tool) = world_with_tool("");
+    tool.says("real \"$@\" | head -n 1");
+    let mut client = client(&world);
+    let tunnel = open(&mut client, patient_program(), OpenTo::Anyone);
+    assert_eq!(who(&tunnel), WhoCanConnect::NotConfirmed);
+    let mut stream = TcpStream::connect(("127.0.0.1", tunnel.server_port)).unwrap();
+    stream.read_exact(&mut [0]).unwrap();
+    let master = world.home.masters()[0];
+    stop(&mut client, &tunnel);
+    assert!(!is_running(master));
+    let limit = Some(Duration::from_secs(5));
+    stream.set_read_timeout(limit).unwrap();
+    assert!(matches!(stream.read(&mut [0]), Ok(0) | Err(_)));
+    assert_nothing_left(&world);
+}
+
 /// See [`Program`].
 #[test]
 #[ignore = "a program for other tests, which start it with its port"]
@@ -778,6 +874,29 @@ fn another_program_closes_a_port_that_is_open_to_anyone() {
     let open = client.state.as_ref().unwrap().tunnels[0].clone();
     assert_eq!((open.program, open.program_before), (named("second"), None));
     assert_eq!(ask(tunnel.server_port).as_deref(), Some("second"));
+
+    // Yet another one comes between the question and the click. The user saw the second one.
+    drop(second);
+    let third = Program::start(&world, "third", port);
+    look(&mut client, &tunnel.id);
+    client.wait_for_state(|state| state.tunnels[0].status == changed);
+    drop(third);
+    let second = Program::start(&world, "second", port);
+    let allow = |client: &mut Raw, id| {
+        let tunnel_id = tunnel.id.clone();
+        client.act(id, Action::AllowAnyone { tunnel_id })
+    };
+    let asked_again = Error::Closed {
+        reason: ClosedReason::ProgramChanged,
+        tunnel_id: Some(tunnel.id.clone()),
+    };
+    assert_eq!(failure(allow(&mut client, "c")), asked_again);
+    let closed = client.state.as_ref().unwrap().tunnels[0].clone();
+    assert_eq!(closed.status, changed);
+    assert_eq!(closed.program, named("second"));
+    assert_eq!(closed.program_before, named("third"));
+    assert!(open_ports(&world).is_empty());
+    assert!(is_done(&allow(&mut client, "d")));
 
     // While the connection is gone, nobody looks. So it is checked before the port opens again.
     signal(world.home.masters()[0], "-KILL");

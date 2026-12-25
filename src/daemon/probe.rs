@@ -5,8 +5,8 @@
 //! [`link`]: super::link
 
 use std::net::IpAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -129,10 +129,27 @@ impl Here {
     }
 }
 
+/// What ssh has to close. Shared, so that a port stops answering at once, and not only when the
+/// thread of the connection gets to it.
+pub struct Forwarded {
+    argument: String,
+    cancelled: OnceLock<bool>,
+}
+
+impl Forwarded {
+    /// Whether ssh had nothing to say about it. Only the first call asks it: a second one would
+    /// hear that there is no such port. The others wait for that answer.
+    pub fn cancel(&self, master: &Master) -> bool {
+        *(self.cancelled).get_or_init(|| is_cancelled(master, &self.argument))
+    }
+}
+
 /// A port that is open on the server.
 pub struct Opened {
-    argument: String,
+    forwarded: Arc<Forwarded>,
     server_port: u16,
+    /// Otherwise a scan without it proves nothing: some tools see no port at all.
+    was_seen: bool,
 }
 
 pub struct Open {
@@ -204,7 +221,7 @@ pub fn open(
         return Err(NotOpen::new(Why::Stopped));
     }
 
-    let who = try_out(master, spec, &before, look, reporter)?;
+    let (who, saw_probe) = try_out(master, spec, &before, look, reporter)?;
     if spec.is_stopped() {
         return Err(NotOpen::new(Why::Stopped));
     }
@@ -224,17 +241,26 @@ pub fn open(
         return Err(NotOpen::new(Why::Closed(reason, here)));
     }
 
-    let opened = Opened {
+    let forwarded = Arc::new(Forwarded {
         argument: spec.argument(spec.server_port, &here.target(spec.local_port)),
-        server_port: spec.server_port,
-    };
-    if let Err(text) = remote_forward(master, &opened.argument)? {
+        cancelled: OnceLock::new(),
+    });
+    if let Err(text) = remote_forward(master, &forwarded.argument)? {
         return Err(why_refused(master, spec, &look(), &text));
     }
     let since = Instant::now();
-    reporter.send(Report::Unchecked(tunnel.clone()));
+    reporter.send(Report::Unchecked(tunnel.clone(), forwarded.clone()));
     // Its time limit is also the one for a port that nobody has confirmed.
-    let who = scan::who_can_connect(Some(&before), &look(), spec.server_port);
+    let now = look();
+    let who = scan::who_can_connect(Some(&before), &now, spec.server_port);
+    let opened = Opened {
+        forwarded,
+        server_port: spec.server_port,
+        // When it is stopped meanwhile, it can be gone before the scan. Then the probe tells
+        // whether the tool sees anything.
+        was_seen: !scan::addresses(&now, spec.server_port).is_empty()
+            || (spec.is_stopped() && saw_probe),
+    };
     let reason = match (who, spec.open_to) {
         _ if spec.is_stopped() => None,
         (WhoCanConnect::Anyone | WhoCanConnect::NotConfirmed, OpenTo::Anyone) if is_other => {
@@ -267,7 +293,8 @@ pub fn open(
 /// (tested), and it never hears whether the server did it. A connection through the port that is
 /// still open survives all this.
 pub fn close(master: &Master, opened: &Opened) -> bool {
-    is_cancelled(master, &opened.argument)
+    opened.forwarded.cancel(master)
+        && opened.was_seen
         && scan::is_port_unused(master, opened.server_port) == Some(true)
 }
 
@@ -277,7 +304,7 @@ fn is_cancelled(master: &Master, argument: &str) -> bool {
 }
 
 /// Opens a port that leads nowhere at the same listening address, looks who could connect, and
-/// closes it again.
+/// closes it again. Also tells whether the scan showed it at all.
 ///
 /// For the task that builds the journal (plan, task 10): the probe goes in there before it opens.
 /// Until then, a daemon that is killed right here leaves the probe on the server for as long as
@@ -288,7 +315,7 @@ fn try_out(
     before: &Scan,
     look: impl Fn() -> Scan,
     reporter: &Reporter,
-) -> Result<WhoCanConnect, NotOpen> {
+) -> Result<(WhoCanConnect, bool), NotOpen> {
     let argument = spec.argument(0, NOWHERE);
     let printed = match remote_forward(master, &argument)? {
         Ok(printed) => printed,
@@ -305,18 +332,19 @@ fn try_out(
     reporter.send(Report::Probe(port));
     let now = look();
     let who = scan::who_can_connect(Some(before), &now, port);
+    let probe = scan::addresses(&now, port);
     // With the port that it got, ssh would leave it open (tested).
     let is_closed = is_cancelled(master, &argument)
         // It leads nowhere, so a scan that cannot tell is no reason to close the connection. Nor
         // is another program that got the port right after it: that has other addresses.
-        && !still_listens(&scan::addresses(&now, port), &scan::addresses(&look(), port));
+        && !still_listens(&probe, &scan::addresses(&look(), port));
     if !is_closed {
         log("a probe may still be open: closing its connection");
         master.close();
         return Err(NotOpen::connection_ended(""));
     }
     reporter.send(Report::ProbeClosed);
-    Ok(who)
+    Ok((who, !probe.is_empty()))
 }
 
 /// If nobody saw the probe, whatever listens there now can be it.

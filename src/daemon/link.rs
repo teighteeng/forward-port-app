@@ -10,7 +10,7 @@ use std::thread;
 use std::time::Instant;
 
 use super::Event;
-use super::probe::{self, Expose, Here, Why};
+use super::probe::{self, Expose, Forwarded, Here, Why};
 use crate::proto::state::{ClosedReason, ConnectFailure, Connection, Refusal, Scan, WhoCanConnect};
 use crate::proto::{ForeignText, HostId, TunnelId};
 use crate::scan;
@@ -66,7 +66,7 @@ pub enum Report {
     Probe(u16),
     ProbeClosed,
     /// The port of an expose is open, and nobody knows yet who can connect.
-    Unchecked(TunnelId),
+    Unchecked(TunnelId, Arc<Forwarded>),
     /// It stays open.
     Exposed {
         tunnel: TunnelId,

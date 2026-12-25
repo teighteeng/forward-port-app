@@ -460,6 +460,9 @@ impl Daemon {
         // Comes after the job that opens it, should that one still wait. When it fails, the
         // connection just ended, and the report of that answers.
         if let Some(link) = self.links.get(&host_id).filter(|_| first) {
+            if let Some(watch) = &run.watch {
+                watch.cancel_at_once(&link.master);
+            }
             let _ = link.jobs.send(Job::Close { tunnel: id });
         }
     }
@@ -648,7 +651,7 @@ impl Daemon {
             Report::Opened(tunnel) => self.opened(id, &tunnel),
             Report::Probe(port) => self.probe_opened(id, port),
             Report::ProbeClosed => self.probe_closed(id),
-            Report::Unchecked(tunnel) => self.unchecked(&tunnel),
+            Report::Unchecked(tunnel, forwarded) => self.unchecked(&tunnel, forwarded),
             Report::Exposed {
                 tunnel,
                 who,
@@ -717,7 +720,8 @@ impl Daemon {
             if let Some(run) = self.runs.get_mut(&tunnel.id).filter(|run| !run.sent) {
                 run.sent = true;
                 let mut spec = run.spec.clone();
-                if let (Spec::Expose(spec), Some(watch)) = (&mut spec, &run.watch) {
+                if let (Spec::Expose(spec), Some(watch)) = (&mut spec, &mut run.watch) {
+                    watch.forwarded = None;
                     spec.behind.clone_from(&watch.behind);
                     spec.again = !run.new;
                     tunnel.status = TunnelStatus::Checking;

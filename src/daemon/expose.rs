@@ -8,11 +8,12 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::thread;
 use std::time::Instant;
 
 use super::hosts::{Probe, Run, done, failed, reply_all, shut};
 use super::link::{Job, Spec};
-use super::probe::{Behind, Expose, Here};
+use super::probe::{Behind, Expose, Forwarded, Here};
 use super::{Asker, Daemon, log};
 use crate::proto::action::OpenTo;
 use crate::proto::reply::Error;
@@ -22,6 +23,7 @@ use crate::proto::state::{
 };
 use crate::proto::{ForeignText, HostId, Outcome, TunnelId};
 use crate::scan::who_can_connect;
+use crate::ssh::master::Master;
 
 /// What the daemon remembers of an expose while it runs.
 #[derive(Default)]
@@ -30,6 +32,8 @@ pub struct Watch {
     pub stopped: Arc<AtomicBool>,
     /// When its port was open. Scans that started before say nothing about it.
     since: Option<Instant>,
+    /// The port on this connection, once it is open.
+    pub forwarded: Option<Arc<Forwarded>>,
     /// Where it leads, see [`Here`].
     address: Option<IpAddr>,
     /// The program that the user exposed. Missing until one is there.
@@ -48,6 +52,17 @@ impl Watch {
             behind,
             ..Self::default()
         }
+    }
+
+    /// The thread of the connection can be busy with another expose for a long time, and until
+    /// then the port would stay open. It still has to confirm that the port is closed.
+    pub fn cancel_at_once(&self, master: &Arc<Master>) {
+        let Some(forwarded) = self.forwarded.clone() else {
+            return;
+        };
+        let master = master.clone();
+        // Without this thread, it only takes longer.
+        let _ = thread::Builder::new().spawn(move || forwarded.cancel(&master));
     }
 
     /// Whether a scan can say something about the open port.
@@ -149,8 +164,9 @@ impl Daemon {
             && let Direction::Expose { asked_for, .. } = &mut tunnel.direction
         {
             *asked_for = OpenTo::Anyone;
-            // It counts for the program that is there now.
-            (tunnel.program, tunnel.program_before) = (None, None);
+            // It counts for the program that the user sees. If yet another one has the port by
+            // now, it is asked again.
+            tunnel.program_before = None;
         }
         self.run_tunnel(id, false, asker);
     }
@@ -206,10 +222,21 @@ impl Daemon {
         }
     }
 
-    pub fn unchecked(&mut self, id: &TunnelId) {
+    pub fn unchecked(&mut self, id: &TunnelId, forwarded: Arc<Forwarded>) {
+        let Some(host_id) = self.tunnel(id).map(|tunnel| tunnel.host_id.clone()) else {
+            return;
+        };
         let Some(run) = self.runs.get_mut(id) else {
             return;
         };
+        if let Some(watch) = &mut run.watch {
+            watch.forwarded = Some(forwarded);
+            // The stop came before anybody knew that it was open.
+            let link = self.links.get(&host_id);
+            if let Some(link) = link.filter(|_| !run.stop_askers.is_empty()) {
+                watch.cancel_at_once(&link.master);
+            }
+        }
         // It was open, so whatever comes now belongs in the list.
         run.new = false;
         if let Some(tunnel) = self.tunnel(id) {
@@ -347,6 +374,9 @@ impl Daemon {
         for (host_id, tunnel) in to_close {
             log("another program has a port that is open to anyone: closing it");
             if let Some(link) = self.links.get(&host_id) {
+                if let Some(watch) = watch_of(&mut self.runs, &tunnel) {
+                    watch.cancel_at_once(&link.master);
+                }
                 let _ = link.jobs.send(Job::Close { tunnel });
             }
         }
