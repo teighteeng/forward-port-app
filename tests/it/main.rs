@@ -1,0 +1,7 @@
+//! One test program for all integration tests, so a module that uses only part of the rig
+//! does not leave the rest of it as dead code.
+
+mod cli;
+#[path = "../rig/mod.rs"]
+mod rig;
+mod rig_login;

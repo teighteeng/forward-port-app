@@ -29,28 +29,26 @@ pub struct Rig {
 
 impl Rig {
     pub fn start() -> Rig {
+        Self::start_on(free_port)
+    }
+
+    /// Asks `next_port` again for every attempt.
+    pub fn start_on(mut next_port: impl FnMut() -> u16) -> Rig {
         assert!(
             Path::new(SSHD).exists(),
             "{SSHD} is missing: install the OpenSSH server to run these tests \
              (Ubuntu: sudo apt install openssh-server)"
         );
-        let mut rig = Rig {
-            dir: new_dir(),
-            port: 0,
-            watcher: None,
-        };
-        keygen(&rig.dir.join("host_key"));
-        keygen(&rig.dir.join("client_key"));
-        fs::copy(
-            rig.dir.join("client_key.pub"),
-            rig.dir.join("authorized_keys"),
-        )
-        .expect("copy the public key");
-
-        // Another run can take the free port before sshd binds it, so try again.
+        // Another run can take the free port before sshd binds it, so try again. Stopping
+        // sshd removes its folder, so every attempt is a whole new rig.
         let mut log = String::new();
         for _ in 0..5 {
-            rig.port = free_port();
+            let mut rig = Rig {
+                dir: new_dir(),
+                port: next_port(),
+                watcher: None,
+            };
+            rig.make_keys();
             match rig.start_sshd() {
                 Ok(()) => {
                     rig.write_client_config();
@@ -58,7 +56,6 @@ impl Rig {
                 }
                 Err(e) => log = e,
             }
-            rig.stop_sshd();
         }
         panic!("sshd did not start:\n{log}");
     }
@@ -76,6 +73,16 @@ impl Rig {
         let mut command = app::ssh::command(&self.paths());
         command.arg(HOST).stdin(Stdio::null());
         command
+    }
+
+    fn make_keys(&self) {
+        keygen(&self.dir.join("host_key"));
+        keygen(&self.dir.join("client_key"));
+        fs::copy(
+            self.dir.join("client_key.pub"),
+            self.dir.join("authorized_keys"),
+        )
+        .expect("copy the public key");
     }
 
     fn start_sshd(&mut self) -> Result<(), String> {
@@ -99,7 +106,6 @@ PermitUserEnvironment no
             ),
         );
         let log = self.dir.join("sshd.log");
-        let _ = fs::remove_file(&log);
         let watcher = Command::new("/bin/sh")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rig/watch.sh"))
             .args([Path::new(SSHD), &self.dir.join("sshd_config"), &log])
@@ -216,7 +222,7 @@ fn write_private(path: &Path, text: &str) {
         .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
 }
 
-fn free_port() -> u16 {
+pub fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())
         .expect("find a free port")

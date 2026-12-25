@@ -1,11 +1,9 @@
-mod rig;
-
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rig::Rig;
+use crate::rig::{Rig, free_port};
 
 #[test]
 fn logs_in_and_runs_one_command() {
@@ -23,6 +21,25 @@ fn logs_in_and_runs_one_command() {
         String::from_utf8_lossy(&output.stdout).trim(),
         "from-the-rig"
     );
+}
+
+#[test]
+fn a_busy_first_port_is_tried_again() {
+    let busy = TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy_port = busy.local_addr().unwrap().port();
+    let mut tried = Vec::new();
+    let rig = Rig::start_on(|| {
+        tried.push(if tried.is_empty() {
+            busy_port
+        } else {
+            free_port()
+        });
+        *tried.last().unwrap()
+    });
+    assert!(tried.len() > 1);
+    assert_ne!(rig.port, busy_port);
+    let status = rig.ssh().arg("true").status().expect("run ssh");
+    assert!(status.success());
 }
 
 #[test]
