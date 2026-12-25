@@ -23,10 +23,11 @@ pub fn scan(session: &mut Session, name: &str, json: bool) -> Result<(), Failure
         Scan::Done {
             ports,
             ports_left_out,
+            may_miss_ports,
             ..
         } => {
             if !json {
-                print_ports(ports, *ports_left_out);
+                print_ports(ports, *ports_left_out, *may_miss_ports);
             }
             Ok(())
         }
@@ -38,7 +39,7 @@ pub fn scan(session: &mut Session, name: &str, json: bool) -> Result<(), Failure
     }
 }
 
-fn print_ports(ports: &[ListeningPort], left_out: u32) {
+fn print_ports(ports: &[ListeningPort], left_out: u32, may_miss: bool) {
     let rows = ports.iter().map(|port| {
         let program = port.program.as_ref().map_or("?", |name| name.as_str());
         let addresses: Vec<_> = port.addresses.iter().map(|a| a.as_str()).collect();
@@ -48,7 +49,9 @@ fn print_ports(ports: &[ListeningPort], left_out: u32) {
     let width = |row: &(u16, &str, String)| row.1.chars().count();
     let width = rows.iter().map(width).max().unwrap_or(0);
     let width = width.max("PROGRAM".len());
-    if rows.is_empty() {
+    if rows.is_empty() && may_miss {
+        say("the scan shows no ports");
+    } else if rows.is_empty() {
         say("no ports are open on the server");
     } else {
         say(&format!("{:>5}  {:<width$}  ADDRESS", "PORT", "PROGRAM"));
@@ -58,6 +61,9 @@ fn print_ports(ports: &[ListeningPort], left_out: u32) {
     }
     if left_out > 0 {
         say(&format!("and {left_out} more"));
+    }
+    if may_miss {
+        say("there can be more: the server does not let the scan see every port");
     }
 }
 

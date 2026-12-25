@@ -1,5 +1,5 @@
-//! Ports of this machine on a server, through the real daemon and a throwaway sshd. Only on Linux:
-//! without `ss` there is no scan yet, and then every expose has to ask first.
+//! Ports of this machine on a server, through the real daemon and a throwaway sshd. Only on Linux,
+//! for the `ss` that some tests change. The other scan tools are in `scan_tools`.
 //!
 //! With `GatewayPorts yes` a port really listens on every address of this machine, so whatever a
 //! test exposes leads to a small server of its own, and only for as long as the test runs.
@@ -29,11 +29,11 @@ use crate::rig::{HOST, Rig, locked_key, write_private};
 use crate::tunnels::{World, ask, host, is_running, program};
 
 /// An expose needs up to five scans, one after the other.
-const PATIENCE: Duration = Duration::from_secs(30);
+pub const PATIENCE: Duration = Duration::from_secs(30);
 
 const PUBLIC: &str = "GatewayPorts yes";
 
-fn world(sshd_config: &str) -> World {
+pub fn world(sshd_config: &str) -> World {
     World::with(Rig::start_with(sshd_config), |config| config)
 }
 
@@ -73,7 +73,7 @@ impl Tool {
     }
 }
 
-fn expose(local_port: u16, server_port: u16, open_to: OpenTo) -> Action {
+pub fn expose(local_port: u16, server_port: u16, open_to: OpenTo) -> Action {
     Action::Expose {
         host_id: HOST.into(),
         local_port,
@@ -84,7 +84,7 @@ fn expose(local_port: u16, server_port: u16, open_to: OpenTo) -> Action {
 
 /// A free one, and not among those that the system gives out by itself: there another test can get
 /// it at the moment it is closed.
-fn server_port() -> u16 {
+pub fn server_port() -> u16 {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     loop {
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
@@ -95,7 +95,7 @@ fn server_port() -> u16 {
     }
 }
 
-fn who(tunnel: &Tunnel) -> WhoCanConnect {
+pub fn who(tunnel: &Tunnel) -> WhoCanConnect {
     match tunnel.direction {
         Direction::Expose {
             who_can_connect, ..
@@ -104,7 +104,7 @@ fn who(tunnel: &Tunnel) -> WhoCanConnect {
     }
 }
 
-fn get<'a>(state: &'a State, id: &TunnelId) -> &'a Tunnel {
+pub fn get<'a>(state: &'a State, id: &TunnelId) -> &'a Tunnel {
     state
         .tunnels
         .iter()
@@ -112,7 +112,7 @@ fn get<'a>(state: &'a State, id: &TunnelId) -> &'a Tunnel {
         .unwrap()
 }
 
-fn failure(outcome: Outcome) -> Error {
+pub fn failure(outcome: Outcome) -> Error {
     match outcome {
         Outcome::Failed { error, .. } => error,
         done => panic!("{done:?}"),
@@ -132,7 +132,17 @@ fn is_server_port_taken(outcome: &Outcome) -> bool {
     )
 }
 
-fn client(world: &World) -> Raw {
+/// The servers of all tests are this one machine. When another one gets the port of a probe right
+/// after it is closed, it looks as if the probe was still open, and its connection ends.
+pub fn is_port_of_probe_taken(outcome: &Outcome) -> bool {
+    let error = Error::Refused {
+        reason: Refusal::Other,
+        tunnel_id: None,
+    };
+    matches!(outcome, Outcome::Failed { error: it, ssh_text } if *it == error && ssh_text.is_empty())
+}
+
+pub fn client(world: &World) -> Raw {
     world.ok(&["status"]);
     let client = Raw::join(&world.home);
     client.stream.set_read_timeout(Some(PATIENCE)).unwrap();
@@ -140,7 +150,7 @@ fn client(world: &World) -> Raw {
 }
 
 /// At any free port of the server. Another test can take one meanwhile, then it is another one.
-fn open(client: &mut Raw, local_port: u16, open_to: OpenTo) -> Tunnel {
+pub fn open(client: &mut Raw, local_port: u16, open_to: OpenTo) -> Tunnel {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     for _ in 0..5 {
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
@@ -149,13 +159,17 @@ fn open(client: &mut Raw, local_port: u16, open_to: OpenTo) -> Tunnel {
             Outcome::Done { tunnel_id, .. } => {
                 return get(client.state.as_ref().unwrap(), &tunnel_id.unwrap()).clone();
             }
-            outcome => assert!(is_server_port_taken(&outcome), "{outcome:?}"),
+            outcome => {
+                let is_free_again =
+                    is_server_port_taken(&outcome) || is_port_of_probe_taken(&outcome);
+                assert!(is_free_again, "{outcome:?}");
+            }
         }
     }
     panic!("every free port was taken at once");
 }
 
-fn stop(client: &mut Raw, tunnel: &Tunnel) {
+pub fn stop(client: &mut Raw, tunnel: &Tunnel) {
     let tunnel_id = tunnel.id.clone();
     let id = format!("stop-{}", tunnel_id.0);
     assert!(is_done(&client.act(&id, Action::Stop { tunnel_id })));
@@ -209,18 +223,18 @@ fn open_ports(world: &World) -> Vec<u16> {
 }
 
 /// No probe, no port and no tunnel.
-fn assert_nothing_left(world: &World) {
+pub fn assert_nothing_left(world: &World) {
     // The server ends an ended connection by itself.
     wait_until("no port is left", || open_ports(world).is_empty());
     assert_eq!(world.state().tunnels, []);
 }
 
-const WOULD_OPEN: Error = Error::Closed {
+pub const WOULD_OPEN: Error = Error::Closed {
     reason: ClosedReason::WouldOpenToAnyone,
     tunnel_id: None,
 };
 
-fn cannot_tell(cause: CannotTell) -> ClosedReason {
+pub fn cannot_tell(cause: CannotTell) -> ClosedReason {
     ClosedReason::CannotTell { cause }
 }
 
@@ -635,7 +649,7 @@ fn a_low_port_of_the_server_needs_root() {
 }
 
 /// Accepts one connection and keeps it.
-fn patient_program() -> u16 {
+pub fn patient_program() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     thread::spawn(move || {
@@ -830,10 +844,10 @@ fn listens_as_another_program() {
 }
 
 /// This test program under another name, listening on a port.
-struct Program(Child);
+pub struct Program(Child);
 
 impl Program {
-    fn start(world: &World, name: &str, port: u16) -> Program {
+    pub fn start(world: &World, name: &str, port: u16) -> Program {
         let path = world.rig.dir.join(name);
         if !path.exists() {
             symlink(std::env::current_exe().unwrap(), &path).unwrap();
@@ -862,13 +876,13 @@ impl Drop for Program {
     }
 }
 
-fn look(client: &mut Raw, id: &TunnelId) -> Tunnel {
+pub fn look(client: &mut Raw, id: &TunnelId) -> Tunnel {
     let scan = Action::Scan { host_id: None };
     assert!(is_done(&client.act("look", scan)));
     get(client.state.as_ref().unwrap(), id).clone()
 }
 
-fn named(name: &str) -> Option<Label> {
+pub fn named(name: &str) -> Option<Label> {
     Some(Label::new(name))
 }
 

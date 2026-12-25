@@ -469,6 +469,21 @@ fn one_host() -> Vec<Fixture> {
             }),
         ),
         not_drawn(
+            "state-scan-may-miss-ports",
+            "the server has only `lsof`, which shows only the programs of the user",
+            {
+                let mut state = atlas_with(vec![]);
+                let mut ports = atlas_ports();
+                ports.retain(|port| port.program.is_some());
+                let mut scan = Scan::done(NOW - 8, ports);
+                if let Scan::Done { may_miss_ports, .. } = &mut scan {
+                    *may_miss_ports = true;
+                }
+                state.host(ATLAS).scan = scan;
+                state
+            },
+        ),
+        not_drawn(
             "state-host-added",
             "a host added by hand, which can be removed",
             {

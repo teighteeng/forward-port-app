@@ -410,7 +410,7 @@ fn why_refused(master: &Master, spec: &Expose, now: &Scan, ssh_text: &str) -> No
         None if spec.server_port < 1024 && scan::is_root(master) != Some(true) => {
             Refusal::ServerPortNeedsRoot
         }
-        None if matches!(now, Scan::Done { .. }) => Refusal::ServerSaidNo,
+        None if scan::is_complete_for(now, spec.server_port) => Refusal::ServerSaidNo,
         // Most likely taken, but nobody can see that.
         None => Refusal::Other,
     };

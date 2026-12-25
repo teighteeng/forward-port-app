@@ -18,8 +18,7 @@ use super::{Asker, Daemon, log};
 use crate::proto::action::OpenTo;
 use crate::proto::reply::Error;
 use crate::proto::state::{
-    Answering, ClosedReason, Direction, PortUser, Refusal, Scan, Tunnel, TunnelStatus,
-    WhoCanConnect,
+    ClosedReason, Direction, PortUser, Refusal, Scan, Tunnel, TunnelStatus, WhoCanConnect,
 };
 use crate::proto::{ForeignText, HostId, Label, Outcome, TunnelId};
 use crate::scan::{addresses, is_complete_for, who_still_can};
@@ -373,7 +372,8 @@ impl Daemon {
             tunnel.answering = here.answering;
             let Some(now) = here.behind else {
                 let has_no_name = before.is_some_and(|before| before.program.is_none());
-                watch.was_gone |= has_no_name && here.answering == Answering::No;
+                // Also when the tool may have missed it: another one can have come meanwhile.
+                watch.was_gone |= has_no_name && matches!(scan, Scan::Done { .. });
                 continue;
             };
             let Some(before) = before else {

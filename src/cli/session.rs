@@ -188,7 +188,9 @@ fn not_connected(reason: ConnectFailure) -> &'static str {
 pub fn no_scan(scan: &Scan) -> &'static str {
     match scan {
         Scan::NoShell => "the server runs no commands, so its ports cannot be listed",
-        Scan::NoTool => "the server has no `ss`, so its ports cannot be listed",
+        Scan::NoTool => {
+            "the server has no `ss`, `netstat` or `lsof`, so its ports cannot be listed"
+        }
         _ => "the scan did not work",
     }
 }
