@@ -23,6 +23,7 @@ pub fn prompt(id: &str, action: &str, question: Question) -> Prompt {
         host_id: ATLAS.into(),
         login_host: "atlas-staging".into(),
         login_user: "deploy".into(),
+        from_proxy_command: None,
         wrong_answer: false,
         question,
     }
@@ -128,6 +129,8 @@ fn prompts() -> Vec<Fixture> {
     jump.host_id = "h7".into();
     jump.login_host = "edge-gate".into();
     jump.login_user = "jump".into();
+    let mut proxy = prompt("p1", "a1", server_says("jump@edge-gate's password:"));
+    proxy.from_proxy_command = Some(true);
     vec![
         ask(
             "prompt-key-passphrase",
@@ -166,6 +169,10 @@ fn prompts() -> Vec<Fixture> {
                 &[],
                 DaemonMessage::Prompt(jump),
             )
+        },
+        Fixture {
+            not_drawn: "an ssh in the ProxyCommand of the host asks, for a server that nobody knows",
+            ..from_daemon("prompt-proxy-command", &[], DaemonMessage::Prompt(proxy))
         },
     ]
 }
@@ -361,7 +368,7 @@ fn list_errors() -> Body {
             ConnectFailure::Other,
             "kex_exchange_identification: Connection closed by remote host",
         ),
-        (Error::LoginCancelled, ""),
+        (Error::LoginCancelled { timed_out: None }, ""),
         (
             Error::LoginElsewhere {
                 client_id: "c2".into(),
@@ -405,6 +412,12 @@ fn list_errors() -> Body {
         invalid(Field::KeyFile, ValueProblem::NotFound),
         invalid(Field::JumpHost, ValueProblem::NotFound),
         invalid(Field::ScanEverySeconds, ValueProblem::NotAllowed),
+        (
+            Error::LoginCancelled {
+                timed_out: Some(true),
+            },
+            "",
+        ),
     ];
     let mut messages: Vec<_> = (1..)
         .zip(errors)

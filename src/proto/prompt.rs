@@ -18,6 +18,11 @@ pub struct Prompt {
     /// Where this login goes, and as whom: the host itself, or its jump host.
     pub login_host: Label,
     pub login_user: Label,
+    /// True when another ssh asks, almost always one in the `ProxyCommand` of a host. Then
+    /// `login_host` and `login_user` are only the host on whose way it runs: nobody knows which
+    /// server gets the answer. The question is always [`Question::ServerSays`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_proxy_command: Option<bool>,
     /// The answer before this one was not accepted.
     pub wrong_answer: bool,
     pub question: Question,

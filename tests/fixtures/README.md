@@ -40,6 +40,8 @@ has no twin.
 | `state-unreachable` | Host unreachable |
 | `state-host-key-changed` | Host key changed, blocked; 40x24, host key changed; Host key changed, not connected (popover) |
 | `state-host-key-changed-port` | Host key changed, host on port 2222 |
+| `state-host-key-changed-jump` | Not drawn: the host key of a jump host changed, so the host behind it is blocked |
+| `state-touch-key` | Not drawn: ssh waits until somebody touches a security key |
 | `state-scanning` | Scanning |
 | `state-scan-failed` | Not drawn: the scan tool is there but fails |
 | `state-same-port-twice` | Not drawn: two programs have the same port on different addresses |
@@ -69,6 +71,7 @@ has no twin.
 | `prompt-server-imitates` | A server that imitates the passphrase question |
 | `prompt-new-host-key` | First connection, confirm host key |
 | `prompt-jump-host-password` | Not drawn: ssh's own password question, asked for the jump host of maple-db |
+| `prompt-proxy-command` | Not drawn: an ssh in the ProxyCommand of the host asks, for a server that nobody knows |
 | `reply-would-open-to-anyone` | Asked for server only, the server would open it to anyone |
 | `reply-cannot-tell` | The scan cannot tell who could connect |
 | `reply-cannot-tell-no-scan` | No scan tool: exposing always asks first |

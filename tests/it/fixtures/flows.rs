@@ -309,7 +309,10 @@ fn new_host_key_cancelled() -> Fixture {
     answer(&mut talk, "p1", Answer::Cancel);
     talk.helper(AskpassReply::AskpassCancel);
     talk.state(&[Tui], &small());
-    talk.daemon(Tui, failed("a1", Error::LoginCancelled, ""));
+    talk.daemon(
+        Tui,
+        failed("a1", Error::LoginCancelled { timed_out: None }, ""),
+    );
     // The second time the user trusts it.
     ask(&mut talk, "p2", "a2");
     answer(&mut talk, "p2", Answer::TrustHostKey);

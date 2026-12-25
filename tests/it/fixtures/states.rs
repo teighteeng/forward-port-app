@@ -328,6 +328,7 @@ fn one_host() -> Vec<Fixture> {
                     saved_fingerprint: Some(FINGERPRINT.into()),
                     fingerprint: OTHER_FINGERPRINT.into(),
                     remove_command: "ssh-keygen -R 192.0.2.17".into(),
+                    jump_host: None,
                 };
                 state.drop_host(ATLAS, changed, TunnelStatus::Stopped);
                 state
@@ -345,7 +346,31 @@ fn one_host() -> Vec<Fixture> {
                     saved_fingerprint: Some(OTHER_FINGERPRINT.into()),
                     fingerprint: FINGERPRINT.into(),
                     remove_command: r#"ssh-keygen -R "[203.0.113.5]:2222""#.into(),
+                    jump_host: None,
                 };
+            }),
+        ),
+        not_drawn(
+            "state-host-key-changed-jump",
+            "the host key of a jump host changed, so the host behind it is blocked",
+            changed(|state| {
+                state.host(MAPLE).connection = Connection::HostKeyChanged {
+                    key_type: "ED25519".into(),
+                    saved_fingerprint: Some(OTHER_FINGERPRINT.into()),
+                    fingerprint: FINGERPRINT.into(),
+                    remove_command: "ssh-keygen -f /home/deploy/.ssh/known_hosts2 -R 203.0.113.5"
+                        .into(),
+                    jump_host: Some("edge-gate".into()),
+                };
+            }),
+        ),
+        not_drawn(
+            "state-touch-key",
+            "ssh waits until somebody touches a security key",
+            changed(|state| {
+                let host = state.host(MAPLE);
+                host.connection = Connection::Connecting;
+                host.touch_key = Some(format!("ED25519-SK {FINGERPRINT}").as_str().into());
             }),
         ),
         screen("state-scanning", &["Scanning"], &[], {

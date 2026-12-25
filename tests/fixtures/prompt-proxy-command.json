@@ -1,0 +1,16 @@
+{
+  "type": "prompt",
+  "id": "p1",
+  "action_id": "a1",
+  "host_id": "h1",
+  "login_host": "atlas-staging",
+  "login_user": "deploy",
+  "from_proxy_command": true,
+  "wrong_answer": false,
+  "question": {
+    "type": "server_says",
+    "server_text": [
+      "jump@edge-gate's password:"
+    ]
+  }
+}

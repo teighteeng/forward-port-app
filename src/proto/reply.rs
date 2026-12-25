@@ -47,7 +47,12 @@ pub enum Error {
         reason: ConnectFailure,
     },
     /// The user cancelled, or the client that held the login left.
-    LoginCancelled,
+    LoginCancelled {
+        /// True when nobody did: the question was open for almost 2 minutes, and then a server
+        /// ends the login.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timed_out: Option<bool>,
+    },
     /// Another client is logging in to this host.
     LoginElsewhere {
         client_id: ClientId,
