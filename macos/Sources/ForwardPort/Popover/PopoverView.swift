@@ -9,22 +9,47 @@ struct PopoverView: View {
     var body: some View {
         VStack(spacing: 0) {
             if model.popover.sample != nil { sampleBanner }
-            if let message = model.popover.message {
-                MessageView(message: message, perform: model.perform)
-            } else if let list = model.popover.hostList {
-                HostListView(list: list, perform: model.perform)
+            if let notice = model.popover.notice {
+                NoticeView(notice: notice, perform: model.perform)
+                Divider()
             }
+            screen.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             MacCheckView(model: model)
             Divider()
-            HStack {
-                Spacer()
-                gearMenu
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 40)
+            footer
         }
         .frame(width: Self.size.width, height: Self.size.height)
+    }
+
+    @ViewBuilder
+    private var screen: some View {
+        if let message = model.popover.message {
+            MessageView(message: message, perform: model.perform)
+        } else if let host = model.popover.hostDetail {
+            HostDetailView(model: model, host: host)
+        } else if let list = model.popover.tunnelList {
+            TunnelListView(model: model, list: list)
+        } else if let list = model.popover.hostList {
+            HostListView(list: list, filter: $model.popover.hostFilter, perform: model.perform)
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            if let host = model.popover.hostDetail, let scanned = host.scanned {
+                ScanAgeView(model: model, scanned: scanned)
+                Spacer(minLength: 0)
+                IconButton(symbol: "arrow.clockwise", label: HostDetail.scanLabel) {
+                    model.perform(host.scanAgain)
+                }
+            } else {
+                Spacer(minLength: 0)
+            }
+            gearMenu
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 40)
     }
 
     /// On every screen, so nobody takes the samples for real tunnels.
@@ -64,5 +89,27 @@ struct PopoverView: View {
         .fixedSize()
         .help("Settings and more")
         .accessibilityLabel("Settings and more")
+    }
+}
+
+/// "Scanned 8 s ago". Only this text is drawn again every second, and only while the popover
+/// is on screen: its views stay alive when it closes.
+private struct ScanAgeView: View {
+    @ObservedObject var model: AppModel
+    let scanned: HostDetail.ScanAge
+
+    var body: some View {
+        if model.popover.isShown {
+            TimelineView(.periodic(from: .now, by: 1)) { context in text(at: context.date) }
+        } else {
+            text(at: .now)
+        }
+    }
+
+    private func text(at date: Date) -> some View {
+        Text(scanned.text(now: model.popover.now(date)))
+            .font(.subheadline)
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
     }
 }
