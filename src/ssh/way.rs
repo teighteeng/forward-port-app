@@ -28,6 +28,9 @@ pub struct Leg {
     /// As in the SSH config.
     pub name: String,
     pub settings: Settings,
+    /// The jump hosts before this one, when one `ProxyJump` lists them all. As for `-J`. Else its
+    /// own settings say how to get there.
+    pub through: Option<String>,
 }
 
 /// `command` makes a new one from [`super::command`]. Ends early where settings cannot be read:
@@ -43,20 +46,28 @@ pub fn read(command: impl Fn() -> std::io::Result<Command>, host: &str) -> Way {
         }
         let settings = settings::read(command, name).ok()?;
         let name = name.to_string();
-        Some(Leg { name, settings })
+        Some(Leg {
+            name,
+            settings,
+            through: None,
+        })
     };
     let mut legs: Vec<Leg> = read(host, None, None).into_iter().collect();
     let mut last = 0;
     // The ssh for the last jump host gets the others with `-J`, and the first one in the list
     // can have a `ProxyJump` of its own.
-    while let Some(leg) = legs.get(last).cloned() {
-        for jump in leg.settings.jumps().rev() {
+    while let Some(Leg { settings, .. }) = legs.get(last).cloned() {
+        let jumps: Vec<_> = settings.jumps().collect();
+        for (place, jump) in jumps.iter().enumerate().rev() {
             // ssh would take it for an option.
             if legs.len() >= MAX_LEGS || jump.name.starts_with('-') {
                 break;
             }
             match read(jump.name, jump.user, jump.port) {
-                Some(leg) => legs.push(leg),
+                Some(leg) => legs.push(Leg {
+                    through: settings.jumps_before(place),
+                    ..leg
+                }),
                 None => break,
             }
         }
@@ -186,6 +197,7 @@ pub mod tests {
     pub fn leg(name: &str, user: &str, address: &str, port: u16) -> Leg {
         Leg {
             name: name.into(),
+            through: None,
             settings: Settings {
                 user: user.into(),
                 address: address.into(),

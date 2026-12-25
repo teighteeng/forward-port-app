@@ -9,6 +9,9 @@
 //! | `netstat` on macOS and the BSDs | yes | none; `lsof` adds those of the user | yes |
 //! | `lsof` alone | those of the user | those of the user | those of the user |
 //!
+//! FreeBSD can be set to show a user only their own sockets. Its `netstat` then does not have
+//! every port, and [`script`] asks for that setting.
+//!
 //! What a tool cannot show is "cannot tell" and never "not there": see
 //! `may_miss_ports` in [`Scan`], and the `None` of [`is_port_unused`].
 
@@ -129,7 +132,7 @@ fn listening(answer: &[Part], now: u64) -> Scan {
         }
     }
     let (ports, is_readable) = rows::ports(&rows);
-    is_blind |= ports.is_empty();
+    is_blind |= ports.is_empty() || answer.iter().any(|part| part.is_partial);
     let mut scan = Scan::done(now, ports);
     if let Scan::Done { may_miss_ports, .. } = &mut scan {
         *may_miss_ports = is_blind || !is_readable;
@@ -147,19 +150,42 @@ pub fn reached_by(scan: &Scan, port: u16) -> Option<(&ListeningPort, IpAddr)> {
     let Scan::Done { ports, .. } = scan else {
         return None;
     };
-    (ports.iter().filter(|row| row.port == port))
-        .flat_map(|row| row.addresses.iter().map(move |address| (row, address)))
-        .filter_map(|(row, address)| Some((row, address.as_str().parse().ok()?)))
-        .map(|(row, address): (_, IpAddr)| match address {
-            IpAddr::V4(v4) if v4.is_unspecified() => (row, IpAddr::from([127, 0, 0, 1])),
-            IpAddr::V6(v6) if v6.is_unspecified() => (row, IpAddr::from([0, 0, 0, 0, 0, 0, 0, 1])),
-            _ => (row, address),
+    let rows = ports.iter().enumerate().filter(|(_, row)| row.port == port);
+    let (place, address) = first_reached(rows)?;
+    Some((&ports[place], address))
+}
+
+/// The place of the row that a connection reaches, and the address for it. All rows have the same
+/// port.
+fn first_reached<'a>(
+    rows: impl Iterator<Item = (usize, &'a ListeningPort)>,
+) -> Option<(usize, IpAddr)> {
+    rows.flat_map(|(place, row)| row.addresses.iter().map(move |address| (place, address)))
+        .filter_map(|(place, address)| Some((place, address.as_str().parse().ok()?)))
+        .map(|(place, address): (_, IpAddr)| match address {
+            // The system prefers the exact address to all of its kind.
+            IpAddr::V4(v4) if v4 == Ipv4Addr::LOCALHOST => (0, place, address),
+            IpAddr::V4(v4) if v4.is_unspecified() => (1, place, Ipv4Addr::LOCALHOST.into()),
+            IpAddr::V6(v6) if v6.is_loopback() => (2, place, address),
+            IpAddr::V6(v6) if v6.is_unspecified() => (3, place, Ipv6Addr::LOCALHOST.into()),
+            _ => (4, place, address),
         })
-        .min_by_key(|(_, address)| match address {
-            IpAddr::V4(v4) if v4.octets() == [127, 0, 0, 1] => 0,
-            IpAddr::V6(v6) if v6.is_loopback() => 1,
-            _ => 2,
-        })
+        .min_by_key(|(rank, ..)| *rank)
+        .map(|(_, place, address)| (place, address))
+}
+
+/// Marks the rows that [`reached_by`] never gives, so that no client has to know that rule.
+pub fn mark_not_reached(scan: &mut Scan) {
+    let Scan::Done { ports, .. } = scan else {
+        return;
+    };
+    // They are sorted by port.
+    for rows in ports.chunk_by_mut(|a, b| a.port == b.port) {
+        let reached = first_reached(rows.iter().enumerate()).map(|(place, _)| place);
+        for (place, row) in rows.iter_mut().enumerate() {
+            row.not_reached = reached.is_some_and(|reached| reached != place);
+        }
+    }
 }
 
 /// The program that has the port on exactly this address, or on all of its kind.
@@ -293,8 +319,9 @@ mod tests {
             program: Some(program.into()),
             usually: None,
             system: false,
+            not_reached: false,
         };
-        let scan = Scan::done(
+        let mut scan = Scan::done(
             0,
             vec![
                 row(80, "public", &["192.0.2.1"]),
@@ -302,6 +329,8 @@ mod tests {
                 row(81, "all", &["0.0.0.0", "::"]),
                 row(82, "six", &["::"]),
                 row(83, "other", &["192.0.2.1"]),
+                row(85, "exact", &["127.0.0.1"]),
+                row(85, "wide", &["0.0.0.0"]),
             ],
         );
         for (port, program, address) in [
@@ -309,6 +338,7 @@ mod tests {
             (81, "all", "127.0.0.1"),
             (82, "six", "::1"),
             (83, "other", "192.0.2.1"),
+            (85, "exact", "127.0.0.1"),
         ] {
             let (row, reached) = reached_by(&scan, port).unwrap();
             assert_eq!(row.program, Some(program.into()));
@@ -316,6 +346,13 @@ mod tests {
         }
         assert!(reached_by(&scan, 84).is_none());
         assert!(reached_by(&Scan::NoTool, 80).is_none());
+        mark_not_reached(&mut scan);
+        let Scan::Done { ports, .. } = &scan else {
+            panic!("not done");
+        };
+        let not_reached = ports.iter().filter(|row| row.not_reached);
+        let names: Vec<_> = not_reached.filter_map(|row| row.program.clone()).collect();
+        assert_eq!(names, ["public".into(), "wide".into()]);
         for (port, address, program) in [
             (80, "127.0.0.1", Some("private")),
             (80, "::1", None),
@@ -390,7 +427,18 @@ mod tests {
 
     fn part(tool: Tool, lines: &[&str]) -> Part {
         let lines = lines.iter().map(|line| line.to_string()).collect();
-        Part { tool, lines }
+        Part {
+            tool,
+            lines,
+            is_partial: false,
+        }
+    }
+
+    fn partial(part: Part) -> Part {
+        Part {
+            is_partial: true,
+            ..part
+        }
     }
 
     #[test]
@@ -424,6 +472,8 @@ mod tests {
                 vec![part(Tool::BsdNetstat, &[bsd]), part(Tool::Lsof, &other)],
                 false,
             ),
+            // It shows only the sockets of the user.
+            (vec![partial(part(Tool::BsdNetstat, &[bsd]))], true),
             // The first one is blind.
             (
                 vec![part(Tool::BsdNetstat, &[]), part(Tool::Lsof, &mine)],
@@ -478,6 +528,50 @@ mod tests {
     }
 
     /// The real script, with made-up tools.
+    fn answer_with(system: &str, tools: &[(&str, &str)]) -> Result<Vec<Part>, Scan> {
+        // Functions, because `command -v` finds them and no folder is needed. An `exit` in
+        // one would end the script.
+        let mut script = format!("PATH=/nowhere; uname() {{ echo {system}; }}\n");
+        for (name, body) in tools {
+            script += &format!("{name}() ( {body}\n)\n");
+        }
+        // The folders that it adds can have real tools.
+        let text = script::text(Question::Listening);
+        script += &text.replace("PATH=\"$PATH:/usr/sbin:/sbin\"\n", "");
+        let limit = Duration::from_secs(10);
+        script::answer(run(Command::new("/bin/sh"), script.as_bytes(), limit))
+    }
+
+    #[test]
+    fn a_bsd_that_hides_the_sockets_of_others_may_miss_ports() {
+        let netstat = ("netstat", "echo tcp4 0 0 127.0.0.1.80 '*.*' LISTEN");
+        let lsof = ("lsof", "exit 1");
+        let (user, root) = (("id", "echo 1001"), ("id", "echo 0"));
+        // The real one prints one line for each name.
+        let says = |values: &'static str| ("sysctl", values);
+        let (open, uids, gids) = (
+            says("[ $# = 3 ] && echo 1 && echo 1"),
+            says("echo 0; echo 1"),
+            says("echo 1; echo 0"),
+        );
+        let unknown = says("echo unknown oid >&2; exit 1");
+        for (tools, may_miss) in [
+            (&[netstat, user, open][..], false),
+            (&[netstat, user, uids], true),
+            (&[netstat, user, gids], true),
+            (&[netstat, lsof, user, uids], true),
+            (&[netstat, root, uids], false),
+            // Nobody knows who it is.
+            (&[netstat, uids], true),
+            (&[netstat, user, unknown], false),
+            (&[netstat, user], false),
+        ] {
+            let scan = listening(&answer_with("FreeBSD", tools).unwrap(), 0);
+            assert_eq!(is_complete_for(&scan, 80), !may_miss, "{tools:?}");
+            assert_eq!(addresses(&scan, 80), ["127.0.0.1".into()], "{tools:?}");
+        }
+    }
+
     #[test]
     fn the_first_tool_that_is_there_answers() {
         // (system, tools with what they do, the parts of the answer)
@@ -548,17 +642,7 @@ mod tests {
             ("SunOS", &[netstat], Err(Scan::NoTool)),
         ];
         for (system, tools, expected) in cases {
-            // Functions, because `command -v` finds them and no folder is needed. An `exit` in
-            // one would end the script.
-            let mut script = format!("PATH=/nowhere; uname() {{ echo {system}; }}\n");
-            for (name, body) in *tools {
-                script += &format!("{name}() ( {body}\n)\n");
-            }
-            // The folders that it adds can have real tools.
-            let text = script::text(Question::Listening);
-            script += &text.replace("PATH=\"$PATH:/usr/sbin:/sbin\"\n", "");
-            let limit = Duration::from_secs(10);
-            let answer = script::answer(run(Command::new("/bin/sh"), script.as_bytes(), limit));
+            let answer = answer_with(system, tools);
             let expected = (expected.as_ref().map_err(Scan::clone)).map(|parts| {
                 parts
                     .iter()

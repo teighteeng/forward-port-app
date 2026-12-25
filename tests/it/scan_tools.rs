@@ -15,7 +15,7 @@ use app::proto::state::*;
 
 use crate::client::{Raw, is_done};
 use crate::exposes::{
-    Program, WOULD_OPEN, assert_nothing_left, cannot_tell, client, expose, failure, get,
+    Program, WOULD_OPEN, assert_nothing_left, cannot_tell, client, connect, expose, failure, get,
     is_port_of_probe_taken, look, named, open, patient_program, server_port, stop, who, world,
 };
 use crate::rig::{HOST, write_private};
@@ -340,4 +340,36 @@ fn a_mac_that_exposes_a_port() {
     look(&mut client, &tunnel.id);
     client.wait_for_state(|state| state.tunnels[0].status == changed);
     drop(second);
+}
+
+/// FreeBSD can hide the sockets of other users, and nothing in the answer of `netstat` says so.
+#[test]
+fn a_bsd_server_that_hides_other_users_confirms_nothing() {
+    let (world, machine) = server("", "FreeBSD", &[BSD_NETSTAT]);
+    let setting = |value: u8| {
+        format!("[ \"$1 $2\" = '-n security.bsd.see_other_uids' ] && echo {value} && echo 1")
+    };
+    machine.says("sysctl", &setting(0));
+    machine.says("id", "echo 1001");
+    let mut client = client(&world);
+    let local = program("hello");
+    connect(&mut client);
+    let (rows, may_miss) = row(&scan(&mut client), local);
+    assert_eq!((rows.len(), may_miss), (1, true));
+    let mut try_once = || client.act("a", expose(local, server_port(), OpenTo::ServerOnly));
+    let mut outcome = try_once();
+    for _ in 0..3 {
+        if is_port_of_probe_taken(&outcome) {
+            outcome = try_once();
+        }
+    }
+    let reason = cannot_tell(CannotTell::UnclearScan);
+    let tunnel_id = None;
+    assert_eq!(failure(outcome), Error::Closed { reason, tunnel_id });
+
+    machine.says("sysctl", &setting(1));
+    let tunnel = open(&mut client, local, OpenTo::ServerOnly);
+    assert_eq!(who(&tunnel), WhoCanConnect::ServerOnly);
+    stop(&mut client, &tunnel);
+    assert_nothing_left(&world);
 }

@@ -55,11 +55,18 @@ pub fn port(port: u16, program: &str, address: &str) -> ListeningPort {
         program: Some(program.into()),
         usually: None,
         system: false,
+        not_reached: false,
     }
 }
 
 fn system(mut port: ListeningPort) -> ListeningPort {
     port.system = true;
+    port
+}
+
+/// Another program has the port where ssh looks first.
+pub fn not_reached(mut port: ListeningPort) -> ListeningPort {
+    port.not_reached = true;
     port
 }
 

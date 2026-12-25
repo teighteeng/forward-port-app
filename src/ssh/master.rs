@@ -2,7 +2,7 @@
 //! and tunnels go through its socket.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use super::Askpass;
 use super::run::{Output, RunError, run};
-use super::way::{self, Way};
+use super::way::{self, Leg, Way};
 use crate::paths::Paths;
 use crate::proto::ForeignText;
 use crate::proto::state::ConnectFailure;
@@ -29,11 +29,19 @@ const CONTROL_LIMIT: Duration = Duration::from_secs(5);
 /// For an answer that the server gives, as for a port that it has to open.
 const SERVER_LIMIT: Duration = Duration::from_secs(10);
 
+/// For a jump host to show its key.
+const GREETING_LIMIT: Duration = Duration::from_secs(10);
+
 /// For a master to end by itself before it is killed.
 const END_LIMIT: Duration = Duration::from_secs(2);
 
 /// For the system to clean up after a kill.
 const KILL_LIMIT: Duration = Duration::from_secs(1);
+
+/// A server can send a banner of any length, and a forward writes a line for every connection
+/// that its program refuses. Only the last part of the log is ever read.
+const LOG_READ: u64 = 64 * 1024;
+const LOG_LIMIT: u64 = 1024 * 1024;
 
 /// The user's config can set all of these; it must not push the master into the background,
 /// open its own tunnels, or hide why a login failed.
@@ -143,6 +151,30 @@ impl Master {
         way::read(|| super::command(&self.paths), &self.host)
     }
 
+    /// What ssh says when it goes only as far as this jump host. It never asks, and it sends that
+    /// host no key and no password. The ones before it on the way are logged in to as always.
+    pub fn greeting_of(&self, leg: &Leg) -> Option<String> {
+        let mut command = super::command(&self.paths).ok()?;
+        command.args(["-N", "-T", "-S", "none", "-l", &leg.settings.user]);
+        command.args(["-p", &leg.settings.port.to_string()]);
+        if let Some(jumps) = &leg.through {
+            command.args(["-J", jumps]);
+        }
+        for option in [
+            "ControlMaster=no",
+            "ForkAfterAuthentication=no",
+            "ClearAllForwardings=yes",
+            "RemoteCommand=none",
+            "LogLevel=INFO",
+            "PreferredAuthentications=none",
+        ] {
+            command.args(["-o", option]);
+        }
+        command.arg("--").arg(&leg.name);
+        let output = run(command, b"", GREETING_LIMIT).ok()?;
+        Some(String::from_utf8_lossy(&output.stderr).into_owned())
+    }
+
     pub fn asks(&self) -> bool {
         self.askpass.is_some()
     }
@@ -181,6 +213,7 @@ impl Master {
                 drop(process);
                 return Err(self.why());
             }
+            self.limit_log();
             // ssh makes it right after the login, already open for connections.
             if self.socket.exists() {
                 process.ready = true;
@@ -389,7 +422,17 @@ impl Master {
         if is_over {
             return Err(RunError::CannotRun(io::ErrorKind::NotConnected.into()));
         }
+        self.limit_log();
         run(command, input, limit)
+    }
+
+    /// Empties the log when it is too long. Both of its writers, `-E` and stderr, append, so
+    /// they go on at the new end. What they write at this very moment can be lost.
+    fn limit_log(&self) {
+        let is_long = fs::metadata(&self.log).is_ok_and(|log| log.len() > LOG_LIMIT);
+        if is_long && let Ok(log) = fs::OpenOptions::new().write(true).open(&self.log) {
+            let _ = log.set_len(0);
+        }
     }
 
     fn control_command(&self, arguments: &[&str]) -> Command {
@@ -431,11 +474,17 @@ impl Master {
         started.elapsed() / 2
     }
 
-    /// What ssh wrote. Only the end: a server can send a banner of any length.
+    /// The end of what ssh wrote.
     pub fn text(&self) -> String {
-        let text = fs::read(&self.log).unwrap_or_default();
-        let end = &text[text.len().saturating_sub(64 * 1024)..];
-        String::from_utf8_lossy(end).into_owned()
+        let read = || {
+            let mut log = fs::File::open(&self.log)?;
+            let start = log.metadata()?.len().saturating_sub(LOG_READ);
+            log.seek(SeekFrom::Start(start))?;
+            let mut text = Vec::new();
+            log.take(LOG_READ).read_to_end(&mut text)?;
+            io::Result::Ok(text)
+        };
+        String::from_utf8_lossy(&read().unwrap_or_default()).into_owned()
     }
 
     fn why(&self) -> Failure {

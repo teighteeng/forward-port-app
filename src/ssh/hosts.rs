@@ -38,7 +38,28 @@ pub struct Config {
 
 pub fn read(paths: &Paths) -> Config {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
-    read_with_home(paths, home.map(PathBuf::from).as_deref())
+    let home_of_ssh = super::environment::account().map(|account| account.home);
+    read_as(
+        paths,
+        home.map(PathBuf::from).as_deref(),
+        home_of_ssh.as_deref(),
+    )
+}
+
+/// ssh takes the home folder from the system's list of users and not from `HOME`. When they are
+/// not the same, the config of ssh is one that nobody has looked at, so it may run commands.
+fn read_as(paths: &Paths, home: Option<&Path>, home_of_ssh: Option<&Path>) -> Config {
+    let mut config = read_with_home(paths, home);
+    let is_same = |(home, of_ssh): (&Path, &Path)| {
+        home == of_ssh
+            || fs::canonicalize(home)
+                .ok()
+                .is_some_and(|home| fs::canonicalize(of_ssh).is_ok_and(|of_ssh| home == of_ssh))
+    };
+    if paths.ssh_config.is_none() && !home.zip(home_of_ssh).is_some_and(is_same) {
+        config.runs_commands = true;
+    }
+    config
 }
 
 /// `Include` looks for `~` in this home folder.
@@ -562,6 +583,36 @@ Match host maple
         }
         files.write("config", "Include ~somebody/config");
         assert!(files.read().runs_commands);
+    }
+
+    /// The system's own config is read too, so nothing here says that there is no command.
+    #[test]
+    fn a_home_that_ssh_does_not_use_could_hide_a_command() {
+        let files = Files::new("home", &[(".ssh/config", "Host a"), ("other/x", "")]);
+        let link = files.0.join("link");
+        std::os::unix::fs::symlink(&files.0, &link).unwrap();
+        let read = |config: Option<PathBuf>, home, of_ssh| {
+            let paths = Paths {
+                ssh_config: config,
+                state_dir: PathBuf::new(),
+            };
+            read_as(&paths, home, of_ssh)
+        };
+        let (home, other) = (files.0.as_path(), files.0.join("other"));
+        let same = read(None, Some(home), Some(home));
+        assert_eq!(same.names, ["a"]);
+        let linked = read(None, Some(&link), Some(home));
+        assert_eq!(linked.runs_commands, same.runs_commands);
+        for (home, of_ssh) in [
+            (Some(home), Some(other.as_path())),
+            (Some(home), None),
+            (None, Some(home)),
+        ] {
+            assert!(read(None, home, of_ssh).runs_commands, "{home:?}");
+        }
+        // Then no home folder has a part in it.
+        let config = Some(home.join(".ssh/config"));
+        assert!(!read(config, Some(home), Some(&other)).runs_commands);
     }
 
     #[test]

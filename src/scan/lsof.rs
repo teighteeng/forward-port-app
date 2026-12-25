@@ -1,6 +1,8 @@
 //! Reads what `lsof -FpcftnT` prints: one field per line, named by its first letter. Without
 //! root, lsof shows only the programs of the user.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::rows::{ALL_V4, ALL_V6, Phase, Row, address};
 use crate::proto::Label;
 
@@ -50,24 +52,28 @@ fn row(name: &str, is_v6: bool, program: Option<Label>) -> Row {
 ///
 /// Also adds what only lsof shows, as a program that has just started: it is asked second.
 pub fn name(rows: &mut Vec<Row>, named: Vec<Row>) {
-    let is_same = |row: &Row, named: &Row| {
+    // None when the address cannot be read: that is never the same as another one.
+    let place = |row: &Row| {
         // lsof shows a socket for both as one for IPv6.
         let address = match row.addresses.contains(&ALL_V6) {
-            true => Some(&ALL_V6),
-            false => row.addresses.first(),
+            true => ALL_V6,
+            false => *row.addresses.first()?,
         };
-        row.port == named.port && address.is_some() && address == named.addresses.first()
+        Some((row.port, address))
     };
-    let is_listening = |row: &&mut Row| row.phase == Phase::Listening;
-    for row in rows.iter_mut().filter(is_listening) {
-        let named = named.iter().find(|named| is_same(row, named));
-        row.program = named.and_then(|named| named.program.clone());
+    let mut names = BTreeMap::new();
+    for row in &named {
+        names.entry(place(row)).or_insert(&row.program);
+    }
+    names.remove(&None);
+    let mut there = BTreeSet::new();
+    for row in rows.iter_mut().filter(|row| row.phase == Phase::Listening) {
+        let place = place(row);
+        row.program = names.get(&place).and_then(|&program| program.clone());
+        there.extend(place);
     }
     let mut more = named;
-    more.retain(|named| {
-        let mut rows = rows.iter();
-        !rows.any(|row| row.phase == Phase::Listening && is_same(row, named))
-    });
+    more.retain(|row| place(row).is_none_or(|place| !there.contains(&place)));
     super::rows::widen(&mut more, rows);
     rows.extend(more);
 }
@@ -183,6 +189,17 @@ TST=LISTEN
         name(&mut all, rows("p1\ncmine\nf1\ntIPv4\nn*:8080".lines()));
         assert_eq!(all[0].program, Some("mine".into()));
         assert_eq!(all[1].program, None);
+    }
+
+    /// As many rows as fit in the output of one command.
+    #[test]
+    fn very_many_rows_take_no_time() {
+        let started = std::time::Instant::now();
+        let lines = |count| (0..count).map(|_| "n127.0.0.1:81");
+        let mut all = vec![netstat(&["tcp4 127.0.0.1.80"]).remove(0); 80_000];
+        name(&mut all, super::rows(lines(80_000)));
+        assert_eq!(all.len(), 160_000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(15));
     }
 
     #[test]

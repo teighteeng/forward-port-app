@@ -1,6 +1,10 @@
 //! A host key that is not the saved one: what ssh wrote about it, as facts. A server can write
 //! into the same text (its banner), so everything has to fit the settings of the login, and the
 //! command to remove the key is made from those.
+//!
+//! A host may say this about itself and about the hosts behind it, which it could cut off anyway.
+//! It may not say it about a jump host in front of it: the user would remove a key that is right.
+//! So what the text says about a jump host only counts when that one, asked alone, gives the same.
 
 use std::fs;
 use std::process::Command;
@@ -8,12 +12,46 @@ use std::time::Duration;
 
 use super::environment;
 use super::run::run;
-use super::way::{Way, short_path};
+use super::way::{Leg, Way, short_path};
 use crate::proto::Label;
 use crate::proto::state::Connection;
 
-/// None when the text does not say it all. Then only the text itself can be shown.
-pub fn read(text: &str, way: &Way) -> Option<Connection> {
+/// The text is about a jump host, and that one does not say the same.
+#[derive(Debug, PartialEq)]
+pub struct NotConfirmed;
+
+/// None when the text does not say it all. Then only the text itself can be shown. `greeting_of`
+/// asks a jump host alone, and gives what ssh writes then.
+pub fn read(
+    text: &str,
+    way: &Way,
+    greeting_of: impl FnOnce(&Leg) -> Option<String>,
+) -> Result<Option<Connection>, NotConfirmed> {
+    let Some((place, changed)) = read_place(text, way) else {
+        return Ok(None);
+    };
+    if place == 0 {
+        return Ok(Some(changed));
+    }
+    let leg = &way.legs[place];
+    let alone = Way {
+        legs: vec![leg.clone()],
+        ..*way
+    };
+    let greeting = greeting_of(leg).ok_or(NotConfirmed)?;
+    match read_place(&greeting, &alone) {
+        Some((_, mut changed)) => {
+            if let Connection::HostKeyChanged { jump_host, .. } = &mut changed {
+                *jump_host = Some(leg.label());
+            }
+            Ok(Some(changed))
+        }
+        None => Err(NotConfirmed),
+    }
+}
+
+/// Also which leg of the way it is about.
+fn read_place(text: &str, way: &Way) -> Option<(usize, Connection)> {
     let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
     let end = " has changed and you have requested strict checking.";
     let last = lines.iter().rposition(|line| line.ends_with(end))?;
@@ -41,13 +79,14 @@ pub fn read(text: &str, way: &Way) -> Option<Connection> {
     if !leg.known_hosts().iter().any(|known| known == file) {
         return None;
     }
-    Some(Connection::HostKeyChanged {
+    let changed = Connection::HostKeyChanged {
         key_type: Label::new(key_type),
         saved_fingerprint: saved_fingerprint(file, number),
         fingerprint: Label::new(fingerprint),
         remove_command: remove_command(file, name)?,
-        jump_host: (place > 0).then(|| leg.label()),
-    })
+        jump_host: None,
+    };
+    Some((place, changed))
 }
 
 fn remove_command(file: &str, name: &str) -> Option<Label> {
@@ -113,32 +152,47 @@ mod tests {
         };
         let file = "/made/up/known_hosts";
         let changed = |jump: Option<&str>, remove: &str| {
-            Some(Connection::HostKeyChanged {
+            Ok(Some(Connection::HostKeyChanged {
                 key_type: "ED25519".into(),
                 saved_fingerprint: None,
                 fingerprint: "SHA256:new".into(),
                 remove_command: remove.into(),
                 jump_host: jump.map(Label::from),
-            })
+            }))
         };
+        let nobody = |_: &Leg| panic!("no jump host has to be asked");
         assert_eq!(
-            read(&said("192.0.2.1", file), &way),
+            read(&said("192.0.2.1", file), &way, nobody),
             changed(None, "ssh-keygen -f /made/up/known_hosts -R 192.0.2.1")
         );
+        let gate = "[192.0.2.9]:2222";
+        // The type of the key and its print come from the jump host itself.
+        let of_target = said(gate, file).replace("SHA256:new", "SHA256:made-up");
+        let greeting = |text: String| {
+            |leg: &Leg| {
+                assert_eq!(leg.name, "gate");
+                Some(text)
+            }
+        };
         assert_eq!(
-            read(&said("[192.0.2.9]:2222", file), &way),
+            read(&of_target, &way, greeting(said(gate, file))),
             changed(
                 Some("gate"),
                 "ssh-keygen -f /made/up/known_hosts -R '[192.0.2.9]:2222'"
             )
         );
+        // It says something else: about the host behind it, for example.
+        for text in [String::new(), said("192.0.2.1", file)] {
+            assert_eq!(read(&of_target, &way, greeting(text)), Err(NotConfirmed));
+        }
+        assert_eq!(read(&of_target, &way, |_| None), Err(NotConfirmed));
         for text in [
             said("192.0.2.3", file),
             said("192.0.2.1", "/home/me/something/else"),
             said("192.0.2.1", file).replace("Offending", "x"),
             String::new(),
         ] {
-            assert_eq!(read(&text, &way), None, "{text}");
+            assert_eq!(read(&text, &way, nobody), Ok(None), "{text}");
         }
     }
 

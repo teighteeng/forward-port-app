@@ -104,6 +104,12 @@ impl Settings {
         })
     }
 
+    /// The hosts of `ProxyJump` before the one at this place, as ssh takes them for `-J`.
+    pub fn jumps_before(&self, place: usize) -> Option<String> {
+        let hosts: Vec<_> = self.jump_host.as_ref()?.split(',').take(place).collect();
+        (!hosts.is_empty()).then(|| hosts.join(","))
+    }
+
     /// The name of the host's key in the known hosts, and in ssh's questions and errors.
     pub fn key_name(&self) -> String {
         match (&self.host_key_alias, self.port) {
@@ -149,6 +155,8 @@ mod tests {
         let ways: Vec<_> = through.jumps().map(|jump| (jump.user, jump.port)).collect();
         let expected = [(Some("me"), Some(22)), (None, None), (None, Some(22))];
         assert_eq!(ways, [&expected[..], &[(None, None)]].concat());
+        assert_eq!(through.jumps_before(0), None);
+        assert_eq!(through.jumps_before(2), Some("me@a:22,ssh://b".into()));
         assert_eq!(settings.key_name(), "[192.0.2.1]:2222");
         assert_eq!(settings.login_name(), "192.0.2.1");
         let alias = parse(&format!("{text}hostkeyalias box")).unwrap();

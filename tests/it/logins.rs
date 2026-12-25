@@ -26,9 +26,7 @@ use crate::client::{Raw, is_done, signal, wait_until};
 use crate::rig::{
     HOST, Rig, StateDir, free_port, locked_key, user, write_private, write_ssh_config,
 };
-#[cfg(target_os = "linux")]
-use crate::tunnels::config_port;
-use crate::tunnels::{World, host};
+use crate::tunnels::{World, config_port, host};
 
 /// What the user types. No file may ever hold it.
 const TYPED: &str = "typed-marker-5d1c";
@@ -466,6 +464,228 @@ fn a_changed_key_of_a_jump_host_names_the_jump_host() {
         fs::write(&changed, format!("# a line before\n{place} {other}")).unwrap();
     }
     assert_eq!(failed_passwords(&world), 0);
+}
+
+/// What a server shows before the login. The file is there before the server is.
+struct Banner(std::path::PathBuf);
+
+impl Banner {
+    fn new(name: &str) -> Banner {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        fs::create_dir_all(&folder).unwrap();
+        let banner = Banner(folder.join(format!("banner-test.{}.{name}", std::process::id())));
+        fs::write(&banner.0, "").unwrap();
+        banner
+    }
+
+    /// A server that shows it and then ends the login, so that nothing of ssh comes after it.
+    fn server(&self) -> Rig {
+        let rig = Rig::start_with(&format!(
+            "Banner {}\nLoginGraceTime 2\nAuthorizedKeysCommand /usr/bin/sleep 20\n\
+             AuthorizedKeysCommandUser {}",
+            self.0.display(),
+            user()
+        ));
+        fs::write(rig.dir.join("authorized_keys"), "").unwrap();
+        rig
+    }
+
+    /// The words of ssh, about a host and the line of its saved key.
+    fn says_changed(&self, host: &str, place: &str) {
+        let text = format!(
+            "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n\
+             The fingerprint for the ED25519 key sent by the remote host is\n\
+             SHA256:madeUp.\n\
+             Offending ED25519 key in {place}\n\
+             Host key for {host} has changed and you have requested strict checking.\n\
+             Host key verification failed.\n"
+        );
+        fs::write(&self.0, text).unwrap();
+    }
+}
+
+impl Drop for Banner {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// The host behind a jump host writes that the key of the jump host has changed. It has not, so
+/// nobody may be told to remove it.
+#[test]
+fn a_host_cannot_speak_about_the_jump_host_before_it() {
+    let banner = Banner::new("target");
+    let (gate, target) = (Rig::start(), banner.server());
+    let known = gate.dir.join("known_hosts");
+    banner.says_changed(
+        &format!("[127.0.0.1]:{}", gate.port),
+        &format!("{}:1", known.display()),
+    );
+    let gate_config = gate.client_config().replace("Host rig", "Host gate");
+    let world = World::with(target, |config| {
+        let config = config.replace("Host rig", "Host rig\n  ProxyJump gate");
+        format!("{gate_config}\n{config}")
+    });
+    let mut client = screen(&world.home, ClientKind::Tui);
+    client.start("a1", connect(HOST));
+    let reason = ConnectFailure::Other;
+    assert_eq!(error(client.wait_for("a1")), Error::NotConnected { reason });
+    let shown = connection(&client, HOST);
+    let Connection::Failed { reason, ssh_text } = &shown else {
+        panic!("{shown:?}");
+    };
+    assert_eq!(*reason, ConnectFailure::Other);
+    // It did reach the text, and the jump host was asked.
+    assert!(ssh_text.lines().iter().any(|line| line.contains("madeUp")));
+    // One login on the way to the target. The other one ends without a try.
+    let log = || fs::read_to_string(gate.dir.join("sshd.log")).unwrap();
+    // sshd writes it only after that ssh is gone.
+    wait_until("the gate has seen the end of the question", || {
+        log().contains("Connection closed by authenticating user")
+    });
+    let log = log();
+    assert_eq!(log.matches("Accepted publickey").count(), 1, "{log}");
+    drop(gate);
+}
+
+/// The other direction: it could cut that host off anyway, so it gains nothing.
+#[test]
+fn a_jump_host_can_speak_about_the_host_behind_it() {
+    let banner = Banner::new("jump");
+    let gate = banner.server();
+    let known = gate.dir.join("known_hosts");
+    let key = fs::read_to_string(gate.dir.join("host_key.pub")).unwrap();
+    let mut file = fs::OpenOptions::new().append(true).open(&known).unwrap();
+    file.write_all(format!("127.0.0.9 {key}").as_bytes())
+        .unwrap();
+    banner.says_changed("127.0.0.9", &format!("{}:2", known.display()));
+    let world = World::with(gate, |config| {
+        let own = format!("Port {}", config_port(&config));
+        let behind = config
+            .replace("Host rig", "Host behind\n  ProxyJump rig")
+            .replace("HostName 127.0.0.1", "HostName 127.0.0.9")
+            .replace(&own, "Port 22");
+        format!("{config}\n{behind}")
+    });
+    let mut client = screen(&world.home, ClientKind::Tui);
+    client.start("a1", connect("behind"));
+    let reason = ConnectFailure::HostKeyChanged;
+    assert_eq!(error(client.wait_for("a1")), Error::NotConnected { reason });
+    let shown = connection(&client, "behind");
+    let Connection::HostKeyChanged {
+        remove_command,
+        jump_host: None,
+        ..
+    } = &shown
+    else {
+        panic!("{shown:?}");
+    };
+    assert!(remove_command.as_str().ends_with(" -R 127.0.0.9"));
+}
+
+/// The jump host is only reached through another one of the same list.
+#[test]
+fn a_changed_key_in_a_list_of_jump_hosts_is_confirmed_on_the_same_way() {
+    let first = Rig::start();
+    let rig = Rig::start();
+    let place = format!("[127.0.0.1]:{}", rig.port);
+    let other = fs::read_to_string(rig.dir.join("client_key.pub")).unwrap();
+    let changed = rig.dir.join("changed");
+    write_private(&changed, &format!("{place} {other}"));
+    let first_config = first.client_config().replace("Host rig", "Host first");
+    let world = World::with(rig, |config| {
+        let gate = config.replace("Host rig", "Host gate");
+        let gate = gate.replace("/known_hosts", "/changed");
+        let config = config.replace(
+            "Host rig",
+            "Host rig\n  ProxyJump first,gate\n  HostKeyAlias b",
+        );
+        format!("{first_config}\n{gate}\n{config}")
+    });
+    let mut client = screen(&world.home, ClientKind::Tui);
+    client.start("a1", connect(HOST));
+    let reason = ConnectFailure::HostKeyChanged;
+    assert_eq!(error(client.wait_for("a1")), Error::NotConnected { reason });
+    let shown = connection(&client, HOST);
+    let Connection::HostKeyChanged { jump_host, .. } = &shown else {
+        panic!("{shown:?}");
+    };
+    assert_eq!(jump_host.as_ref().unwrap().as_str(), "gate");
+    // Once for the login, and once to ask the jump host alone.
+    let log = fs::read_to_string(first.dir.join("sshd.log")).unwrap();
+    assert_eq!(log.matches("Accepted publickey").count(), 2, "{log}");
+}
+
+/// The token of a login is not good any more once it has worked. A question that comes then gets a
+/// no: without an answer, the helper would end the ssh that asks, and that connection is ours.
+#[test]
+fn a_question_after_the_login_gets_a_no() {
+    let rig = Rig::start();
+    let folder = rig.dir.clone();
+    // Asks as an ssh does that ours has started, and tells when the helper has ended.
+    let proxy = folder.join("proxy");
+    let script = format!(
+        "(until [ -e {0}/go ]; do sleep 0.1; done; \"$SSH_ASKPASS\" late; echo $? >{0}/said) \\\n\
+         >/dev/null & exec /usr/sbin/sshd -i -f {0}/sshd_config\n",
+        folder.display()
+    );
+    write_private(&proxy, &script);
+    let world = World::with(rig, |config| {
+        let command = format!("ProxyCommand /bin/sh {}", proxy.display());
+        config.replace("Host rig", &format!("Host rig\n  {command}"))
+    });
+    let mut client = screen(&world.home, ClientKind::Tui);
+    assert!(is_done(&client.act("a1", connect(HOST))));
+    let master = world.home.masters();
+    fs::write(folder.join("go"), "").unwrap();
+    wait_until("the helper has its answer", || {
+        fs::read_to_string(folder.join("said")).is_ok_and(|said| said == "1\n")
+    });
+    assert_eq!(world.home.masters(), master);
+}
+
+/// The daemon is killed after ssh has started and before it asks. The question then comes to the
+/// next daemon, which does not know the login.
+#[test]
+fn a_login_of_a_killed_daemon_sends_no_password() {
+    let rig = Rig::start_with("Match all\n  PasswordAuthentication yes");
+    // ssh waits for the server until the test lets it go on.
+    let relay = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = relay.local_addr().unwrap().port();
+    let sshd = rig.port;
+    let world = World::with(rig, |config| {
+        let config = config.replace("/client_key", "/host_key");
+        let config = config.replace("ConnectTimeout 5", "HostKeyAlias relayed");
+        config.replace(&format!("Port {sshd}"), &format!("Port {port}"))
+    });
+    let known = world.rig.dir.join("known_hosts");
+    let key = fs::read_to_string(&known).unwrap();
+    let (_, key) = key.split_once(' ').unwrap();
+    fs::write(&known, format!("relayed {key}")).unwrap();
+    let mut client = screen(&world.home, ClientKind::Tui);
+    client.start("a1", connect(HOST));
+    let (near, _) = relay.accept().unwrap();
+    let orphan = world.home.masters()[0];
+    signal(world.home.daemons()[0], "-KILL");
+    wait_until("the daemon is gone", || world.home.daemons().is_empty());
+    let next = screen(&world.home, ClientKind::Tui);
+    assert_eq!(world.home.masters(), [orphan]);
+
+    let far = std::net::TcpStream::connect(("127.0.0.1", sshd)).unwrap();
+    let pipe = |mut from: std::net::TcpStream, mut to: std::net::TcpStream| {
+        thread::spawn(move || {
+            let _ = std::io::copy(&mut from, &mut to);
+            let _ = to.shutdown(std::net::Shutdown::Both);
+        });
+    };
+    pipe(near.try_clone().unwrap(), far.try_clone().unwrap());
+    pipe(far, near);
+    wait_until("the next daemon got the question", || {
+        let log = fs::read_to_string(world.home.paths().daemon_log()).unwrap();
+        log.contains("a login that is not ours asked something")
+    });
+    assert_killed_in_silence(&world);
+    drop(next);
 }
 
 fn config_folder(config: &str) -> &str {

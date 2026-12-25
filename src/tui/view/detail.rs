@@ -3,7 +3,6 @@
 use super::{Block, FilterLine, First, banner, window};
 use crate::proto::state::{Connection, Host, Refusal, Scan, Tunnel, TunnelStatus};
 use crate::proto::{ClientId, State};
-use crate::scan::reached_by;
 use crate::tui::app::{App, Pane};
 use crate::tui::lists;
 use crate::tui::text::wrap;
@@ -306,8 +305,7 @@ fn ports(
     pane.range = Some(words::range(first.ports + 1, end, rows.len(), left_out));
     if let Some(selected) = selected {
         let port = rows[selected].1;
-        let reached = reached_by(&host.scan, port.port).map(|(row, _)| row);
-        pane.footer = words::port(port, reached.filter(|row| *row != port));
+        pane.footer = words::port(port, lists::reached_instead(&host.scan, port));
     }
     pane.rows = (rows[first.ports..end].iter().enumerate())
         .map(|(number, (_, port))| {

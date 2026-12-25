@@ -515,6 +515,8 @@ impl Daemon {
     fn scanned(&mut self, id: &HostId, mut scan: Scan) {
         let started = self.links.get(id).and_then(|link| link.scans.last_start);
         self.look_at_exposed(id, &mut scan, started);
+        // Now, because a forward is made after what is left in the list.
+        scan::mark_not_reached(&mut scan);
         self.host(id).scan = scan;
         self.look_behind_tunnels(id);
         let Some(link) = self.links.get_mut(id) else {
@@ -542,8 +544,10 @@ impl Daemon {
                 None if scan::is_complete_for(&host.scan, tunnel.server_port) => Answering::No,
                 None => Answering::NotChecked,
             };
-            if let Some(program) = row.and_then(|row| row.program.clone()) {
-                tunnel.program = Some(program);
+            // Also when it has no name: then it is not the one from before. Without a row, the
+            // name says what has stopped.
+            if let Some(row) = row {
+                tunnel.program.clone_from(&row.program);
             }
         }
     }
@@ -570,6 +574,8 @@ impl Daemon {
 
     pub fn scanned_this_machine(&mut self, mut scan: Scan) {
         let is_unsure = self.look_behind_exposed(&scan, self.local_scans.last_start);
+        // Before ours are taken out: an expose of such a port would lead to our own forward.
+        scan::mark_not_reached(&mut scan);
         if let Scan::Done { ports, .. } = &mut scan {
             let ours = |port: u16| {
                 self.state.tunnels.iter().any(|tunnel| {

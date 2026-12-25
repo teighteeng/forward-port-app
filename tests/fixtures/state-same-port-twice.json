@@ -177,7 +177,8 @@
               "192.0.2.40"
             ],
             "program": "node",
-            "system": false
+            "system": false,
+            "not_reached": true
           }
         ],
         "ports_left_out": 0
@@ -475,7 +476,8 @@
           "::1"
         ],
         "program": "node",
-        "system": false
+        "system": false,
+        "not_reached": true
       }
     ],
     "ports_left_out": 0

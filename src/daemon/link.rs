@@ -159,13 +159,7 @@ fn work(
     }
     let on_drop = reporter.clone();
     if let Err(failure) = master.start(&options, move || on_drop.send(Report::Dropped)) {
-        let is_changed = matches!(failure, Failure::Failed(ConnectFailure::HostKeyChanged, _));
-        let changed = is_changed.then(|| {
-            let way = way.unwrap_or_else(|| master.way());
-            changed::read(&master.text(), &way)
-        });
-        let changed = changed.flatten();
-        return reporter.send(Report::NotConnected { failure, changed });
+        return reporter.send(not_connected(master, way, failure));
     }
     let response_ms = master.response_time().as_millis() as u32;
     reporter.send(Report::Connected { response_ms });
@@ -254,6 +248,25 @@ fn work(
     }
 }
 
+/// What the host shows when its key is not the saved one comes from ssh's text, which a server
+/// can imitate.
+fn not_connected(master: &Master, way: Option<Way>, failure: Failure) -> Report {
+    let (failure, changed) = match failure {
+        Failure::Failed(ConnectFailure::HostKeyChanged, text) => {
+            let way = way.unwrap_or_else(|| master.way());
+            match changed::read(&master.text(), &way, |leg| master.greeting_of(leg)) {
+                Ok(changed) => {
+                    let failure = Failure::Failed(ConnectFailure::HostKeyChanged, text);
+                    (failure, changed)
+                }
+                Err(changed::NotConfirmed) => (Failure::Failed(ConnectFailure::Other, text), None),
+            }
+        }
+        failure => (failure, None),
+    };
+    Report::NotConnected { failure, changed }
+}
+
 enum Opened {
     Forward(Forward),
     Expose(probe::Opened),
@@ -275,22 +288,44 @@ fn forward(master: &Master, spec: &Forward) -> Result<(), Refused> {
     if let Some(reason) = scan::local::refusal(spec.local_port) {
         return Err(refused(reason, ""));
     }
-    match master.control(&["-O", "forward", "-L", &spec.argument()]) {
+    let result = master.control(&["-O", "forward", "-L", &spec.argument()]);
+    match result {
         Ok(output) if output.status.success() => Ok(()),
         // And after, because another program can be faster.
-        Ok(output) => Err(match scan::local::refusal(spec.local_port) {
+        Ok(output) if is_refusal(&output) => Err(match scan::local::refusal(spec.local_port) {
             Some(reason) => refused(reason, ""),
             None => refused(Refusal::Other, &text(&output)),
         }),
-        Err(RunError::CannotRun(e)) => Err(refused(Refusal::Other, &e.to_string())),
-        Err(RunError::TimedOut | RunError::TooMuchOutput) => {
-            // It may still open the port later, when nobody knows about it any more.
+        result => {
+            // It may have opened the port, or do that later, when nobody knows about it any more.
             master.close();
             Err(Refused {
                 connection_ended: true,
-                ..refused(Refusal::Other, "")
+                ..refused(Refusal::Other, &why_unknown(result))
             })
         }
+    }
+}
+
+/// Whether the master has said no to a port, so that nothing opened. After every other end of
+/// the command that asked for it, nobody knows: it can be killed when the master has the request
+/// already.
+pub fn is_refusal(output: &Output) -> bool {
+    // The same words in the source of OpenSSH 8.6, 9.0 and 10.2.
+    let words = [
+        "forwarding request failed: ",
+        "Master refused forwarding request: ",
+    ];
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    output.status.code() == Some(255) && words.iter().any(|words| stderr.contains(words))
+}
+
+/// What there is to say about a request with an unknown end.
+pub fn why_unknown(result: Result<Output, RunError>) -> String {
+    match result {
+        Ok(output) => text(&output),
+        Err(RunError::CannotRun(e)) => e.to_string(),
+        Err(RunError::TimedOut | RunError::TooMuchOutput) => String::new(),
     }
 }
 
@@ -312,4 +347,41 @@ pub fn text(output: &Output) -> String {
         String::from_utf8_lossy(stderr),
         String::from_utf8_lossy(stdout)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    use super::*;
+
+    #[test]
+    fn only_the_words_of_the_master_are_a_refusal() {
+        let failed = "mux_client_forward: forwarding request failed: Port forwarding failed\r\n\
+                      muxclient: master forward request failed\r\n";
+        let refused = "Master refused forwarding request: Permission denied\r\n";
+        let (no, killed) = (255 << 8, libc::SIGKILL);
+        for (status, stderr, expected) in [
+            (no, failed, true),
+            (no, refused, true),
+            (1 << 8, failed, false),
+            (killed, failed, false),
+            (killed, "", false),
+            (no, "", false),
+            (
+                no,
+                "mux_client_forward: read from master failed: Broken pipe",
+                false,
+            ),
+            (no, "Control socket connect(/x): Connection refused", false),
+        ] {
+            let output = Output {
+                status: ExitStatus::from_raw(status),
+                stdout: vec![],
+                stderr: stderr.into(),
+            };
+            assert_eq!(is_refusal(&output), expected, "{status} {stderr}");
+        }
+    }
 }

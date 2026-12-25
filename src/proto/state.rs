@@ -216,7 +216,8 @@ pub enum Scan {
 }
 
 impl Scan {
-    /// For the ports of one scan, as JSON. Room for more than two thousand usual ones.
+    /// For the ports of one scan, as JSON. Room for more than two thousand usual ones. What
+    /// `not_reached` adds comes on top of it.
     pub const MAX_BYTES: usize = 256 * 1024;
 
     /// Sorted, and cut to [`Scan::MAX_BYTES`], so that a server with very many ports or very
@@ -255,6 +256,11 @@ pub struct ListeningPort {
     pub usually: Option<Label>,
     /// Belongs to the operating system: hidden until the user asks for it.
     pub system: bool,
+    /// Another program has the same port on an address that ssh prefers, so a tunnel to this
+    /// port leads to that one and never here. That one can be missing in the list, when it is a
+    /// tunnel of ours. Left out when it is reached.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_reached: bool,
 }
 
 // Tunnels
@@ -486,6 +492,7 @@ mod tests {
             program: None,
             usually: None,
             system: false,
+            not_reached: false,
         };
         let scan = Scan::done(
             0,
@@ -515,6 +522,7 @@ mod tests {
                 program: Some(program.into()),
                 usually: None,
                 system: false,
+                not_reached: false,
             });
             let scan = Scan::done(0, ports.collect());
             assert!(serde_json::to_vec(&scan).unwrap().len() < Scan::MAX_BYTES + 100);

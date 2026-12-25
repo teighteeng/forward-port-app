@@ -2,8 +2,8 @@
 //! prints the answer for ssh, and keeps nothing.
 //!
 //! When it says nothing, ssh sends an empty password and asks again. So a daemon that cancels a
-//! login kills ssh and this helper with it. Should the daemon be gone, the helper ends its ssh
-//! itself.
+//! login kills ssh and this helper with it. Should the daemon be gone, or not know the login, the
+//! helper ends its ssh itself.
 
 use std::env;
 use std::ffi::OsString;
@@ -46,7 +46,7 @@ pub fn run(args: &[OsString]) -> Option<ExitCode> {
             }
         }
         Ok(AskpassReply::AskpassCancel) => ExitCode::FAILURE,
-        // Without a daemon. For the other two kinds ssh sends nothing when it hears nothing.
+        // Without a daemon, or with another one than the one that started the login. For the other two kinds ssh sends nothing when it hears nothing.
         Err(()) => {
             if is_password {
                 end_ssh(started_by);

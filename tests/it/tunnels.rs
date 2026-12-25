@@ -900,3 +900,57 @@ fn a_reader_that_leaves_is_no_error() {
     let output = scan.wait_with_output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
+
+fn ssh_log(world: &World) -> std::path::PathBuf {
+    let folder = fs::read_dir(world.home.paths().state_dir.join("log")).unwrap();
+    let mut files = folder.map(|file| file.unwrap().path());
+    let is_ssh = |path: &std::path::PathBuf| path.to_str().unwrap().contains("/ssh-");
+    files.find(is_ssh).expect("the log of ssh")
+}
+
+const MEGABYTE: usize = 1024 * 1024;
+
+/// Both ssh and what it starts go on writing where the log ends then.
+#[test]
+fn the_log_of_ssh_has_a_limit() {
+    // Before the login: a jump host that talks a lot, for example.
+    let world = World::with(Rig::start(), |config| {
+        let talks = "yes a-long-line | head -c 3000000 >&2; sleep 2; echo late >&2; exec sleep 60";
+        config.replace("Host rig", &format!("Host rig\n  ProxyCommand {talks}"))
+    });
+    world.ok(&["status"]);
+    let mut client = Raw::join(&world.home);
+    client.start("a1", connect());
+    wait_until("the last line is there", || {
+        let folder = world.home.paths().state_dir.join("log");
+        folder.exists()
+            && fs::read_dir(folder).unwrap().count() > 1
+            && fs::read(ssh_log(&world)).unwrap().ends_with(b"late\n")
+    });
+    let text = fs::read(ssh_log(&world)).unwrap();
+    assert!(text.len() <= MEGABYTE, "{}", text.len());
+    assert!(!text.contains(&0));
+    let host_id = rig_id();
+    let mut other = Raw::join(&world.home);
+    assert!(is_done(&other.act("a2", Action::Disconnect { host_id })));
+
+    // And while it is connected.
+    let world = World::new();
+    let dead = world.forward(free_port());
+    let log = ssh_log(&world);
+    let mut more = fs::OpenOptions::new().append(true).open(&log).unwrap();
+    more.write_all(&vec![b'x'; 2 * MEGABYTE]).unwrap();
+    let mut client = Raw::join(&world.home);
+    let host_id = Some(rig_id());
+    assert!(is_done(&client.act("a1", Action::Scan { host_id })));
+    assert_eq!(
+        fs::read(&log).unwrap().iter().find(|&&byte| byte == b'x'),
+        None
+    );
+    // Nobody listens there, which ssh writes down.
+    ask(dead.local_port);
+    wait_until("ssh writes again", || {
+        let text = fs::read(&log).unwrap();
+        String::from_utf8_lossy(&text).contains("open failed") && !text.contains(&0)
+    });
+}

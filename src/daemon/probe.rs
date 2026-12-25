@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::link::{Report, Reporter, text};
+use super::link::{Report, Reporter, is_refusal, text, why_unknown};
 use super::log;
 use crate::proto::action::OpenTo;
 use crate::proto::state::{
@@ -19,7 +19,6 @@ use crate::proto::state::{
 use crate::proto::{ForeignText, Label, TunnelId};
 use crate::scan;
 use crate::ssh::master::Master;
-use crate::ssh::run::RunError;
 
 /// Nothing listens there, and if something did, it would be no program of the user.
 const NOWHERE: &str = "127.0.0.1:1";
@@ -360,18 +359,16 @@ fn still_listens(probe: &[Label], after: &[Label]) -> bool {
 
 /// What ssh printed, or its text when the server said no.
 fn remote_forward(master: &Master, argument: &str) -> Result<Result<String, String>, NotOpen> {
-    match master.control_server(&["-O", "forward", "-R", argument]) {
+    let result = master.control_server(&["-O", "forward", "-R", argument]);
+    match result {
         Ok(output) if output.status.success() => {
             Ok(Ok(String::from_utf8_lossy(&output.stdout).into_owned()))
         }
-        Ok(output) => Ok(Err(text(&output))),
-        Err(e) => {
-            // It may still open later, when nobody knows about it any more.
+        Ok(output) if is_refusal(&output) => Ok(Err(text(&output))),
+        result => {
+            // It may have opened it, or do that later, when nobody knows about it any more.
             master.close();
-            Err(NotOpen::connection_ended(&match e {
-                RunError::CannotRun(e) => e.to_string(),
-                RunError::TimedOut | RunError::TooMuchOutput => String::new(),
-            }))
+            Err(NotOpen::connection_ended(&why_unknown(result)))
         }
     }
 }

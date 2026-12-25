@@ -47,6 +47,8 @@ impl Tool {
 pub struct Part {
     pub tool: Tool,
     pub lines: Vec<String>,
+    /// The system hides the sockets of other users from it.
+    pub is_partial: bool,
 }
 
 /// Goes to the shell as input, so that no login shell has to understand its quotes. The marks
@@ -62,7 +64,7 @@ pub fn text(question: Question) -> String {
             "ss -ltnp".to_string(),
             ["-ltnpW", "-ltnp", "-ltn"].as_slice(),
             // It ends with 1 when it has nothing to show.
-            format!("has lsof && {{ tool lsof; {LSOF} 2>/dev/null; }}"),
+            format!("{SHOWS_ALL}\n    has lsof && {{ tool lsof; {LSOF} 2>/dev/null; }}"),
             format!("{LSOF}; [ $? -le 1 ]"),
         ),
         Question::Connections(port) => (
@@ -123,6 +125,14 @@ echo fwd-scan-no-tool
 /// As fields for programs: the usual table cuts names after nine characters.
 const LSOF: &str = "lsof -w -nP -iTCP -sTCP:LISTEN -FpcftnT";
 
+/// FreeBSD can hide the sockets of other users and groups. Every other system prints nothing for
+/// these names. It never applies to root, and an unknown user counts as not root.
+const SHOWS_ALL: &str = "\
+[ \"$(id -u 2>/dev/null)\" = 0 ] ||
+      case $(sysctl -n security.bsd.see_other_uids security.bsd.see_other_gids 2>/dev/null) in
+      *0*) echo fwd-scan-partial ;;
+      esac";
+
 /// What the tools printed, or why there is nothing.
 pub fn answer(result: Result<Output, RunError>) -> Result<Vec<Part>, Scan> {
     let output = match result {
@@ -160,9 +170,16 @@ fn parts(lines: &[&str]) -> Vec<Part> {
         if let Some(tool) = Tool::of_marker(line) {
             // The same one again: the attempt before it did not work.
             parts.retain(|part| part.tool != tool);
-            let lines = vec![];
-            parts.push(Part { tool, lines });
+            parts.push(Part {
+                tool,
+                lines: vec![],
+                is_partial: false,
+            });
         } else if let Some(part) = parts.last_mut() {
+            if *line == "fwd-scan-partial" {
+                part.is_partial = true;
+                continue;
+            }
             part.lines.push(line.to_string());
         }
     }

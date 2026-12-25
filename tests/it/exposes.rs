@@ -25,7 +25,7 @@ use app::proto::{
 use app::ssh::master::Master;
 
 use crate::client::{Raw, is_done, signal, wait_until};
-use crate::rig::{HOST, Rig, locked_key, write_private};
+use crate::rig::{HOST, Rig, free_port, locked_key, write_private};
 use crate::tunnels::{World, ask, host, is_running, program};
 
 /// An expose needs up to five scans, one after the other.
@@ -1225,4 +1225,174 @@ fn the_terminal_screen_shows_who_can_connect() {
     };
     assert!(row(&private).contains("server only  listening"), "{text}");
     assert!(row(&public).contains("! anyone     listening"), "{text}");
+}
+
+/// The short `ssh -O forward` is killed when the connection has already done what it asked for. So
+/// that is no "no" of the server: the port has to go, and with it the whole connection.
+#[test]
+fn a_port_with_an_unknown_answer_is_closed() {
+    let world = world("GatewayPorts clientspecified");
+    let bin = world.rig.dir.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let wanted = bin.join("wanted");
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in\n*\" -O forward $(cat '{}')\"*) \
+         /usr/bin/ssh \"$@\"; : >'{}'; kill -9 $$ ;;\nesac\nexec /usr/bin/ssh \"$@\"\n",
+        wanted.display(),
+        bin.join("killed").display()
+    );
+    write_private(&wanted, "none");
+    write_private(&bin.join("ssh"), &script);
+    fs::set_permissions(bin.join("ssh"), fs::Permissions::from_mode(0o700)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let started = world.home.fwd(&["status"]).env("PATH", path).status();
+    assert!(started.unwrap().success());
+    let mut client = Raw::join(&world.home);
+    client.stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    // It comes back by itself every time.
+    let other = open(&mut client, program("other"), OpenTo::ServerOnly);
+
+    let local = program("private");
+    let server = server_port();
+    let free = free_port();
+    let forward = Action::Forward {
+        host_id: HOST.into(),
+        server_port: program("server program"),
+        local_port: free,
+    };
+    for (id, kills, action, port) in [
+        (
+            "probe",
+            "-R *:0:",
+            expose(local, server, OpenTo::Anyone),
+            server,
+        ),
+        (
+            "expose",
+            &format!("-R *:{server}:"),
+            expose(local, server, OpenTo::Anyone),
+            server,
+        ),
+        ("forward", "-L ", forward, free),
+    ] {
+        let master = world.home.masters()[0];
+        write_private(&wanted, kills);
+        let outcome = client.act(id, action);
+        assert!(bin.join("killed").exists(), "{id}: {outcome:?}");
+        let expected = Error::Refused {
+            reason: Refusal::Other,
+            tunnel_id: None,
+        };
+        assert_eq!(failure(outcome), expected, "{id}");
+        assert_eq!(ask(port), None, "{id}");
+        assert!(!is_running(master), "{id}");
+        write_private(&wanted, "none");
+        fs::remove_file(bin.join("killed")).unwrap();
+        client.wait_for_state(|state| {
+            state.tunnels.len() == 1 && state.tunnels[0].status == TunnelStatus::Open
+        });
+        assert_eq!(open_ports(&world), [other.server_port], "{id}");
+        assert_eq!(ask(other.server_port).as_deref(), Some("other"));
+    }
+}
+
+/// A server where the login cannot see the name of the program `stranger`, as if it belonged to
+/// another user.
+fn world_with_a_stranger() -> (World, Tool) {
+    let (world, tool) = world_with_tool("");
+    tool.says("real \"$@\" | sed 's/users:((\"stranger.*//'");
+    (world, tool)
+}
+
+pub fn connect(client: &mut Raw) {
+    let host_id = HOST.into();
+    assert!(is_done(&client.act("connect", Action::Connect { host_id })));
+}
+
+fn scan_server(client: &mut Raw) {
+    let host_id = Some(HOST.into());
+    assert!(is_done(&client.act("scan", Action::Scan { host_id })));
+}
+
+fn forward_to(client: &mut Raw, server_port: u16) -> Tunnel {
+    for _ in 0..5 {
+        let action = Action::Forward {
+            host_id: HOST.into(),
+            server_port,
+            local_port: free_port(),
+        };
+        if let Outcome::Done { tunnel_id, .. } = client.act("forward", action) {
+            return get(client.state.as_ref().unwrap(), &tunnel_id.unwrap()).clone();
+        }
+    }
+    panic!("every free port was taken at once");
+}
+
+/// Its old name would say that all is as before.
+#[test]
+fn a_forward_loses_the_name_of_its_program_with_the_program() {
+    let (world, _tool) = world_with_a_stranger();
+    let mut client = client(&world);
+    let port = server_port();
+    let mine = Program::start(&world, "mine", port);
+    connect(&mut client);
+    scan_server(&mut client);
+    let id = forward_to(&mut client, port).id;
+    let shown = |client: &mut Raw| {
+        scan_server(client);
+        let tunnel = get(client.state.as_ref().unwrap(), &id);
+        assert_eq!(tunnel.program_before, None);
+        (tunnel.answering, tunnel.program.clone())
+    };
+    assert_eq!(shown(&mut client), (Answering::Yes, named("mine")));
+    drop(mine);
+    // What has stopped is worth a name.
+    assert_eq!(shown(&mut client), (Answering::No, named("mine")));
+    let stranger = Program::start(&world, "stranger", port);
+    assert_eq!(shown(&mut client), (Answering::Yes, None));
+    drop(stranger);
+    let _mine = Program::start(&world, "mine", port);
+    assert_eq!(shown(&mut client), (Answering::Yes, named("mine")));
+}
+
+/// ssh goes to 127.0.0.1 first, and the program of the user has only the other address.
+#[test]
+fn a_program_that_ssh_does_not_reach_is_marked() {
+    let (world, _tool) = world_with_a_stranger();
+    let mut client = client(&world);
+    let port = server_port();
+    let _stranger = Program::start(&world, "stranger", port);
+    let _mine = TcpListener::bind(("::1", port)).unwrap();
+    let alone = TcpListener::bind("[::1]:0").unwrap();
+    let alone = alone.local_addr().unwrap().port();
+    connect(&mut client);
+    scan_server(&mut client);
+    let state = client.state.as_ref().unwrap();
+    let rows = |scan: &Scan, port: u16| -> Vec<(String, bool, bool)> {
+        let Scan::Done { ports, .. } = scan else {
+            panic!("{scan:?}");
+        };
+        let rows = ports.iter().filter(|row| row.port == port);
+        rows.map(|row| {
+            let address = row.addresses[0].as_str().to_string();
+            (address, row.program.is_some(), row.not_reached)
+        })
+        .collect()
+    };
+    let expected = [
+        ("127.0.0.1".into(), false, false),
+        ("::1".into(), true, true),
+    ];
+    assert_eq!(rows(&host(state, HOST).scan, port), expected);
+    let tunnel = forward_to(&mut client, port);
+    assert_eq!((tunnel.answering, tunnel.program), (Answering::Yes, None));
+    assert_eq!(ask(tunnel.local_port).as_deref(), Some("stranger"));
+
+    // This machine: our own forward has the address, and it is not in the list.
+    let _here = TcpListener::bind(("::1", tunnel.local_port)).unwrap();
+    assert!(is_done(&client.act("here", Action::Scan { host_id: None })));
+    let state = client.state.as_ref().unwrap();
+    let here = rows(&state.local_scan, tunnel.local_port);
+    assert_eq!(here, [("::1".into(), true, true)]);
+    assert!(rows(&state.local_scan, alone).iter().all(|row| !row.2));
 }

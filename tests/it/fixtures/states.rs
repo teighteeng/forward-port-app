@@ -389,17 +389,20 @@ fn one_host() -> Vec<Fixture> {
         ),
         not_drawn(
             "state-same-port-twice",
-            "two programs have the same port on different addresses",
+            "two programs have the same port on different addresses, and ssh reaches only one",
             changed(|state| {
                 let ports = vec![
-                    port(8080, "node", "192.0.2.40"),
+                    not_reached(port(8080, "node", "192.0.2.40")),
                     port(8080, "java", "127.0.0.1"),
                     port(22, "sshd", "0.0.0.0"),
                 ];
                 state.host(PINE).scan = Scan::done(NOW - 8, ports);
                 state.local_scan = Scan::done(
                     NOW - 8,
-                    vec![port(5173, "node", "::1"), port(5173, "vite", "127.0.0.1")],
+                    vec![
+                        not_reached(port(5173, "node", "::1")),
+                        port(5173, "vite", "127.0.0.1"),
+                    ],
                 );
             }),
         ),
