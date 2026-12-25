@@ -167,8 +167,8 @@ form() { # "netstat" or "lsof"
   LC_ALL=C awk -v kind="$1" '
     function form(word,  start) {
       if (word ~ /^(tcp|tcp4|tcp6|tcp46|[A-Z][A-Z_]*(_[12])?|TST=[A-Z]+|IPv4|IPv6)$/) return word
-      if (match(word, /^127\.0\.0\.1[.:]/)) start = "(127.0.0.1)"
-      else if (match(word, /^\[?::1\]?[.:]/)) start = "(::1)"
+      if (match(word, /^127\.0\.0\.1[.:]/)) start = "loopback4"
+      else if (match(word, /^\[?::1\]?[.:]/)) start = "loopback6"
       if (start != "") word = substr(word, RLENGTH)
       gsub(/[^ -~]/, "?", word); gsub(/[0-9]+/, "9", word); gsub(/[A-Za-z]+/, "a", word)
       return start word
@@ -208,7 +208,7 @@ scan_tools() {
   for name in long short; do form netstat <"$TMP/$name.out" >"$TMP/$name.form"; attach "$TMP/$name.form" "netstat, $name addresses"; done
   form lsof <"$TMP/lsof.out" >"$TMP/lsof.form"; attach "$TMP/lsof.form" "lsof"
   note "netstat -v: $(grep '^Proto' "$TMP/pid.out")"
-  note "netstat -v, listening rows with a program and its number: $(LC_ALL=C awk '$6 == "LISTEN" { n++; for (i = 1; i <= 6; i++) $i = ""; if ($0 ~ /[^ :]:[0-9]+ /) with++ } END { print with + 0 " of " n + 0 }' "$TMP/pid.out")"
+  note "netstat -v, listening rows with a program and its number: $(LC_ALL=C awk '$6 == "LISTEN" { n++; for (i = 1; i <= 6; i++) $i = ""; if ($0 ~ /[^ :]:[0-9]+( |$)/) with++ } END { print with + 0 " of " n + 0 }' "$TMP/pid.out")"
   LC_ALL=C awk '$6 == "LISTEN" { sub(/.*\./, "", $4); print $4 }' "$TMP/long.out" | sort -u >"$TMP/all.ports"
   LC_ALL=C sed -n 's/^n.*://p' "$TMP/lsof.out" | sort -u >"$TMP/my.ports"
   note "Listening ports that both show: $(comm -12 "$TMP/all.ports" "$TMP/my.ports" | wc -l | tr -d ' ')"
