@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use super::Askpass;
 use super::run::{Output, RunError, run};
-use super::way::{self, Way};
+use super::way::{self, Leg, Way};
 use crate::paths::Paths;
 use crate::proto::ForeignText;
 use crate::proto::state::ConnectFailure;
@@ -28,6 +28,9 @@ const CONTROL_LIMIT: Duration = Duration::from_secs(5);
 
 /// For an answer that the server gives, as for a port that it has to open.
 const SERVER_LIMIT: Duration = Duration::from_secs(10);
+
+/// For a jump host to show its key.
+const GREETING_LIMIT: Duration = Duration::from_secs(10);
 
 /// For a master to end by itself before it is killed.
 const END_LIMIT: Duration = Duration::from_secs(2);
@@ -141,6 +144,30 @@ impl Master {
     /// Which ssh programs log in on the way to the host.
     pub fn way(&self) -> Way {
         way::read(|| super::command(&self.paths), &self.host)
+    }
+
+    /// What ssh says when it goes only as far as this jump host. It never asks, and it sends that
+    /// host no key and no password. The ones before it on the way are logged in to as always.
+    pub fn greeting_of(&self, leg: &Leg) -> Option<String> {
+        let mut command = super::command(&self.paths).ok()?;
+        command.args(["-N", "-T", "-S", "none", "-l", &leg.settings.user]);
+        command.args(["-p", &leg.settings.port.to_string()]);
+        if let Some(jumps) = &leg.through {
+            command.args(["-J", jumps]);
+        }
+        for option in [
+            "ControlMaster=no",
+            "ForkAfterAuthentication=no",
+            "ClearAllForwardings=yes",
+            "RemoteCommand=none",
+            "LogLevel=INFO",
+            "PreferredAuthentications=none",
+        ] {
+            command.args(["-o", option]);
+        }
+        command.arg("--").arg(&leg.name);
+        let output = run(command, b"", GREETING_LIMIT).ok()?;
+        Some(String::from_utf8_lossy(&output.stderr).into_owned())
     }
 
     pub fn asks(&self) -> bool {

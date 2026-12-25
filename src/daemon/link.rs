@@ -159,13 +159,7 @@ fn work(
     }
     let on_drop = reporter.clone();
     if let Err(failure) = master.start(&options, move || on_drop.send(Report::Dropped)) {
-        let is_changed = matches!(failure, Failure::Failed(ConnectFailure::HostKeyChanged, _));
-        let changed = is_changed.then(|| {
-            let way = way.unwrap_or_else(|| master.way());
-            changed::read(&master.text(), &way)
-        });
-        let changed = changed.flatten();
-        return reporter.send(Report::NotConnected { failure, changed });
+        return reporter.send(not_connected(master, way, failure));
     }
     let response_ms = master.response_time().as_millis() as u32;
     reporter.send(Report::Connected { response_ms });
@@ -252,6 +246,25 @@ fn work(
             return;
         }
     }
+}
+
+/// What the host shows when its key is not the saved one comes from ssh's text, which a server
+/// can imitate.
+fn not_connected(master: &Master, way: Option<Way>, failure: Failure) -> Report {
+    let (failure, changed) = match failure {
+        Failure::Failed(ConnectFailure::HostKeyChanged, text) => {
+            let way = way.unwrap_or_else(|| master.way());
+            match changed::read(&master.text(), &way, |leg| master.greeting_of(leg)) {
+                Ok(changed) => {
+                    let failure = Failure::Failed(ConnectFailure::HostKeyChanged, text);
+                    (failure, changed)
+                }
+                Err(changed::NotConfirmed) => (Failure::Failed(ConnectFailure::Other, text), None),
+            }
+        }
+        failure => (failure, None),
+    };
+    Report::NotConnected { failure, changed }
 }
 
 enum Opened {

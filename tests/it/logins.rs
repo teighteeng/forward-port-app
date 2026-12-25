@@ -26,9 +26,7 @@ use crate::client::{Raw, is_done, signal, wait_until};
 use crate::rig::{
     HOST, Rig, StateDir, free_port, locked_key, user, write_private, write_ssh_config,
 };
-#[cfg(target_os = "linux")]
-use crate::tunnels::config_port;
-use crate::tunnels::{World, host};
+use crate::tunnels::{World, config_port, host};
 
 /// What the user types. No file may ever hold it.
 const TYPED: &str = "typed-marker-5d1c";
@@ -467,6 +465,156 @@ fn a_changed_key_of_a_jump_host_names_the_jump_host() {
     }
     assert_eq!(failed_passwords(&world), 0);
 }
+
+/// What a server shows before the login. The file is there before the server is.
+struct Banner(std::path::PathBuf);
+
+impl Banner {
+    fn new(name: &str) -> Banner {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        fs::create_dir_all(&folder).unwrap();
+        let banner = Banner(folder.join(format!("banner-test.{}.{name}", std::process::id())));
+        fs::write(&banner.0, "").unwrap();
+        banner
+    }
+
+    /// A server that shows it and then ends the login, so that nothing of ssh comes after it.
+    fn server(&self) -> Rig {
+        let rig = Rig::start_with(&format!(
+            "Banner {}\nLoginGraceTime 2\nAuthorizedKeysCommand /usr/bin/sleep 20\n\
+             AuthorizedKeysCommandUser {}",
+            self.0.display(),
+            user()
+        ));
+        fs::write(rig.dir.join("authorized_keys"), "").unwrap();
+        rig
+    }
+
+    /// The words of ssh, about a host and the line of its saved key.
+    fn says_changed(&self, host: &str, place: &str) {
+        let text = format!(
+            "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n\
+             The fingerprint for the ED25519 key sent by the remote host is\n\
+             SHA256:madeUp.\n\
+             Offending ED25519 key in {place}\n\
+             Host key for {host} has changed and you have requested strict checking.\n\
+             Host key verification failed.\n"
+        );
+        fs::write(&self.0, text).unwrap();
+    }
+}
+
+impl Drop for Banner {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// The host behind a jump host writes that the key of the jump host has changed. It has not, so
+/// nobody may be told to remove it.
+#[test]
+fn a_host_cannot_speak_about_the_jump_host_before_it() {
+    let banner = Banner::new("target");
+    let (gate, target) = (Rig::start(), banner.server());
+    let known = gate.dir.join("known_hosts");
+    banner.says_changed(
+        &format!("[127.0.0.1]:{}", gate.port),
+        &format!("{}:1", known.display()),
+    );
+    let gate_config = gate.client_config().replace("Host rig", "Host gate");
+    let world = World::with(target, |config| {
+        let config = config.replace("Host rig", "Host rig\n  ProxyJump gate");
+        format!("{gate_config}\n{config}")
+    });
+    let mut client = screen(&world.home, ClientKind::Tui);
+    client.start("a1", connect(HOST));
+    let reason = ConnectFailure::Other;
+    assert_eq!(error(client.wait_for("a1")), Error::NotConnected { reason });
+    let shown = connection(&client, HOST);
+    let Connection::Failed { reason, ssh_text } = &shown else {
+        panic!("{shown:?}");
+    };
+    assert_eq!(*reason, ConnectFailure::Other);
+    // It did reach the text, and the jump host was asked.
+    assert!(ssh_text.lines().iter().any(|line| line.contains("madeUp")));
+    // One login on the way to the target. The other one ends without a try.
+    let log = fs::read_to_string(gate.dir.join("sshd.log")).unwrap();
+    assert_eq!(log.matches("Accepted publickey").count(), 1, "{log}");
+    assert!(
+        log.contains("Connection closed by authenticating user"),
+        "{log}"
+    );
+    drop(gate);
+}
+
+/// The other direction: it could cut that host off anyway, so it gains nothing.
+#[test]
+fn a_jump_host_can_speak_about_the_host_behind_it() {
+    let banner = Banner::new("jump");
+    let gate = banner.server();
+    let known = gate.dir.join("known_hosts");
+    let key = fs::read_to_string(gate.dir.join("host_key.pub")).unwrap();
+    let mut file = fs::OpenOptions::new().append(true).open(&known).unwrap();
+    file.write_all(format!("127.0.0.9 {key}").as_bytes())
+        .unwrap();
+    banner.says_changed("127.0.0.9", &format!("{}:2", known.display()));
+    let world = World::with(gate, |config| {
+        let own = format!("Port {}", config_port(&config));
+        let behind = config
+            .replace("Host rig", "Host behind\n  ProxyJump rig")
+            .replace("HostName 127.0.0.1", "HostName 127.0.0.9")
+            .replace(&own, "Port 22");
+        format!("{config}\n{behind}")
+    });
+    let mut client = screen(&world.home, ClientKind::Tui);
+    client.start("a1", connect("behind"));
+    let reason = ConnectFailure::HostKeyChanged;
+    assert_eq!(error(client.wait_for("a1")), Error::NotConnected { reason });
+    let shown = connection(&client, "behind");
+    let Connection::HostKeyChanged {
+        remove_command,
+        jump_host: None,
+        ..
+    } = &shown
+    else {
+        panic!("{shown:?}");
+    };
+    assert!(remove_command.as_str().ends_with(" -R 127.0.0.9"));
+}
+
+/// The jump host is only reached through another one of the same list.
+#[test]
+fn a_changed_key_in_a_list_of_jump_hosts_is_confirmed_on_the_same_way() {
+    let first = Rig::start();
+    let rig = Rig::start();
+    let place = format!("[127.0.0.1]:{}", rig.port);
+    let other = fs::read_to_string(rig.dir.join("client_key.pub")).unwrap();
+    let changed = rig.dir.join("changed");
+    write_private(&changed, &format!("{place} {other}"));
+    let first_config = first.client_config().replace("Host rig", "Host first");
+    let world = World::with(rig, |config| {
+        let gate = config.replace("Host rig", "Host gate");
+        let gate = gate.replace("/known_hosts", "/changed");
+        let config = config.replace(
+            "Host rig",
+            "Host rig\n  ProxyJump first,gate\n  HostKeyAlias b",
+        );
+        format!("{first_config}\n{gate}\n{config}")
+    });
+    let mut client = screen(&world.home, ClientKind::Tui);
+    client.start("a1", connect(HOST));
+    let reason = ConnectFailure::HostKeyChanged;
+    assert_eq!(error(client.wait_for("a1")), Error::NotConnected { reason });
+    let shown = connection(&client, HOST);
+    let Connection::HostKeyChanged { jump_host, .. } = &shown else {
+        panic!("{shown:?}");
+    };
+    assert_eq!(jump_host.as_ref().unwrap().as_str(), "gate");
+    // Once for the login, and once to ask the jump host alone.
+    let log = fs::read_to_string(first.dir.join("sshd.log")).unwrap();
+    assert_eq!(log.matches("Accepted publickey").count(), 2, "{log}");
+}
+
 
 fn config_folder(config: &str) -> &str {
     let line = config
