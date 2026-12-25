@@ -8,6 +8,8 @@ public struct DaemonState: Equatable, Sendable, Decodable {
     public var localScan: Scan
     public var settings: DaemonSettings
     public var warnings: [DaemonWarning]
+    /// While it is there, hosts cannot be added or hidden.
+    public var hostsFileProblem: HostsFileProblem?
 
     public func host(_ id: HostId) -> RemoteHost? {
         hosts.first { $0.id == id }
@@ -21,6 +23,17 @@ public struct DaemonState: Equatable, Sendable, Decodable {
 public struct DaemonSettings: Equatable, Sendable, Decodable {
     public var scanEverySeconds: Int
     public var autoReconnect: Bool
+}
+
+/// Why the file of added and hidden hosts cannot be used.
+public enum HostsFileProblem: String, Sendable, Decodable {
+    case needsNewerBuild = "needs_newer_build"
+    case damaged
+
+    /// A value that this build does not know reads as damaged.
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .damaged
+    }
 }
 
 public enum DaemonWarning: Equatable, Sendable, Decodable {

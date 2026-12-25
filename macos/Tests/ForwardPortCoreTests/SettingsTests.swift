@@ -221,7 +221,7 @@ final class SettingsTests: XCTestCase {
 
     private func adding() throws -> (PopoverModel, NewHost) {
         var model = try connected()
-        XCTAssertTrue(model.showsAddHost)
+        XCTAssertEqual(model.addHost, HostList.addHost)
         XCTAssertEqual(model.perform(HostList.addHost.command), [.bringToFront(.addHost)])
         model.newHost.name = " spruce-api "
         model.newHost.address = "203.0.113.24"
@@ -306,7 +306,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(model.addHostWindow?.problem, .connectionLost)
         XCTAssertEqual(
             model.addHostWindow?.jumpHosts.map(\.title), ["None", "edge-gate"], "still picked")
-        XCTAssertFalse(model.showsAddHost)
+        XCTAssertNil(model.addHost)
     }
 
     func testAWrongPortIsNotSent() throws {

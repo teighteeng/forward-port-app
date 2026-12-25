@@ -177,6 +177,7 @@ enum Drawing {
 
     private static func menu(_ menu: [MenuEntry]) -> String {
         let entries = menu.compactMap { entry -> String? in
+            if case .unavailable(let title, let why) = entry { return "x \(title) (\(why))" }
             guard case .item(let title, _, let isOn) = entry else { return nil }
             return (isOn == true ? "*" : "") + title
         }

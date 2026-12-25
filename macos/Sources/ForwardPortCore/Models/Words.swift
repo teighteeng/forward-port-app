@@ -120,6 +120,8 @@ public struct Notice: Equatable, Sendable {
             }
         case .notFound:
             self.init("That is no longer in the list.")
+        case .cannotSave where state.hostsFileProblem != nil:
+            self.init("Nothing was done. " + state.hostsFileProblem!.sentence)
         case .cannotSave:
             self.init(
                 "Nothing was done, because Forward Port cannot write to its folder "
@@ -154,6 +156,29 @@ public struct Notice: Equatable, Sendable {
         case (.keyFile, .notFound): "There is no such file."
         case (_, .notFound): "There is no host with this name."
         case (_, .notAllowed): "This \(name) is not allowed."
+        }
+    }
+}
+
+extension HostsFileProblem {
+    /// The banner of the host list. The terminal version says nearly the same.
+    var sentence: String {
+        let what = "so added hosts are not listed and hidden hosts show again."
+        return switch self {
+        case .needsNewerBuild:
+            "Your list of added hosts is from a newer version of Forward Port, \(what) It is "
+                + "safe. Run bin/fwd-install-app to update this app."
+        case .damaged:
+            "The file hosts.json in the state folder of Forward Port cannot be read, so the hosts "
+                + "you added are not listed and hidden hosts show again. It is left as it is."
+        }
+    }
+
+    /// Beside a control that is switched off because of it.
+    var reason: String {
+        switch self {
+        case .needsNewerBuild: "The list of added hosts is from a newer version."
+        case .damaged: "The file hosts.json cannot be read."
         }
     }
 }

@@ -137,18 +137,20 @@ public struct HostDetail: Equatable, Sendable {
         name = host.name
         login = host.login
         status = host.status(clientId: clientId)
-        menu = Self.menu(host, all)
+        menu = Self.menu(host, all, in: state)
         side = input.side
         scanAgain = .send(.scan(hostId))
 
         let whole = Self.wholeMessage(
-            host, all, clientId: clientId, hasLoginWindow: hasLoginWindow)
+            host, all, clientId: clientId, hasLoginWindow: hasLoginWindow,
+            hostsProblem: state.hostsFileProblem)
         let connection = whole == nil ? Self.connectionMessage(host, all) : nil
         let isServer = input.side == .server
         let scan = isServer ? host.scan : state.localScan
 
         var list = Self.Listing(
-            host, all, scan: scan, input: input, every: state.settings.scanEverySeconds)
+            host, all, scan: scan, input: input, every: state.settings.scanEverySeconds,
+            hostsProblem: state.hostsFileProblem)
         if let message = whole ?? connection { list.body = .message(message) }
         let hasList = whole == nil && connection == nil
         notes = hasList ? list.notes : []
@@ -207,7 +209,9 @@ public struct HostDetail: Equatable, Sendable {
         form = loose
     }
 
-    private static func menu(_ host: RemoteHost, _ tunnels: [Tunnel]) -> [MenuEntry] {
+    private static func menu(
+        _ host: RemoteHost, _ tunnels: [Tunnel], in state: DaemonState
+    ) -> [MenuEntry] {
         var menu: [MenuEntry] = []
         switch host.connection {
         case .connected, .connecting, .reconnecting:
@@ -219,14 +223,43 @@ public struct HostDetail: Equatable, Sendable {
             menu.append(.item(title, .send(.disconnect(host.id))))
         default: break
         }
-        menu.append(
-            .item(
-                host.hidden ? "Show in the List" : "Hide Host",
-                .send(.hideHost(host.id, hidden: !host.hidden))))
+        let hide = host.hidden ? "Show in the List" : "Hide Host"
+        if let problem = state.hostsFileProblem {
+            menu.append(.unavailable(title: hide, why: problem.reason))
+        } else {
+            menu.append(.item(hide, .send(.hideHost(host.id, hidden: !host.hidden))))
+        }
         if host.source == .added {
-            menu += [.divider, .item("Remove Host", .send(.removeHost(host.id)))]
+            menu.append(.divider)
+            if let why = keeps(host, tunnels, in: state) {
+                menu.append(.unavailable(title: "Remove Host", why: why))
+            } else {
+                menu.append(.item("Remove Host", .send(.removeHost(host.id))))
+            }
         }
         return menu
+    }
+
+    /// Why the daemon would not remove this host now.
+    private static func keeps(
+        _ host: RemoteHost, _ tunnels: [Tunnel], in state: DaemonState
+    ) -> String? {
+        if let problem = state.hostsFileProblem { return problem.reason }
+        switch host.connection {
+        case .connected, .reconnecting: return "Disconnect it before you remove it."
+        case .connecting, .loggingIn: return "It is connecting. Cancel that first."
+        case .notConnected, .needsLogin, .dropped, .failed, .hostKeyChanged: break
+        }
+        // The ones that have ended go away with the host.
+        let runs = tunnels.contains {
+            switch $0.status {
+            case .opening, .checking, .open, .reconnecting: true
+            case .closed, .refused, .stopped, .notRunning: false
+            }
+        }
+        if runs { return "Stop its tunnels before you remove it." }
+        let through = state.hosts.first { $0.target?.jumpNames.contains(host.id.rawValue) == true }
+        return through.map { "\($0.name) connects through it." }
     }
 
     // MARK: tunnels
@@ -264,7 +297,8 @@ public struct HostDetail: Equatable, Sendable {
 
     /// About the host as a whole.
     private static func wholeMessage(
-        _ host: RemoteHost, _ tunnels: [Tunnel], clientId: ClientId?, hasLoginWindow: Bool
+        _ host: RemoteHost, _ tunnels: [Tunnel], clientId: ClientId?, hasLoginWindow: Bool,
+        hostsProblem: HostsFileProblem?
     ) -> Message? {
         let name = host.name
         let connecting = Message(
@@ -273,7 +307,7 @@ public struct HostDetail: Equatable, Sendable {
         func tryAgain(isDefault: Bool) -> Choice {
             Choice("Try Again", .send(.connect(host.id)), isDefault: isDefault)
         }
-        let hide = Choice("Hide Host", .send(.hideHost(host.id, hidden: true)))
+        let hide = Choice.hide(host.id, hostsProblem)
         switch host.connection {
         case .notConnected:
             return Message(
@@ -437,7 +471,8 @@ public struct HostDetail: Equatable, Sendable {
         var showsFilter = false
 
         init(
-            _ host: RemoteHost, _ tunnels: [Tunnel], scan: Scan, input: Input, every: Int
+            _ host: RemoteHost, _ tunnels: [Tunnel], scan: Scan, input: Input, every: Int,
+            hostsProblem: HostsFileProblem?
         ) {
             let isServer = input.side == .server
             switch scan {
@@ -476,14 +511,16 @@ public struct HostDetail: Equatable, Sendable {
             case .noTool, .noShell:
                 body =
                     isServer
-                    ? .byNumber(ByNumber(host, problem: .noTool, sshText: []))
+                    ? .byNumber(ByNumber(
+                            host, problem: .noTool, sshText: [], hostsProblem: hostsProblem))
                     : .message(
                         Message(
                             "Cannot scan this Mac", "The tool that lists open ports is missing."))
             case .failed(let text):
                 body =
                     isServer
-                    ? .byNumber(ByNumber(host, problem: .failed, sshText: text))
+                    ? .byNumber(ByNumber(
+                            host, problem: .failed, sshText: text, hostsProblem: hostsProblem))
                     : .message(
                         Message(
                             "Cannot scan this Mac", "The tool that lists open ports failed.",
@@ -642,7 +679,9 @@ public struct ByNumber: Equatable, Sendable {
 
     private let host: HostId
 
-    init(_ host: RemoteHost, problem: Problem, sshText: [String]) {
+    init(
+        _ host: RemoteHost, problem: Problem, sshText: [String], hostsProblem: HostsFileProblem?
+    ) {
         self.host = host.id
         self.sshText = sshText
         switch problem {
@@ -651,7 +690,7 @@ public struct ByNumber: Equatable, Sendable {
             text =
                 "The server has none of the tools the scan needs (ss, netstat or lsof). Type the "
                 + "number of the port you want."
-            others = [Choice("Hide Host", .send(.hideHost(host.id, hidden: true)))]
+            others = [Choice.hide(host.id, hostsProblem)]
         case .failed:
             title = "The scan of \(host.name) failed"
             text = "You can still type the number of the port you want."
@@ -665,6 +704,25 @@ public struct ByNumber: Equatable, Sendable {
             return nil
         }
         return .forward(host, serverPort: server, localPort: local)
+    }
+}
+
+extension Choice {
+    fileprivate static func hide(_ host: HostId, _ problem: HostsFileProblem?) -> Self {
+        Self("Hide Host", .send(.hideHost(host, hidden: true)), why: problem?.reason)
+    }
+}
+
+extension HostTarget {
+    /// The hosts that `jumpHost` goes through, as `jump_names` in `src/ssh/settings.rs`.
+    fileprivate var jumpNames: [String] {
+        (jumpHost ?? "").split(separator: ",").map { jump in
+            var host = Substring(jump)
+            if host.hasPrefix("ssh://") { host = host.dropFirst(6) }
+            if let at = host.lastIndex(of: "@") { host = host[host.index(after: at)...] }
+            if host.hasPrefix("[") { return String(host.dropFirst().prefix { $0 != "]" }) }
+            return String(host.prefix { $0 != ":" })
+        }
     }
 }
 

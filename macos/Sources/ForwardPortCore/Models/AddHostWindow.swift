@@ -74,11 +74,15 @@ public struct AddHostWindow: Equatable, Sendable {
             [JumpHost(name: nil, title: "None")] + names.map { JumpHost(name: $0, title: $0) }
         isWaiting = input.sent != nil
         let hasField = input.problem?.field.map { $0 != .scanEverySeconds } ?? false
-        problem = hasField ? nil : input.problem
+        let hostsProblem = state?.hostsFileProblem
+        problem = hostsProblem.map { Notice($0.sentence) } ?? (hasField ? nil : input.problem)
         fieldProblem = hasField ? input.problem : nil
         choices = [
             Choice("Cancel", .close(.addHost)),
-            Choice("Add Host", .sendNewHost, isDefault: true, isEnabled: input.sent == nil),
+            // The reason is the problem above.
+            Choice(
+                "Add Host", .sendNewHost, isDefault: true,
+                isEnabled: input.sent == nil && hostsProblem == nil),
         ]
     }
 
@@ -108,7 +112,7 @@ extension PopoverModel {
     }
 
     mutating func sendNewHost() -> [Effect] {
-        guard isAddingHost, newHost.sent == nil else { return [] }
+        guard isAddingHost, newHost.sent == nil, state?.hostsFileProblem == nil else { return [] }
         newHost.problem = nil
         guard let host = newHost.host else {
             newHost.problem = Notice(PortForm.wrongPort, field: .port)
