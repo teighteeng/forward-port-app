@@ -208,12 +208,6 @@ fn send(target: Target, signal: i32) {
     }
 }
 
-/// Whether there is a process of this user with this number.
-pub fn exists(pid: u32) -> bool {
-    // SAFETY: signal 0 only asks.
-    pid > 1 && unsafe { libc::kill(pid as i32, 0) } == 0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
