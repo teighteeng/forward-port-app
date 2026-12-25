@@ -55,7 +55,8 @@ final class PopoverModelTests: XCTestCase {
 
     func testPickingAHostShowsAndConnectsIt() throws {
         var model = try connected()
-        XCTAssertEqual(model.popover(isShown: true), [])
+        XCTAssertEqual(
+            model.popover(isShown: true), [.send(.showHost(nil, showsList: true))])
         XCTAssertEqual(
             model.perform(.showHost("h3")), [.send(.showHost("h3")), .send(.connect("h3"))])
         // It is connected already.
@@ -65,6 +66,29 @@ final class PopoverModelTests: XCTestCase {
         XCTAssertEqual(model.popover(isShown: true), [.send(.showHost("h1"))])
         XCTAssertEqual(model.perform(.showTunnels("h1")), [.send(.showHost(nil))])
         XCTAssertEqual(model.tunnelList?.scope.title, "atlas-staging")
+    }
+
+    func testSaysWhetherTheListOfHostsIsOnScreen() throws {
+        let list = [PopoverModel.Effect.send(.showHost(nil, showsList: true))]
+        let not = [PopoverModel.Effect.send(.showHost(nil))]
+        // Opened before the first state.
+        var model = PopoverModel()
+        XCTAssertEqual(model.popover(isShown: true), [])
+        _ = model.handle(.link(.connected("c1")))
+        XCTAssertEqual(model.handle(.state(try Fixtures.state("state-main"))), list)
+        XCTAssertEqual(model.handle(.state(try Fixtures.state("state-main"))), [])
+        XCTAssertEqual(model.perform(.showTunnels(nil)), not)
+        XCTAssertEqual(model.perform(.showHosts), list)
+        XCTAssertEqual(model.popover(isShown: false), not)
+        XCTAssertEqual(model.popover(isShown: true), list)
+        // Again for a new daemon, but not the start value.
+        _ = model.handle(.link(.reconnecting(.lost)))
+        _ = model.handle(.link(.connected("c4")))
+        XCTAssertEqual(model.handle(.state(try Fixtures.state("state-main"))), list)
+        _ = model.popover(isShown: false)
+        _ = model.handle(.link(.reconnecting(.lost)))
+        _ = model.handle(.link(.connected("c5")))
+        XCTAssertEqual(model.handle(.state(try Fixtures.state("state-main"))), [])
     }
 
     /// A login only starts because the user asked for it.

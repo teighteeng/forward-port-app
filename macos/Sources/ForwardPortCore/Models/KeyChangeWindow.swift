@@ -3,17 +3,17 @@
 struct ShownKeyChange: Equatable, Sendable {
     let host: HostId
     let name: String
-    let jumpHost: String?
     let change: KeyChange
     var isCopied = false
-    /// Tried again, and it is still the other key.
-    var wasTried = false
+    /// The change that was on screen at the last try.
+    var tried: KeyChange?
+    /// Tried again, and it is still the other key. Another change is news of its own.
+    var wasTried: Bool { tried == change }
 
     init?(_ host: RemoteHost) {
         guard case .hostKeyChanged(let change) = host.connection else { return nil }
         self.host = host.id
         name = host.name
-        jumpHost = host.target?.jumpHost
         self.change = change
     }
 }
@@ -34,13 +34,14 @@ public struct KeyChangeWindow: Equatable, Sendable {
 
     init(_ shown: ShownKeyChange, isTrying: Bool) {
         let change = shown.change
-        title = "The host key of \(shown.name) changed"
+        title = "The host key of \(change.jumpHost ?? shown.name) changed"
         text =
-            "Forward Port did not connect. The server may have been reinstalled, or someone may "
-            + "be intercepting the connection."
-            + (shown.jumpHost.map {
-                " The way there leads through \($0), so it can also be the key of that server."
-            } ?? "")
+            change.jumpHost.map {
+                "Forward Port did not connect to \(shown.name). \($0), a server on the way there, "
+                    + "may have been reinstalled, or someone may be intercepting the connection."
+            }
+            ?? "Forward Port did not connect. The server may have been reinstalled, or someone "
+            + "may be intercepting the connection."
         fingerprints = [
             Fact("Saved fingerprint", change.savedFingerprint ?? "It cannot be read."),
             Fact("\(change.keyType) fingerprint now", change.fingerprint),
@@ -81,7 +82,7 @@ extension PopoverModel {
         guard let old = keyChange else { return }
         if var new = state?.host(old.host).flatMap(ShownKeyChange.init) {
             new.isCopied = old.isCopied && old.change == new.change
-            new.wasTried = old.wasTried
+            new.tried = old.tried
             keyChange = new
         } else if !isPending(.connect(old.host)) {
             keyChange = nil

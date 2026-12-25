@@ -58,7 +58,7 @@ struct SettingsView: View {
                 .fontWeight(.semibold)
                 .accessibilityAddTraits(.isHeader)
             if daemon.hidden.isEmpty {
-                Text(SettingsWindow.Daemon.noneHidden).foregroundStyle(.secondary)
+                Text(daemon.noHidden).foregroundStyle(.secondary)
             } else if daemon.isLong {
                 ScrollView { rows(daemon.hidden) }.frame(height: 200)
             } else {

@@ -37,6 +37,11 @@ public struct PopoverModel: Equatable, Sendable {
         case quit
     }
 
+    private struct Shown: Equatable {
+        var host: HostId?
+        var list = false
+    }
+
     public private(set) var link = Link.starting
     /// Dropped with the connection, never kept: an old "server only" could be wrong by now.
     public private(set) var state: DaemonState?
@@ -52,8 +57,8 @@ public struct PopoverModel: Equatable, Sendable {
     public var tunnelFilter = ""
 
     public private(set) var isShown = false
-    /// The host the daemon was last told about.
-    private var toldHost: HostId?
+    /// What the daemon was last told is on screen.
+    private var told = Shown()
     private(set) var pending: [ActionId: DaemonAction] = [:]
 
     // The windows, see `AppWindow`.
@@ -110,7 +115,10 @@ public struct PopoverModel: Equatable, Sendable {
     }
 
     /// On the list of hosts only, below it.
-    public var showsAddHost: Bool { state != nil && screen == .hosts }
+    public var addHost: Choice? {
+        guard let state, screen == .hosts else { return nil }
+        return HostList.addHost(state.hostsFileProblem)
+    }
 
     /// For "Scanned 8 s ago", in Unix seconds. The samples have a clock of their own.
     public func now(_ clock: Date) -> Int {
@@ -144,7 +152,6 @@ public struct PopoverModel: Equatable, Sendable {
             let effects = loginEnded(id, outcome, action)
             guard let action else { return effects + tellShownHost() }
             if action == .stopAll { return stoppedAll(outcome) }
-            if let host = keyChange?.host, action == .connect(host) { keyChange?.wasTried = true }
             updateKeyChange()
             switch outcome {
             case .done: done(action)
@@ -165,6 +172,8 @@ public struct PopoverModel: Equatable, Sendable {
             }
             return
         }
+        // Here and not at the reply: the state with the next change arrives before it.
+        if let shown = keyChange, action == .connect(shown.host) { keyChange?.tried = shown.change }
         pending[id] = action
     }
 
@@ -187,14 +196,19 @@ public struct PopoverModel: Equatable, Sendable {
     /// The same for the two fields of `ByNumber`.
     public mutating func forwardByNumber() -> [Effect] {
         guard case .byNumber(let numbers) = hostDetail?.body else { return [] }
-        guard
-            let action = numbers.action(serverPort: page.serverPort, localPort: page.localPort)
-        else {
+        let server = numbers.isExpose ? page.exposeServerPort : page.serverPort
+        let local = numbers.isExpose ? page.exposeLocalPort : page.localPort
+        guard let action = numbers.action(serverPort: server, localPort: local) else {
             page.numberProblem = PortForm.wrongPort
             return []
         }
-        page.serverPort = ""
-        page.localPort = ""
+        if numbers.isExpose {
+            (page.exposeServerPort, page.exposeLocalPort) = ("", "")
+        } else {
+            (page.serverPort, page.localPort) = ("", "")
+        }
+        // Back to the list, where the result shows.
+        page.typesPort = false
         return perform(.send(action))
     }
 
@@ -223,6 +237,9 @@ public struct PopoverModel: Equatable, Sendable {
             guard sample == nil, state?.host(id)?.connection == .notConnected else { break }
             return tellShownHost() + (isPending(.connect(id)) ? [] : [.send(.connect(id))])
         case .showSystemPorts(let shows): page.showsSystemPorts = shows
+        case .showPortFields(let shows):
+            page.typesPort = shows
+            page.form = nil
         case .clearFilter:
             switch screen {
             case .hosts: hostFilter = ""
@@ -322,7 +339,7 @@ public struct PopoverModel: Equatable, Sendable {
         closedLogins = []
         keyChange = nil
         if quitStep == .stopping { quitStep = .failed(.connectionLost) }
-        toldHost = nil
+        told = Shown()
         page.form = nil
         // They get no reply any more.
         let lost = pending.values
@@ -356,11 +373,14 @@ public struct PopoverModel: Equatable, Sendable {
     /// The daemon keeps the host on screen connected and scanned.
     private mutating func tellShownHost() -> [Effect] {
         guard sample == nil, state != nil else { return [] }
-        var shown: HostId?
-        if isShown, case .host(let id) = screen { shown = id }
-        guard shown != toldHost else { return [] }
-        toldHost = shown
-        return [.send(.showHost(shown))]
+        var shown = Shown()
+        if isShown {
+            if case .host(let id) = screen { shown.host = id }
+            shown.list = screen == .hosts
+        }
+        guard shown != told else { return [] }
+        told = shown
+        return [.send(.showHost(shown.host, showsList: shown.list))]
     }
 
     private mutating func failed(_ error: ActionError, _ text: [String], _ action: DaemonAction) {

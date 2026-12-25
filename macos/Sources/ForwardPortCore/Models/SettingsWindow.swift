@@ -51,6 +51,8 @@ public struct SettingsWindow: Equatable, Sendable {
         public let canChangeScan: Bool
         public let reconnect: Switch
         public let hidden: [Hidden]
+        /// In place of the hidden hosts when there are none.
+        public let noHidden: String
         /// Goes in a field that scrolls.
         public var isLong: Bool { hidden.count > 6 }
     }
@@ -120,7 +122,8 @@ public struct SettingsWindow: Equatable, Sendable {
                         show: Choice(
                             "Show", label: "Show \(host.name) in the list", .change(show),
                             isEnabled: !pending.contains(show)))
-                })
+                },
+                noHidden: state.hostsFileProblem?.sentence ?? Daemon.noneHidden)
         }
     }
 

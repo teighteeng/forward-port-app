@@ -8,6 +8,8 @@ public struct DaemonState: Equatable, Sendable, Decodable {
     public var localScan: Scan
     public var settings: DaemonSettings
     public var warnings: [DaemonWarning]
+    /// While it is there, hosts cannot be added or hidden.
+    public var hostsFileProblem: HostsFileProblem?
 
     public func host(_ id: HostId) -> RemoteHost? {
         hosts.first { $0.id == id }
@@ -21,6 +23,17 @@ public struct DaemonState: Equatable, Sendable, Decodable {
 public struct DaemonSettings: Equatable, Sendable, Decodable {
     public var scanEverySeconds: Int
     public var autoReconnect: Bool
+}
+
+/// Why the file of added and hidden hosts cannot be used.
+public enum HostsFileProblem: String, Sendable, Decodable {
+    case needsNewerBuild = "needs_newer_build"
+    case damaged
+
+    /// A value that this build does not know reads as damaged.
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .damaged
+    }
 }
 
 public enum DaemonWarning: Equatable, Sendable, Decodable {
@@ -55,6 +68,8 @@ public struct RemoteHost: Equatable, Sendable, Identifiable, Decodable {
     public var target: HostTarget?
     public var reach: Reach
     public var connection: Connection
+    /// ssh waits until somebody touches this security key. Only a notice.
+    public var touchKey: String?
     public var scan: Scan
 }
 
@@ -118,6 +133,8 @@ public struct KeyChange: Equatable, Sendable, Decodable {
     public var fingerprint: String
     /// Removes the saved key. Ready to paste into a shell, quotes included.
     public var removeCommand: String
+    /// The jump host whose key it is. Missing when it is the key of the host itself.
+    public var jumpHost: String?
 }
 
 public enum DropCause: String, Sendable, Decodable {
@@ -142,7 +159,9 @@ public enum Scan: Equatable, Sendable, Decodable {
     /// The first one is running. A later one keeps the `done` before it.
     case scanning
     /// `scannedAt` is in Unix seconds, never a `Date`: Swift would read it as seconds since 2001.
-    case done(scannedAt: Int, ports: [ListeningPort], portsLeftOut: Int)
+    /// With `mayMissPorts`, a port that is not listed may still be there.
+    case done(
+        scannedAt: Int, ports: [ListeningPort], portsLeftOut: Int, mayMissPorts: Bool = false)
     /// The login works, but the server runs no commands.
     case noShell
     case noTool
@@ -156,7 +175,8 @@ public enum Scan: Equatable, Sendable, Decodable {
         case "done":
             self = .done(
                 scannedAt: try object.value("scannedAt"), ports: try object.value("ports"),
-                portsLeftOut: try object.value("portsLeftOut"))
+                portsLeftOut: try object.value("portsLeftOut"),
+                mayMissPorts: try object.optional("mayMissPorts") ?? false)
         case "no_shell": self = .noShell
         case "no_tool": self = .noTool
         case "failed": self = .failed(sshText: try object.sshText)

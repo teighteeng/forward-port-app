@@ -13,6 +13,10 @@ struct HostDetailView: View {
             // All of it scrolls: three tunnels with a question each leave no room for a list.
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if let touch = host.touch {
+                        BannerView(banner: touch, perform: model.perform)
+                        Divider()
+                    }
                     if let tunnels = host.tunnels {
                         HostTunnelsView(model: model, tunnels: tunnels)
                         Divider()
@@ -78,6 +82,10 @@ struct HostDetailView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let type = host.typePort {
+                Button(type.title) { model.perform(type.command) }
+                    .buttonStyle(.link)
             }
         }
         .padding(.horizontal, 12)
@@ -192,7 +200,7 @@ private struct PortRowView: View {
     }
 }
 
-/// The user types the port, because the server cannot be scanned.
+/// The user types the port, because the server or this Mac cannot be scanned.
 private struct ByNumberView: View {
     @ObservedObject var model: AppModel
     let form: ByNumber
@@ -205,12 +213,19 @@ private struct ByNumberView: View {
             Text(form.text).foregroundStyle(.secondary)
             if !form.sshText.isEmpty { QuoteView(lines: form.sshText) }
             VStack(alignment: .trailing, spacing: 8) {
-                PortField(label: ByNumber.serverPort, text: $model.popover.page.serverPort)
-                PortField(label: ByNumber.localPort, text: $model.popover.page.localPort)
+                if form.isExpose {
+                    PortField(
+                        label: ByNumber.localPort, text: $model.popover.page.exposeLocalPort)
+                    PortField(
+                        label: ByNumber.serverPort, text: $model.popover.page.exposeServerPort)
+                } else {
+                    PortField(label: ByNumber.serverPort, text: $model.popover.page.serverPort)
+                    PortField(label: ByNumber.localPort, text: $model.popover.page.localPort)
+                }
                 ProblemView(problem: model.popover.page.numberProblem)
                 HStack(spacing: 8) {
                     ChoicesView(choices: form.others, perform: model.perform)
-                    Button(ByNumber.forward) { model.forwardByNumber() }
+                    Button(form.confirm) { model.forwardByNumber() }
                         .keyboardShortcut(
                             form.forwardIsDefault ? KeyboardShortcut.defaultAction : nil)
                 }

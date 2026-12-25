@@ -19,6 +19,9 @@ public struct HostList: Equatable, Sendable {
     public static let filterHint = "Filter hosts"
     /// Below the list.
     public static let addHost = Choice("Add Host…", .addHost)
+    static func addHost(_ problem: HostsFileProblem?) -> Choice {
+        Choice(addHost.title, addHost.command, why: problem?.reason)
+    }
 
     public let banners: [Banner]
     /// Opens the Tunnels screen. Missing only without any host.
@@ -60,7 +63,7 @@ public struct HostList: Equatable, Sendable {
             message = Message(
                 "No hosts yet",
                 "Forward Port reads your hosts from ~/.ssh/config and found none there.",
-                [Self.addHost])
+                [Self.addHost(state.hostsFileProblem)])
         } else if visible.isEmpty {
             message = Message(
                 "All hosts are hidden", "The settings list them, and can show each one again.",
@@ -117,6 +120,7 @@ public struct HostList: Equatable, Sendable {
                         + "not listed. They are safe. Run bin/fwd-install-app to update this app.")
             }
         }
+        if let problem = state.hostsFileProblem { banners.append(Banner(problem.sentence)) }
         // One sentence for all hosts that dropped for the same reason.
         for (cause, what) in [
             (DropCause.networkChanged, "The network changed."), (.wokeUp, "This Mac woke up."),

@@ -23,7 +23,8 @@ public enum ActionError: Equatable, Sendable, Decodable {
     /// with `anyone`.
     case closed(ClosedReason, tunnelId: TunnelId?)
     case notConnected(ConnectFailure)
-    case loginCancelled
+    /// `timedOut`: nobody answered, and nobody cancelled either.
+    case loginCancelled(timedOut: Bool = false)
     case loginElsewhere(clientId: ClientId, client: ClientKind)
     case needsLogin
     case notFound
@@ -41,7 +42,8 @@ public enum ActionError: Equatable, Sendable, Decodable {
         case "closed":
             self = .closed(try object.value("reason"), tunnelId: try object.optional("tunnelId"))
         case "not_connected": self = .notConnected(try object.value("reason"))
-        case "login_cancelled": self = .loginCancelled
+        case "login_cancelled":
+            self = .loginCancelled(timedOut: try object.optional("timedOut") ?? false)
         case "login_elsewhere":
             self = .loginElsewhere(
                 clientId: try object.value("clientId"), client: try object.value("client"))

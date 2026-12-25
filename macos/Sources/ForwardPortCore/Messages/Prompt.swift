@@ -8,6 +8,9 @@ public struct Prompt: Equatable, Sendable, Identifiable, Decodable {
     /// Where this login goes, and as whom: the host itself, or its jump host.
     public var loginHost: String
     public var loginUser: String
+    /// Another ssh asks. Then `loginHost` is only the host on whose way it runs, and nobody
+    /// knows which server gets the answer.
+    public var fromProxyCommand: Bool?
     public var wrongAnswer: Bool
     public var question: Question
 }

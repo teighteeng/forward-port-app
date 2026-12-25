@@ -89,6 +89,15 @@ final class MessageTests: XCTestCase {
             "not in any fixture")
     }
 
+    /// No fixture has it: missing counts as no, so only yes is written.
+    func testWritesThatTheListIsShown() throws {
+        let line = try Wire.line(.action(id: "a1", .showHost(nil, showsList: true)))
+        let message = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: line) as? [String: Any])
+        let action = try XCTUnwrap(message["action"] as? [String: Any])
+        XCTAssertEqual(action["shows_list"] as? Bool, true)
+    }
+
     func testTheProtocolNumberIsTheOneOfTheFixtures() throws {
         var hellos = 0
         for name in try Fixtures.conversations() {
@@ -131,7 +140,7 @@ final class MessageTests: XCTestCase {
 
     func testTimesAndTextsOfAScan() throws {
         let state = try Fixtures.state("state-main")
-        guard case .done(let at, let ports, let leftOut) = state.localScan else {
+        guard case .done(let at, let ports, let leftOut, false) = state.localScan else {
             return XCTFail("not scanned")
         }
         XCTAssertEqual(at, 1_798_199_992)

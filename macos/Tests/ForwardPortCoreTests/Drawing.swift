@@ -31,12 +31,13 @@ enum Drawing {
                     .joined(separator: " "))
         }
         lines += host.notes
+        lines += host.typePort.map { [choices([$0])] } ?? []
         lines += host.form.map(text) ?? []
         switch host.body {
         case .message(let message): lines += text(message)
         case .byNumber(let form):
             lines += [form.title, form.text] + form.sshText.map { "> \($0)" }
-            lines.append(choices(form.others) + (form.forwardIsDefault ? " [<Forward>]" : ""))
+            lines.append(choices(form.others) + (form.forwardIsDefault ? " [<\(form.confirm)>]" : ""))
         case .ports(let ports):
             for row in ports.rows {
                 let action = row.tunnel.map(text) ?? "\(row.main?.title ?? "") \(menu(row.menu))"
@@ -88,6 +89,7 @@ enum Drawing {
 
     static func text(_ window: LoginWindow) -> [String] {
         var lines = [window.title, window.text]
+        if let touch = window.touch { lines.append("(!) \(touch)") }
         if let quote = window.quote { lines.append(quote.title) }
         for line in window.quote?.lines ?? [] { lines.append("> \(line)") }
         if let fact = window.fingerprint { lines.append("\(fact.label): \(fact.value)") }
@@ -177,6 +179,7 @@ enum Drawing {
 
     private static func menu(_ menu: [MenuEntry]) -> String {
         let entries = menu.compactMap { entry -> String? in
+            if case .unavailable(let title, let why) = entry { return "x \(title) (\(why))" }
             guard case .item(let title, _, let isOn) = entry else { return nil }
             return (isOn == true ? "*" : "") + title
         }

@@ -142,13 +142,22 @@ struct ChoicesView: View {
     @FocusState private var focused: String?
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(choices, id: \.title) { choice in
-                Button(choice.title) { perform(choice.command) }
-                    .keyboardShortcut(shortcut(choice))
-                    .accessibilityLabel(choice.label)
-                    .disabled(!choice.isEnabled)
-                    .focused($focused, equals: choice.title)
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                ForEach(choices, id: \.title) { choice in
+                    Button(choice.title) { perform(choice.command) }
+                        .keyboardShortcut(shortcut(choice))
+                        .accessibilityLabel(choice.label)
+                        .accessibilityHint(choice.why ?? "")
+                        .disabled(!choice.isEnabled)
+                        .focused($focused, equals: choice.title)
+                }
+            }
+            if let why = choices.compactMap(\.why).first {
+                Text(why)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .onAppear {
@@ -207,6 +216,10 @@ private struct MenuEntryView: View {
         switch entry {
         case .divider:
             Divider()
+        case .unavailable(let title, let why):
+            Button(title) {}.disabled(true)
+            // A menu shows plain text as a line that cannot be picked.
+            Text(why)
         case .item(let title, let command, nil):
             Button(title) { perform(command) }
         case .item(let title, let command, let isOn?):

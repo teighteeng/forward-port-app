@@ -46,9 +46,17 @@ struct PopoverView: View {
                     model.perform(host.scanAgain)
                 }
             } else {
-                if model.popover.showsAddHost {
-                    Button(HostList.addHost.title) { model.perform(HostList.addHost.command) }
+                if let add = model.popover.addHost {
+                    Button(add.title) { model.perform(add.command) }
                         .buttonStyle(.borderless)
+                        .disabled(!add.isEnabled)
+                        .accessibilityHint(add.why ?? "")
+                    if let why = add.why {
+                        Text(why)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
                 }
                 Spacer(minLength: 0)
             }

@@ -45,6 +45,8 @@ public enum Command: Equatable, Sendable {
     /// The Tunnels screen, of one host or of all.
     case showTunnels(HostId?)
     case showSystemPorts(Bool)
+    /// The fields for a port number in place of a list that may miss ports, and back.
+    case showPortFields(Bool)
     case clearFilter
     /// The user has read that another program answers now.
     case acceptProgram(ProgramChange)
@@ -83,8 +85,11 @@ public struct Choice: Equatable, Sendable {
     public let command: Command
     /// The one that Return presses. At most one on a screen, see `ReturnKey`.
     public fileprivate(set) var isDefault: Bool
-    /// False for a moment in a window that has just changed, see `PopoverModel.pauseSeconds`.
+    /// False for a moment in a window that has just changed, see `PopoverModel.pauseSeconds`,
+    /// and with `why`.
     public let isEnabled: Bool
+    /// Why it is switched off. Shown with it.
+    public let why: String?
 
     /// The one that Escape presses. Where Return says no, the window itself takes Escape.
     public var isCancel: Bool {
@@ -93,13 +98,14 @@ public struct Choice: Equatable, Sendable {
 
     init(
         _ title: String, label: String? = nil, _ command: Command, isDefault: Bool = false,
-        isEnabled: Bool = true
+        isEnabled: Bool = true, why: String? = nil
     ) {
         self.title = title
         self.label = label ?? title
         self.command = command
         self.isDefault = isDefault
-        self.isEnabled = isEnabled
+        self.isEnabled = isEnabled && why == nil
+        self.why = why
     }
 }
 
@@ -128,6 +134,8 @@ struct ReturnKey {
 public enum MenuEntry: Equatable, Sendable {
     /// `isOn` is there when the entry is a setting with a tick.
     case item(title: String, command: Command, isOn: Bool?)
+    /// Switched off, with the reason under it.
+    case unavailable(title: String, why: String)
     case divider
 
     static func item(_ title: String, _ command: Command, isOn: Bool? = nil) -> Self {

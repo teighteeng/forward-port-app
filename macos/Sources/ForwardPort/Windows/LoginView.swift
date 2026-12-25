@@ -16,6 +16,7 @@ struct LoginView: View {
         VStack(alignment: .leading, spacing: 12) {
             WindowHeading(title: login.title, isWarning: login.isFailed)
             Text(login.text)
+            if let touch = login.touch { WarningView(text: touch) }
             if let quote = login.quote {
                 QuoteView(
                     title: quote.title, lines: quote.lines, size: quote.isLong ? .scrolls : .all)

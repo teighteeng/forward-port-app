@@ -2,8 +2,9 @@
 public enum DaemonAction: Equatable, Sendable, Encodable {
     case connect(HostId)
     case disconnect(HostId)
-    /// The app now shows this host, or none. It does not connect.
-    case showHost(HostId?)
+    /// The app now shows this host, or none. It does not connect. Which hosts can be reached is
+    /// only checked while a client says `showsList`.
+    case showHost(HostId?, showsList: Bool = false)
     case scan(HostId?)
     case forward(HostId, serverPort: UInt16, localPort: UInt16)
     case expose(HostId, localPort: UInt16, serverPort: UInt16, openTo: OpenTo)
@@ -37,9 +38,11 @@ public enum DaemonAction: Equatable, Sendable, Encodable {
         case .disconnect(let host):
             try type("disconnect")
             try put("hostId", host)
-        case .showHost(let host):
+        case .showHost(let host, let showsList):
             try type("show_host")
             try put("hostId", host)
+            // Missing counts as no.
+            try put("showsList", showsList ? true : nil)
         case .scan(let host):
             try type("scan")
             try put("hostId", host)
