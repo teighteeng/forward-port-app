@@ -70,6 +70,8 @@ public struct HostDetail: Equatable, Sendable {
     public let menu: [MenuEntry]
     /// Above everything else: ssh waits for a security key.
     public let touch: Banner?
+    /// Below the notes of a list that may miss ports.
+    public let typePort: Choice?
     /// Always there when the host has running tunnels, whatever the rest of the page says.
     public let tunnels: Tunnels?
     /// Empty when the message is about the whole host.
@@ -96,8 +98,14 @@ public struct HostDetail: Equatable, Sendable {
     /// What the user has set on this page.
     public struct Input: Equatable, Sendable {
         public var side = Side.server {
-            didSet { if side != oldValue { numberProblem = nil } }
+            didSet {
+                guard side != oldValue else { return }
+                numberProblem = nil
+                typesPort = false
+            }
         }
+        /// The fields for a port number are open in place of a list that may miss ports.
+        public internal(set) var typesPort = false
         public var filter = ""
         public var showsSystemPorts = false
         public var form: PortForm? {
@@ -173,6 +181,7 @@ public struct HostDetail: Equatable, Sendable {
         notes = hasList ? list.notes : []
         showsFilter = hasList && list.showsFilter
         scanned = hasList ? ScanAge(scan: scan) : nil
+        typePort = hasList ? list.typePort : nil
 
         tabs =
             whole != nil
@@ -461,7 +470,7 @@ public struct HostDetail: Equatable, Sendable {
 
     /// "Scanned 8 s ago".
     static func scanned(_ scan: Scan, now: Int) -> String {
-        guard case .done(let at, _, _) = scan else {
+        guard case .done(let at, _, _, _) = scan else {
             switch scan {
             case .scanning: return "Scanning…"
             case .failed: return "Scan failed"
@@ -479,7 +488,9 @@ public struct HostDetail: Equatable, Sendable {
 
     /// " (14)", or nothing when no scan has told.
     private static func number(_ scan: Scan, _ tunnels: [Tunnel], _ side: Side) -> String {
-        guard case .done(_, let ports, let leftOut) = scan else { return "" }
+        guard case .done(_, let ports, let leftOut, let mayMiss) = scan else { return "" }
+        // "(0)" would say that nothing listens.
+        guard !mayMiss || !ports.isEmpty else { return "" }
         let hidden =
             side == .server ? 0 : ports.filter { $0.isHidden(tunnels) }.count
         return " (\(ports.count + leftOut - hidden))"
@@ -490,6 +501,7 @@ public struct HostDetail: Equatable, Sendable {
         var body: Body
         var notes: [String] = []
         var showsFilter = false
+        var typePort: Choice?
 
         init(
             _ host: RemoteHost, _ tunnels: [Tunnel], scan: Scan, input: Input, every: Int,
@@ -497,7 +509,18 @@ public struct HostDetail: Equatable, Sendable {
         ) {
             let isServer = input.side == .server
             switch scan {
-            case .done(_, let ports, let leftOut):
+            case .done(_, let ports, let leftOut, let mayMiss):
+                if mayMiss, ports.isEmpty || input.typesPort {
+                    var numbers =
+                        isServer
+                        ? ByNumber(host, problem: .mayMiss, sshText: [], hostsProblem: hostsProblem)
+                        : ByNumber(exposingTo: host, problem: .mayMiss, sshText: [])
+                    if !ports.isEmpty {
+                        numbers.others = [Choice("Show the List", .showPortFields(false))]
+                    }
+                    body = .byNumber(numbers)
+                    return
+                }
                 guard !ports.isEmpty else {
                     body = .message(
                         isServer
@@ -511,6 +534,11 @@ public struct HostDetail: Equatable, Sendable {
                     return
                 }
                 showsFilter = true
+                if mayMiss {
+                    let what = isServer ? host.name : "this Mac"
+                    notes.append(ByNumber.mayMiss(what))
+                    typePort = Choice("Type a Port Number…", .showPortFields(true))
+                }
                 if isServer, ports.contains(where: { $0.program == nil }) {
                     let who = host.target?.user ?? "your login"
                     notes.append(
@@ -682,7 +710,9 @@ extension StatusLine {
 /// Forwarding a port by its number, for a server that cannot be scanned, and exposing one, for
 /// when this Mac cannot be.
 public struct ByNumber: Equatable, Sendable {
-    enum Problem { case noTool, failed }
+    enum Problem { case noTool, failed, mayMiss }
+
+    static func mayMiss(_ what: String) -> String { "The scan of \(what) may not see every port." }
 
     public let title: String
     public let text: String
@@ -694,7 +724,7 @@ public struct ByNumber: Equatable, Sendable {
     /// Then the port on this Mac comes first, and the fields are the `expose…` ones of the input.
     public let isExpose: Bool
     public var confirm: String { isExpose ? Self.expose : Self.forward }
-    public let others: [Choice]
+    public internal(set) var others: [Choice]
     public internal(set) var forwardIsDefault = false
 
     private let host: HostId
@@ -716,6 +746,10 @@ public struct ByNumber: Equatable, Sendable {
             title = "The scan of \(host.name) failed"
             text = "You can still type the number of the port you want."
             others = [Choice("Scan Again", .send(.scan(host.id)))]
+        case .mayMiss:
+            title = Self.mayMiss(host.name)
+            text = "Type the number of the port you want."
+            others = []
         }
     }
 
@@ -723,17 +757,30 @@ public struct ByNumber: Equatable, Sendable {
         self.host = host.id
         self.sshText = sshText
         isExpose = true
-        title = "Cannot scan this Mac"
-        let why = problem == .noTool ? "is missing" : "failed"
-        text =
-            "The tool that lists open ports \(why). Type the number of the port you want to expose "
-            + "to \(host.name). It is opened for the server only."
-        others = problem == .noTool ? [] : [Choice("Try Again", .send(.scan(nil)))]
+        let type =
+            "Type the number of the port you want to expose to \(host.name). It is opened for the "
+            + "server only. Leave the server port empty for the same number."
+        switch problem {
+        case .noTool:
+            title = "Cannot scan this Mac"
+            text = "The tool that lists open ports is missing. \(type)"
+            others = []
+        case .failed:
+            title = "Cannot scan this Mac"
+            text = "The tool that lists open ports failed. \(type)"
+            others = [Choice("Try Again", .send(.scan(nil)))]
+        case .mayMiss:
+            title = Self.mayMiss("this Mac")
+            text = type
+            others = []
+        }
     }
 
     /// `nil` when one of the two is not a port number.
     public func action(serverPort: String, localPort: String) -> DaemonAction? {
-        guard let server = PortForm.port(serverPort), let local = PortForm.port(localPort) else {
+        // As `fwd expose` does: without a server port it is the same number.
+        let server = isExpose && serverPort.isBlank ? localPort : serverPort
+        guard let server = PortForm.port(server), let local = PortForm.port(localPort) else {
             return nil
         }
         guard isExpose else { return .forward(host, serverPort: server, localPort: local) }

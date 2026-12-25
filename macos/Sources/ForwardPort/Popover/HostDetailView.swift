@@ -83,6 +83,10 @@ struct HostDetailView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let type = host.typePort {
+                Button(type.title) { model.perform(type.command) }
+                    .buttonStyle(.link)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)

@@ -536,7 +536,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(ports.rows.filter { $0.port == "8080" && $0.tunnel != nil }.count, 2)
         // The very same line twice is still two rows.
         let twice = state.changing("h2") {
-            guard case .done(let at, let ports, let out) = $0.scan else { return }
+            guard case .done(let at, let ports, let out, _) = $0.scan else { return }
             $0.scan = .done(scannedAt: at, ports: ports + ports, portsLeftOut: out)
         }
         guard case .ports(let ports) = try host("h2", twice).body else { return XCTFail("none") }
@@ -557,7 +557,7 @@ final class ScreenTests: XCTestCase {
             ])
         XCTAssertEqual(page.tunnels?.empty, "No active tunnels. Forward a port below to start one.")
         let cut = state.changing("h1") {
-            guard case .done(let at, let ports, _) = $0.scan else { return }
+            guard case .done(let at, let ports, _, _) = $0.scan else { return }
             $0.scan = .done(scannedAt: at, ports: ports, portsLeftOut: 1234)
         }
         XCTAssertEqual(try host("h1", cut).notes.last, "1,234 more ports are not listed.")

@@ -67,6 +67,79 @@ final class ExposeByNumberTests: XCTestCase {
         }
     }
 
+    func testAnEmptyServerPortIsTheSameNumber() throws {
+        var model = try onThisMac()
+        model.page.exposeLocalPort = "4000"
+        XCTAssertEqual(
+            model.forwardByNumber(),
+            [.send(.expose("h1", localPort: 4000, serverPort: 4000, openTo: .serverOnly))])
+    }
+
+    func testReadsThatAScanMayMissPorts() throws {
+        let state = try Fixtures.state("state-scan-may-miss-ports")
+        guard case .done(_, _, _, true) = state.host("h1")?.scan else { return XCTFail() }
+        guard case .done(_, _, _, false) = state.localScan else { return XCTFail() }
+    }
+
+    func testAnEmptyListThatMayMissPortsAsksForTheNumber() throws {
+        let empty = Scan.done(scannedAt: 1, ports: [], portsLeftOut: 0, mayMissPorts: true)
+        var state = try state(empty)
+        state = state.changing("h1") { (host: inout RemoteHost) in host.scan = empty }
+        for (side, title, expose) in [
+            (
+                HostDetail.Side.server, "The scan of atlas-staging may not see every port.", false
+            ), (.thisMac, "The scan of this Mac may not see every port.", true),
+        ] {
+            var input = HostDetail.Input()
+            input.side = side
+            let page = try XCTUnwrap(HostDetail("h1", in: state, clientId: "c1", input: input))
+            guard case .byNumber(let form) = page.body else { return XCTFail("no fields") }
+            XCTAssertEqual(form.title, title)
+            XCTAssertEqual(form.isExpose, expose)
+            XCTAssertEqual(form.others, [])
+            XCTAssertFalse(page.tabs.contains { $0.title.contains("(0)") })
+        }
+    }
+
+    func testAListThatMayMissPortsLeadsToTheFieldsAndBack() throws {
+        var state = try Fixtures.state("state-scan-may-miss-ports")
+        guard case .done(let at, let ports, _, _) = state.host("h1")?.scan else { return XCTFail() }
+        state.localScan = .done(scannedAt: at, ports: ports, portsLeftOut: 0, mayMissPorts: true)
+        var model = PopoverModel()
+        _ = model.handle(.link(.connected("c1")))
+        _ = model.handle(.state(state))
+        _ = model.perform(.showHost("h1"))
+        for side in [HostDetail.Side.server, .thisMac] {
+            model.page.side = side
+            let what = side == .server ? "atlas-staging" : "this Mac"
+            let note = "The scan of \(what) may not see every port."
+            XCTAssertEqual(model.hostDetail?.notes.contains(note), true)
+            let type = try XCTUnwrap(model.hostDetail?.typePort)
+            _ = model.perform(type.command)
+            XCTAssertEqual(try form(model).title, note)
+            _ = model.perform(try XCTUnwrap(try form(model).others.first).command)
+            XCTAssertNotNil(model.hostDetail?.typePort)
+        }
+        // Sent: back to the list.
+        _ = model.perform(.showPortFields(true))
+        model.page.exposeLocalPort = "4000"
+        XCTAssertEqual(model.forwardByNumber().count, 1)
+        XCTAssertNotNil(model.hostDetail?.typePort)
+    }
+
+    func testSaysThatItCannotCheckTheProgramRightNow() throws {
+        let state = try state().changing("t3") { (tunnel: inout Tunnel) in
+            tunnel.direction = .expose(askedFor: .anyone, whoCanConnect: .anyone)
+            tunnel.answering = .notChecked
+        }
+        var key = ReturnKey(isTaken: true)
+        let tunnel = try XCTUnwrap(state.tunnels.first { $0.id == "t3" })
+        XCTAssertEqual(
+            TunnelRow(tunnel, in: state, returnKey: &key).notice,
+            "Forward Port cannot check right now which program uses port 3000, so it would not "
+                + "notice another one.")
+    }
+
     func testSaysThatItCannotSeeTheProgramOfAnOpenPort() throws {
         let unseen =
             "Forward Port cannot see which program uses port 3000, so it would not notice another "
@@ -83,7 +156,8 @@ final class ExposeByNumberTests: XCTestCase {
         }
         XCTAssertEqual(try notice(.anyone, nil), unseen)
         XCTAssertEqual(try notice(.notConfirmed, nil)?.hasSuffix(" " + unseen), true)
-        XCTAssertNotEqual(try notice(.anyone, "node"), unseen)
+        XCTAssertEqual(
+            try notice(.anyone, "node")?.contains("cannot check right now"), true)
         XCTAssertNil(try notice(.serverOnly, nil)?.range(of: "cannot see"))
     }
 }

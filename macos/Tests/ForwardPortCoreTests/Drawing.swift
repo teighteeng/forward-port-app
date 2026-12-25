@@ -31,6 +31,7 @@ enum Drawing {
                     .joined(separator: " "))
         }
         lines += host.notes
+        lines += host.typePort.map { [choices([$0])] } ?? []
         lines += host.form.map(text) ?? []
         switch host.body {
         case .message(let message): lines += text(message)

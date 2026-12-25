@@ -207,6 +207,8 @@ public struct PopoverModel: Equatable, Sendable {
         } else {
             (page.serverPort, page.localPort) = ("", "")
         }
+        // Back to the list, where the result shows.
+        page.typesPort = false
         return perform(.send(action))
     }
 
@@ -235,6 +237,9 @@ public struct PopoverModel: Equatable, Sendable {
             guard sample == nil, state?.host(id)?.connection == .notConnected else { break }
             return tellShownHost() + (isPending(.connect(id)) ? [] : [.send(.connect(id))])
         case .showSystemPorts(let shows): page.showsSystemPorts = shows
+        case .showPortFields(let shows):
+            page.typesPort = shows
+            page.form = nil
         case .clearFilter:
             switch screen {
             case .hosts: hostFilter = ""

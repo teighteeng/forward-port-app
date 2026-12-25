@@ -45,6 +45,8 @@ public enum Command: Equatable, Sendable {
     /// The Tunnels screen, of one host or of all.
     case showTunnels(HostId?)
     case showSystemPorts(Bool)
+    /// The fields for a port number in place of a list that may miss ports, and back.
+    case showPortFields(Bool)
     case clearFilter
     /// The user has read that another program answers now.
     case acceptProgram(ProgramChange)

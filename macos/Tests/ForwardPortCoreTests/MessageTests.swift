@@ -140,7 +140,7 @@ final class MessageTests: XCTestCase {
 
     func testTimesAndTextsOfAScan() throws {
         let state = try Fixtures.state("state-main")
-        guard case .done(let at, let ports, let leftOut) = state.localScan else {
+        guard case .done(let at, let ports, let leftOut, false) = state.localScan else {
             return XCTFail("not scanned")
         }
         XCTAssertEqual(at, 1_798_199_992)
