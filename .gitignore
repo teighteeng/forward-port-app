@@ -7,3 +7,5 @@ docs/design-src/canvas/
 # Secrets: never in git, never on Drive.
 .env
 .env.*
+# Results of the Mac check stay on the machine: the repo is public.
+docs/mac-check/result-*.txt

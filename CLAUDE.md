@@ -10,6 +10,6 @@ Plan, tasks and file ownership: `docs/structure-plan.md` (sections 8 and 9).
 - The command name is in two places: `name` in `cli/Cargo.toml` (code reads `app::NAME`) and
   the file name `cli/fwd`. The Mac side names it in `DaemonPlace.swift` and `macos/mac-check.sh`. `cli/tests/it/cli.rs` names the built binary too.
 - No sync commands here: `sync-pull` replaces `.git` (plan, section 8).
-- Commits: `type(scope): short title`, no body. No remote.
+- Commits: `type(scope): short title`, no body. The remote is the owner's public GitHub repo (`origin`). Never commit to `main`: reviewed work is merged into the local branch `feat/next`, which goes to `main` through a pull request that the owner merges. Push only when the owner asks.
 - From task 4 on, `fwd` without flags reads the owner's real `~/.ssh/config` and uses `~/.local/state/fwd`. A Claude session never runs it without both `--ssh-config` and `--state-dir`.
 - Do not build or keep scratch files in `/tmp` beyond the short rig folders; it is small on this machine.
