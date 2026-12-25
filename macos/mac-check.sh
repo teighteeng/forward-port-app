@@ -243,13 +243,18 @@ quit() {
     return 1
   fi
   note "The app ended: yes"
-  ask "Is the icon gone from the menu bar?"
+  # Checked at once: fwd ends by itself about a minute after the last client leaves.
   if daemon_runs; then
     note "The app's fwd still runs after Quit: yes"
-    printf 'It does nothing without tunnels. The next version of the app replaces it by itself.\n'
+    printf 'It does nothing without tunnels and ends by itself after about a minute.\n'
   else
     note "The app's fwd still runs after Quit: NO"
+    if [ -f "$HOME/.local/state/fwd/log/daemon.log" ]; then
+      tail -n 20 "$HOME/.local/state/fwd/log/daemon.log" >"$TMP/daemon-log.txt" 2>/dev/null
+      attach "$TMP/daemon-log.txt" "last lines of fwd's log"
+    fi
   fi
+  ask "Is the icon gone from the menu bar?"
   [ -n "$helper_pid" ] || return 1
   sleep 5
   if helper_runs; then

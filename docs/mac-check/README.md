@@ -48,7 +48,7 @@ macos/mac-check.sh
 | A wrong port number gets a message that stays | Return and the text field work together in a way only a Mac shows |
 | The Swift tests run on the Mac | The first run of the Mac's own code for sockets and for starting `fwd` |
 | The app starts its `fwd` | On Linux only stand-in programs were started this way |
-| That `fwd` still runs after Quit | Tunnels must be able to outlive the app |
+| That `fwd` still runs right after Quit | Tunnels must be able to outlive the app. With no tunnels it ends by itself after about a minute |
 | Which `PATH` and `SSH_AUTH_SOCK` the app gets | `PATH` lists the folders where programs are found, `SSH_AUTH_SOCK` leads to your SSH keys. The plan assumes a Mac app gets less than Terminal does |
 | A small helper (`sleep`) still runs after Quit | "Keep Running" needs the background program to outlive the app. The script stops this helper at the end |
 | The Rust tests, if you say yes | macOS has another version of ssh than the Linux machine |
@@ -66,8 +66,8 @@ The file stays on the Mac. Do not sync anything back.
 
 ## Remove the app
 
-`fwd` keeps running after Quit and does not end by itself in this version. So quit the app from
-its menu first, then end `fwd` in Terminal:
+`fwd` ends by itself about a minute after Quit when it has no tunnels. Quit the app from its
+menu first. Only if `fwd` is still there after two minutes, end it in Terminal:
 
 ```
 pkill -U "$(id -u)" -f 'Forward Port.app/Contents/Helpers/fwd '
