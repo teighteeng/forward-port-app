@@ -615,6 +615,77 @@ fn a_changed_key_in_a_list_of_jump_hosts_is_confirmed_on_the_same_way() {
     assert_eq!(log.matches("Accepted publickey").count(), 2, "{log}");
 }
 
+/// The token of a login is not good any more once it has worked. A question that comes then gets a
+/// no: without an answer, the helper would end the ssh that asks, and that connection is ours.
+#[test]
+fn a_question_after_the_login_gets_a_no() {
+    let rig = Rig::start();
+    let folder = rig.dir.clone();
+    // Asks as an ssh does that ours has started, and tells when the helper has ended.
+    let proxy = folder.join("proxy");
+    let script = format!(
+        "(until [ -e {0}/go ]; do sleep 0.1; done; \"$SSH_ASKPASS\" late; echo $? >{0}/said) \\\n\
+         >/dev/null & exec /usr/sbin/sshd -i -f {0}/sshd_config\n",
+        folder.display()
+    );
+    write_private(&proxy, &script);
+    let world = World::with(rig, |config| {
+        let command = format!("ProxyCommand /bin/sh {}", proxy.display());
+        config.replace("Host rig", &format!("Host rig\n  {command}"))
+    });
+    let mut client = screen(&world.home, ClientKind::Tui);
+    assert!(is_done(&client.act("a1", connect(HOST))));
+    let master = world.home.masters();
+    fs::write(folder.join("go"), "").unwrap();
+    wait_until("the helper has its answer", || {
+        fs::read_to_string(folder.join("said")).is_ok_and(|said| said == "1\n")
+    });
+    assert_eq!(world.home.masters(), master);
+}
+
+/// The daemon is killed after ssh has started and before it asks. The question then comes to the
+/// next daemon, which does not know the login.
+#[test]
+fn a_login_of_a_killed_daemon_sends_no_password() {
+    let rig = Rig::start_with("Match all\n  PasswordAuthentication yes");
+    // ssh waits for the server until the test lets it go on.
+    let relay = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = relay.local_addr().unwrap().port();
+    let sshd = rig.port;
+    let world = World::with(rig, |config| {
+        let config = config.replace("/client_key", "/host_key");
+        let config = config.replace("ConnectTimeout 5", "HostKeyAlias relayed");
+        config.replace(&format!("Port {sshd}"), &format!("Port {port}"))
+    });
+    let known = world.rig.dir.join("known_hosts");
+    let key = fs::read_to_string(&known).unwrap();
+    let (_, key) = key.split_once(' ').unwrap();
+    fs::write(&known, format!("relayed {key}")).unwrap();
+    let mut client = screen(&world.home, ClientKind::Tui);
+    client.start("a1", connect(HOST));
+    let (near, _) = relay.accept().unwrap();
+    let orphan = world.home.masters()[0];
+    signal(world.home.daemons()[0], "-KILL");
+    wait_until("the daemon is gone", || world.home.daemons().is_empty());
+    let next = screen(&world.home, ClientKind::Tui);
+    assert_eq!(world.home.masters(), [orphan]);
+
+    let far = std::net::TcpStream::connect(("127.0.0.1", sshd)).unwrap();
+    let pipe = |mut from: std::net::TcpStream, mut to: std::net::TcpStream| {
+        thread::spawn(move || {
+            let _ = std::io::copy(&mut from, &mut to);
+            let _ = to.shutdown(std::net::Shutdown::Both);
+        });
+    };
+    pipe(near.try_clone().unwrap(), far.try_clone().unwrap());
+    pipe(far, near);
+    wait_until("the next daemon got the question", || {
+        let log = fs::read_to_string(world.home.paths().daemon_log()).unwrap();
+        log.contains("a login that is not ours asked something")
+    });
+    assert_killed_in_silence(&world);
+    drop(next);
+}
 
 fn config_folder(config: &str) -> &str {
     let line = config

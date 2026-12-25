@@ -119,8 +119,18 @@ impl Daemon {
         };
         let id = self.links.iter().find(|(_, link)| with_token(link));
         let Some(id) = id.map(|(id, _)| id.clone()) else {
-            // The login has just worked. One that was cancelled asks nothing more: it is dead.
-            return helper.say_no();
+            // Its login has just worked, and a late question must not end the connection.
+            let has_asked = |link: &Link| {
+                let master = link.master.pid();
+                master.is_some_and(|pid| asked.asker.pids.contains(&pid))
+            };
+            if self.links.values().any(has_asked) {
+                return helper.say_no();
+            }
+            // Of a login of a daemon before this one, that was killed. After a no, its ssh would
+            // send an empty password. Without an answer, the helper ends that ssh.
+            log("a login that is not ours asked something: no answer");
+            return;
         };
         if asked.kind == "confirm" {
             // Whether to do something on the side, such as adding a key to the agent.
