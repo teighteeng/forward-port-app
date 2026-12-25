@@ -4,7 +4,8 @@
 //! One JSON object per line over a private Unix socket (see [`frame`]):
 //!
 //! 1. The client sends `hello`, the daemon answers `welcome`. Right after `accepted`, every
-//!    client sends the action `report_environment`, once.
+//!    client sends the action `report_environment`, once. A connection without a `hello`
+//!    within 5 seconds is closed without a word.
 //! 2. The daemon sends the full `state`, then again after every change. No partial updates.
 //! 3. The client sends `action`s, each with an id of its own choice, and gets exactly one
 //!    `reply` to each when the action has ended. A reply comes after the `state` that shows

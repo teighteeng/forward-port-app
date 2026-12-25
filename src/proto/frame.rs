@@ -64,6 +64,10 @@ impl<R: BufRead> LineReader<R> {
         }
     }
 
+    pub fn get_mut(&mut self) -> &mut R {
+        &mut self.reader
+    }
+
     /// The next message, or `None` when the other side closed the connection. A last line
     /// without its newline was cut off and does not count.
     pub fn read<T: DeserializeOwned>(&mut self) -> Result<Option<T>, ReadError> {

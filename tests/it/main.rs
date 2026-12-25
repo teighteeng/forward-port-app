@@ -2,6 +2,7 @@
 //! does not leave the rest of it as dead code.
 
 mod cli;
+mod daemon;
 mod fixtures;
 mod proto;
 #[path = "../rig/mod.rs"]

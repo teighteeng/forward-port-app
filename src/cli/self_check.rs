@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
@@ -15,7 +14,7 @@ const SOCKET_LIMIT: usize = if cfg!(target_os = "macos") { 86 } else { 90 };
 pub fn run(paths: &Paths) -> ExitCode {
     let rows = [
         ("ssh", ssh()),
-        ("state folder", state_folder(&paths.state_dir)),
+        ("state folder", state_folder(paths)),
         ("socket path", socket_path(&paths.state_dir)),
     ];
     for (name, result) in &rows {
@@ -43,21 +42,12 @@ fn ssh() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stderr).trim().to_string())
 }
 
-/// Creates the folder, readable by the user only, and proves a file can be written.
-fn state_folder(dir: &Path) -> Result<String, String> {
+/// Proves a file can be written.
+fn state_folder(paths: &Paths) -> Result<String, String> {
+    paths.make_state_dir()?;
+    let dir = &paths.state_dir;
     let shown = dir.display();
     let fail = |e: io::Error| format!("{shown}: {e}");
-    if let Some(parent) = dir.parent() {
-        fs::create_dir_all(parent).map_err(fail)?;
-    }
-    match fs::DirBuilder::new().mode(0o700).create(dir) {
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(fail(e)),
-        _ => {}
-    }
-    let mode = fs::metadata(dir).map_err(fail)?.permissions().mode();
-    if mode & 0o077 != 0 {
-        return Err(format!("{shown}: others can read it, run chmod 700 on it"));
-    }
     let probe = dir.join(format!(".self-check.{}", std::process::id()));
     fs::write(&probe, "").map_err(fail)?;
     fs::remove_file(&probe).map_err(fail)?;

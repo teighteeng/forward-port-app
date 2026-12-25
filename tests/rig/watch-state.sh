@@ -1,0 +1,23 @@
+#!/bin/sh
+# usage: watch-state.sh <folder>
+# Waits until stdin closes (the test is done, or died), then ends every process that was
+# started with `--state-dir <folder>/state`, and removes the folder. A daemon detaches itself
+# from the test, so nothing else would end it.
+cat >/dev/null
+
+ours() {
+  # By environment: an argument would make awk find itself.
+  ps -A -o pid= -o args= | WANTED="--state-dir $1/state " awk 'index($0 " ", ENVIRON["WANTED"]) { print $1 }'
+}
+
+case $1 in
+  /tmp/fwd-rig.*) ;;
+  *) exit 1 ;;
+esac
+# Again until none is left: a client can start one more daemon before it ends.
+while pids=$(ours "$1") && [ -n "$pids" ]; do
+  # shellcheck disable=SC2086 # a list of process numbers
+  kill -9 $pids 2>/dev/null
+  sleep 0.05
+done
+rm -rf "$1"
