@@ -13,6 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::Askpass;
+use super::exit::Exit;
 use super::processes::{self, Folder};
 use super::run::{Output, RunError, run};
 use super::way::{self, Leg, Way};
@@ -32,11 +33,6 @@ const SERVER_LIMIT: Duration = Duration::from_secs(10);
 
 /// For a master of an earlier daemon to say that it is there.
 const ADOPT_LIMIT: Duration = Duration::from_secs(3);
-
-/// How often one that was adopted is looked at: whether it is there, and whether it is still the
-/// same program.
-const LOOK_EVERY: Duration = Duration::from_millis(100);
-const LOOK_CLOSELY_EVERY: Duration = Duration::from_secs(2);
 
 /// For a jump host to show its key.
 const GREETING_LIMIT: Duration = Duration::from_secs(10);
@@ -115,8 +111,8 @@ enum Phase {
     /// Making room for the socket. Nobody else may use its path until this is over.
     Preparing,
     Running(Child),
-    /// The daemon before this one has started it, so the system does not tell when it ends, and
-    /// its number can belong to another process then.
+    /// The daemon before this one has started it, so nobody here reaps it, and its number can
+    /// belong to another process after its end.
     Adopted(u32),
     Ended,
 }
@@ -204,8 +200,12 @@ impl Master {
         on_drop: impl FnOnce() + Send + 'static,
     ) -> io::Result<()> {
         let master = self.clone();
+        let exit = match self.pid() {
+            Some(pid) => Exit::of(pid)?,
+            None => None,
+        };
         thread::Builder::new().spawn(move || {
-            master.wait_for_adopted();
+            master.wait_for_adopted(exit);
             master.has_ended(on_drop);
         })?;
         Ok(())
@@ -217,25 +217,18 @@ impl Master {
         self.reap();
     }
 
-    fn wait_for_adopted(&self) {
+    /// Its number can have become another process before `exit` had a hold of it, so the command
+    /// line is checked once more. After that it cannot.
+    fn wait_for_adopted(&self, exit: Option<Exit>) {
+        let (Some(exit), Some(pid)) = (exit, self.pid()) else {
+            return;
+        };
         let folder = Folder::new(&self.paths.state_dir);
-        let mut looked = Instant::now();
-        let mut process = self.lock();
-        while let Phase::Adopted(pid) = process.phase {
-            drop(process);
-            if !processes::exists(pid) {
-                return;
-            }
-            if looked.elapsed() >= LOOK_CLOSELY_EVERY {
-                looked = Instant::now();
-                let rows = processes::list();
-                if rows.is_some_and(|rows| !folder.is_master(&rows, pid, &self.id)) {
-                    return;
-                }
-            }
-            let waited = self.changed.wait_timeout(self.lock(), LOOK_EVERY);
-            process = waited.unwrap_or_else(PoisonError::into_inner).0;
+        let is_other = |rows: Vec<_>| !folder.is_master(&rows, pid, &self.id);
+        if processes::list().is_some_and(is_other) {
+            return;
         }
+        let _ = exit.wait();
     }
 
     /// Which ssh programs log in on the way to the host.

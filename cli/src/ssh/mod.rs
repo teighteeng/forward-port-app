@@ -3,6 +3,7 @@
 pub mod added;
 pub mod changed;
 pub mod environment;
+pub mod exit;
 pub mod hosts;
 pub mod master;
 pub mod processes;

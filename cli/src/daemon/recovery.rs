@@ -36,24 +36,50 @@ use crate::ssh::{self, run::run};
 /// For a master without a process that we can see.
 const EXIT_LIMIT: Duration = Duration::from_secs(1);
 
-/// Ends all that is there, unless another daemon runs. For when no daemon can be started again.
-pub fn close_everything(paths: &Paths) {
-    let Some(_lock) = claim::lock_if_free(paths) else {
-        return;
-    };
-    end_all_but(paths, &[]);
-    // What it says made the daemon crash, for all we know.
-    journal::delete(paths);
+/// On a machine that is very busy, the list of processes comes too late, and until one comes, a
+/// port from before can be open that nobody shows. So this goes on until it has worked: every
+/// second, and later less often.
+const AGAIN_EVERY: Duration = Duration::from_secs(1);
+const AGAIN_LATER: Duration = Duration::from_secs(30);
+const OFTEN: u32 = 60;
+
+/// Repeats this until it says true.
+fn until_done(mut is_done: impl FnMut() -> bool) {
+    let mut tries = 0;
+    while !is_done() {
+        tries += 1;
+        thread::sleep(match tries {
+            ..OFTEN => AGAIN_EVERY,
+            _ => AGAIN_LATER,
+        });
+    }
 }
 
-/// Also takes their sockets away.
-fn end_all_but(paths: &Paths, kept: &[Arc<Master>]) {
-    let pids: Vec<_> = kept.iter().filter_map(|master| master.pid()).collect();
-    if !Folder::new(&paths.state_dir).end_others(&pids) {
-        log("cannot tell whether every ssh of an earlier daemon has ended");
+/// Ends all that is there, unless another daemon runs. For when no daemon can be started again.
+pub fn close_everything(paths: &Paths) {
+    let mut is_first = true;
+    until_done(|| {
+        // Another daemon does the same at its start. So this one must not hold it up in between.
+        let Some(_lock) = claim::lock_if_free(paths) else {
+            return true;
+        };
+        if std::mem::take(&mut is_first) {
+            // What it says made the daemon crash, for all we know.
+            journal::delete(paths);
+            return end_all_but(paths, &[]);
+        }
+        Folder::new(&paths.state_dir).end_others(&[])
+    });
+}
+
+/// Also takes their sockets away. Whether they have all ended for certain.
+fn end_all_but(paths: &Paths, kept: &[Arc<Master>]) -> bool {
+    let ended = Folder::new(&paths.state_dir).end_others(&pids_of(kept));
+    if !ended {
+        log("cannot tell whether every ssh of an earlier daemon has ended: trying again");
     }
     let Ok(files) = fs::read_dir(paths.sockets()) else {
-        return;
+        return ended;
     };
     for file in files.flatten() {
         let is_kept = |master: &Arc<Master>| file.file_name() == master.socket_name();
@@ -68,6 +94,23 @@ fn end_all_but(paths: &Paths, kept: &[Arc<Master>]) {
             let _ = run(command, b"", EXIT_LIMIT);
         }
         let _ = fs::remove_file(&socket);
+    }
+    ended
+}
+
+fn pids_of(masters: &[Arc<Master>]) -> Vec<u32> {
+    masters.iter().filter_map(|master| master.pid()).collect()
+}
+
+/// While the daemon does its work: what it starts meanwhile is left alone.
+fn go_on_ending(paths: &Paths, kept: Vec<u32>) {
+    let folder = Folder::new(&paths.state_dir);
+    let started = thread::Builder::new().spawn(move || {
+        until_done(|| folder.end_others(&kept));
+        log("every ssh of an earlier daemon has ended");
+    });
+    if let Err(e) = started {
+        log(&format!("cannot try again: {e}"));
     }
 }
 
@@ -120,7 +163,9 @@ impl Daemon {
         };
         let masters = find_masters(&self.paths, &session);
         let kept: Vec<_> = masters.iter().map(|(_, master)| master.clone()).collect();
-        end_all_but(&self.paths, &kept);
+        if !end_all_but(&self.paths, &kept) {
+            go_on_ending(&self.paths, pids_of(&kept));
+        }
 
         // After a restart of the system, the user starts again too.
         let is_same_boot = boot.is_some() && session.boot == boot;
