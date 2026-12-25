@@ -36,6 +36,9 @@ const CHECKS_AT_ONCE: usize = 8;
 /// again. Servers can block an address that connects too often without a login.
 const NOT_BEFORE: Duration = Duration::from_secs(60);
 
+/// A host that did not answer has not seen anything to block.
+const UNREACHABLE_NOT_BEFORE: Duration = Duration::from_secs(15);
+
 /// How long answers are collected before they go out together.
 const COLLECT: Duration = Duration::from_millis(200);
 
@@ -58,6 +61,8 @@ pub struct Directory {
     round: Arc<AtomicU64>,
     reads_settings: bool,
     checks: bool,
+    /// Goes up when the answers from before do not count any more.
+    checks_round: u64,
     /// Some client has the list on its screen.
     is_shown: Arc<AtomicBool>,
 }
@@ -66,8 +71,37 @@ pub struct Directory {
 pub struct Entry {
     settings: Option<Settings>,
     failed: Option<Instant>,
-    /// When, and which address and port.
-    checked: Option<(Instant, String, u16)>,
+    checked: Option<Checked>,
+}
+
+struct Checked {
+    when: Instant,
+    address: String,
+    port: u16,
+    reach: Reach,
+}
+
+impl Checked {
+    fn new(address: String, port: u16, reach: Reach) -> Self {
+        Self {
+            when: Instant::now(),
+            address,
+            port,
+            reach,
+        }
+    }
+
+    fn is_about(&self, place: Option<(&str, u16)>) -> bool {
+        place == Some((&self.address, self.port))
+    }
+
+    fn is_old(&self) -> bool {
+        self.when.elapsed()
+            >= match self.reach {
+                Reach::Unreachable => UNREACHABLE_NOT_BEFORE,
+                _ => NOT_BEFORE,
+            }
+    }
 }
 
 impl Directory {
@@ -93,10 +127,8 @@ impl Entry {
     }
 
     fn is_check_due(&self) -> bool {
-        let is_old = |(when, address, port): &(Instant, String, u16)| {
-            when.elapsed() >= NOT_BEFORE || self.address() != Some((address, *port))
-        };
-        self.address().is_some() && self.checked.as_ref().is_none_or(is_old)
+        let is_due = |checked: &Checked| checked.is_old() || !checked.is_about(self.address());
+        self.address().is_some() && self.checked.as_ref().is_none_or(is_due)
     }
 }
 
@@ -107,7 +139,10 @@ pub enum Found {
         hosts: Vec<(HostId, Result<Settings, String>)>,
     },
     AllSettings,
-    Reach(Vec<(HostId, String, u16, Reach)>),
+    Reach {
+        round: u64,
+        hosts: Vec<(HostId, String, u16, Reach)>,
+    },
     AllReach,
     /// An added host, tried out. Not in the list yet.
     Tried {
@@ -325,15 +360,11 @@ impl Daemon {
                 (id, address, port, reach)
             })
         };
+        let round = self.directory.checks_round;
+        let found = move |hosts| Found::Reach { round, hosts };
         let events = self.events.clone();
-        self.directory.checks = in_groups(
-            due,
-            CHECKS_AT_ONCE,
-            check,
-            events,
-            Found::Reach,
-            Found::AllReach,
-        );
+        self.directory.checks =
+            in_groups(due, CHECKS_AT_ONCE, check, events, found, Found::AllReach);
     }
 
     pub fn on_found(&mut self, found: Found) {
@@ -347,7 +378,11 @@ impl Daemon {
                 self.directory.reads_settings = false;
                 self.look_up_hosts();
             }
-            Found::Reach(hosts) => self.take_reach(hosts),
+            Found::Reach { round, hosts } => {
+                if round == self.directory.checks_round {
+                    self.take_reach(hosts);
+                }
+            }
             Found::AllReach => {
                 self.directory.checks = false;
                 self.look_up_hosts();
@@ -378,7 +413,7 @@ impl Daemon {
             host.target = entry.settings.as_ref().map(Settings::target);
             let checked = entry.checked.as_ref();
             // What a check found is about another address now.
-            if checked.is_none_or(|(_, address, port)| entry.address() != Some((address, *port))) {
+            if checked.is_none_or(|checked| !checked.is_about(entry.address())) {
                 host.reach = Reach::NotChecked;
             }
         }
@@ -399,7 +434,18 @@ impl Daemon {
             if entry.settings.is_none() || entry.address() == Some((&address, port)) {
                 host.reach = reach;
             }
-            entry.checked = Some((Instant::now(), address, port));
+            entry.checked = Some(Checked::new(address, port, reach));
+        }
+    }
+
+    /// On another network, or after a sleep, other hosts can be reached.
+    pub fn forget_reach(&mut self) {
+        self.directory.checks_round += 1;
+        for entry in self.directory.entries.values_mut() {
+            entry.checked = None;
+        }
+        for host in &mut self.state.hosts {
+            host.reach = Reach::NotChecked;
         }
     }
 
@@ -412,7 +458,7 @@ impl Daemon {
             .address()
             .map(|(address, port)| (address.to_string(), port));
         if let Some((address, port)) = address {
-            entry.checked = Some((Instant::now(), address, port));
+            entry.checked = Some(Checked::new(address, port, Reach::Reachable));
             if let Some(host) = self.state.hosts.iter_mut().find(|host| host.id == *id) {
                 host.reach = Reach::Reachable;
             }

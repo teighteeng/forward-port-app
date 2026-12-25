@@ -108,6 +108,11 @@ pub enum Report {
         connection_ended: bool,
     },
     Scanned(Scan),
+    /// Whether the server answers at all, see [`super::check`].
+    Tested {
+        number: u64,
+        answers: bool,
+    },
 }
 
 /// Sends reports about one connection. The number tells it from earlier ones of the same host.

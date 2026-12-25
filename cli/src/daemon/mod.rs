@@ -5,12 +5,14 @@
 //! One thread owns everything and handles one [`Event`] after the other. Other threads read
 //! and write the sockets and run ssh, so it never waits for a client or a server.
 
+mod check;
 mod claim;
 mod connection;
 mod directory;
 mod expose;
 mod helper;
 mod hosts;
+mod idle;
 mod journal;
 mod link;
 mod login;
@@ -35,7 +37,7 @@ use signal_hook::iterator::Signals;
 
 use crate::NAME;
 use crate::paths::Paths;
-use crate::proto::action::Action;
+use crate::proto::action::{Action, CheckCause};
 use crate::proto::reply::Error;
 use crate::proto::state::{DropCause, LoginShellProblem, Scan, Settings, Warning};
 use crate::proto::{
@@ -45,6 +47,7 @@ use crate::proto::{
 use crate::ssh::added::AddedHost;
 use crate::ssh::environment::{self, Values};
 use crate::ssh::master::Masters;
+use check::Clocks;
 use claim::Claim;
 use directory::{Directory, Found};
 use helper::{Asked, Helper};
@@ -55,9 +58,6 @@ use reconnect::Retry;
 
 /// How often the daemon makes sure that clients can still find it.
 const CHECK_EVERY: Duration = Duration::from_secs(2);
-
-/// How long the daemon stays with no client and nothing open.
-const IDLE_LIMIT: Duration = Duration::from_secs(60);
 
 /// For the connections to end at the end of the daemon, all of them together, before they are
 /// killed. A newer client waits 10 seconds for the whole handover.
@@ -107,6 +107,8 @@ pub enum Event {
     /// The connections that this action closes are gone.
     Disconnected {
         asker: Asker,
+        /// Nothing may be left at all.
+        all: bool,
     },
     /// The system or the user ends the daemon.
     Signal(i32),
@@ -194,6 +196,16 @@ fn log(text: &str) {
     let _ = std::io::stderr().write_all(line.as_bytes());
 }
 
+/// Seconds from a file in the state folder, so that a test does not have to wait for minutes or
+/// put a machine to sleep. Not in the program that people use.
+fn set_by_a_test(paths: &Paths, name: &str) -> Option<Duration> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let text = std::fs::read_to_string(paths.state_dir.join(format!("test-{name}"))).ok()?;
+    text.trim().parse().ok().map(Duration::from_secs)
+}
+
 /// The rules of the update: see "Update" in the plan, section 2.
 fn verdict(protocol: u32, build: u64, hello: &Hello) -> Verdict {
     if hello.can_take_over && hello.build > build {
@@ -241,6 +253,8 @@ struct Daemon {
     last_check: Option<(Instant, DropCause)>,
     /// Since when an ssh of an earlier daemon may still be there.
     leftovers_since: Option<Instant>,
+    /// Have stopped everything, and hear about it when that ssh is gone too.
+    stops_all: Vec<(Instant, Asker)>,
     journal: Arc<Journal>,
     local_scans: Scans,
     /// The last number that a connection or a tunnel got.
@@ -279,6 +293,7 @@ impl Daemon {
             retries: BTreeMap::new(),
             last_check: None,
             leftovers_since: None,
+            stops_all: vec![],
             journal: Arc::new(journal),
             local_scans: Scans::default(),
             last_number: 0,
@@ -290,8 +305,10 @@ impl Daemon {
     fn handle_events(&mut self, claim: &Claim, events: &Receiver<Event>) -> ClosingReason {
         let mut checked = Instant::now();
         let mut in_use = Instant::now();
+        let mut clocks = Clocks::new(self.clock());
         loop {
             self.try_again();
+            self.test_again();
             self.publish();
             match events.recv_timeout(self.wait_time()) {
                 Ok(event) => {
@@ -303,9 +320,7 @@ impl Daemon {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return ClosingReason::Stopping,
             }
-            if !self.is_idle() {
-                in_use = Instant::now();
-            } else if in_use.elapsed() >= IDLE_LIMIT {
+            if self.may_end(&mut in_use) {
                 log("no client and nothing open");
                 return ClosingReason::Stopping;
             }
@@ -315,7 +330,12 @@ impl Daemon {
                     log("the socket or the lock file is gone, so a new daemon has to start");
                     return ClosingReason::Stopping;
                 }
+                if clocks.have_jumped(self.clock()) {
+                    self.check_connections(DropCause::WokeUp);
+                }
                 self.end_late_logins();
+                self.end_idle_links();
+                self.end_late_stops();
                 self.scan_what_is_due();
                 self.look_up_hosts();
                 self.publish();
@@ -326,13 +346,14 @@ impl Daemon {
     /// Until something is due, if no event comes before that.
     fn wait_time(&self) -> Duration {
         let now = Instant::now();
-        let due = self.next_try_due();
+        let due = self.next_try_due().into_iter().chain(self.next_test_due());
+        let due = due.min();
         let left = due.map_or(CHECK_EVERY, |due| due.saturating_duration_since(now));
         left.min(CHECK_EVERY)
     }
 
-    fn is_idle(&self) -> bool {
-        self.clients.is_empty() && self.links.is_empty()
+    fn clock(&self) -> SystemTime {
+        SystemTime::now() + set_by_a_test(&self.paths, "clock-ahead").unwrap_or_default()
     }
 
     fn reply(&mut self, asker: Asker, outcome: Outcome) {
@@ -441,8 +462,8 @@ impl Daemon {
             } => self.on_report(&host_id, number, report),
             Event::LocalScan(scan) => self.scanned_this_machine(scan),
             Event::Found(found) => self.on_found(found),
-            Event::LeftoversGone => self.leftovers_since = None,
-            Event::Disconnected { asker } => self.reply(asker, done()),
+            Event::LeftoversGone => self.leftovers_are_gone(),
+            Event::Disconnected { asker, all } => self.disconnected(asker, all),
             Event::Signal(signal) => {
                 log(&format!("ending on signal {signal}"));
                 return Some(ClosingReason::Stopping);
@@ -471,7 +492,7 @@ impl Daemon {
     fn act(&mut self, action: Action, asker: Asker) {
         let outcome = match action {
             Action::Connect { host_id } => return self.connect(host_id, asker),
-            Action::Disconnect { host_id } => return self.disconnect(vec![host_id], asker),
+            Action::Disconnect { host_id } => return self.disconnect(host_id, asker),
             Action::Scan { host_id } => return self.scan(host_id, asker),
             Action::Forward {
                 host_id,
@@ -520,8 +541,13 @@ impl Daemon {
                 }
                 done()
             }
-            // The daemon does not use it yet (plan, task 11).
-            Action::CheckConnections { .. } => done(),
+            Action::CheckConnections { cause } => {
+                self.check_connections(match cause {
+                    CheckCause::NetworkChanged => DropCause::NetworkChanged,
+                    CheckCause::WokeUp => DropCause::WokeUp,
+                });
+                done()
+            }
             Action::Expose {
                 host_id,
                 local_port,

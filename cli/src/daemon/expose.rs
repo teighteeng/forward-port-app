@@ -102,6 +102,11 @@ impl Watch {
         (self.behind.as_ref()).is_some_and(|behind| behind.program.is_none())
     }
 
+    /// What the scans before this moment said does not count any more.
+    pub fn doubt(&mut self) {
+        self.since = self.since.map(|_| Instant::now());
+    }
+
     /// Whether a scan can say something about the open port.
     fn counts(&self, scan_started: Option<Instant>) -> bool {
         self.closing.is_none() && self.since.is_some_and(|since| scan_started > Some(since))

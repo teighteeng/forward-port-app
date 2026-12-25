@@ -564,11 +564,18 @@ impl Master {
     /// server says no without starting a shell. It takes two answers, one for the session and
     /// one for the subsystem.
     pub fn response_time(&self) -> Duration {
+        let started = Instant::now();
+        self.answers();
+        started.elapsed() / 2
+    }
+
+    /// Whether the server answers within a few seconds, whatever it says. An ssh that has ended
+    /// counts too: its end is noticed anyway.
+    pub fn answers(&self) -> bool {
         let mut command = super::control(&self.socket);
         command.arg("-s").args(super::ANY_HOST).arg("response-time");
-        let started = Instant::now();
-        let _ = self.call(command, b"", CONTROL_LIMIT);
-        started.elapsed() / 2
+        let result = self.call(command, b"", CONTROL_LIMIT);
+        !matches!(result, Err(RunError::TimedOut))
     }
 
     /// The end of what ssh wrote.

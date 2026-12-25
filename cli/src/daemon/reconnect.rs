@@ -296,6 +296,29 @@ impl Daemon {
         true
     }
 
+    /// After a wake or on another network, the pauses start again from the first one.
+    pub fn start_pauses_again(&mut self, cause: DropCause) {
+        let mut changed = Vec::new();
+        for (id, retry) in &mut self.retries {
+            retry.attempt = 1;
+            if retry.connected.is_none() {
+                retry.cause = cause;
+                retry.due = Instant::now() + pause(1);
+                changed.push((id.clone(), retry.connection()));
+            }
+        }
+        for (id, connection) in changed {
+            let host = self.host(&id);
+            if matches!(host.connection, Connection::Reconnecting { .. }) {
+                host.connection = connection;
+            }
+        }
+        for run in self.runs.values_mut().filter(|run| run.due.is_some()) {
+            run.tries = 1;
+            run.due = Some(Instant::now() + pause(1));
+        }
+    }
+
     /// Everybody who waited for something from the connection hears that it is gone. A tunnel that
     /// was open before gets this status and stays wanted, the others leave.
     pub fn let_go(

@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use super::expose::Watch;
 use super::hosts::{Link, Run};
 use super::journal::{self, Entry, Found, Phase, Session};
-use super::link::{self, Forward, OpenForward, Opened, Reporter, Spec};
+use super::link::{self, Forward, OpenForward, Opened, Spec};
 use super::probe::{self, Forwarded};
 use super::{Daemon, Event, claim, log};
 use crate::paths::Paths;
@@ -242,12 +242,7 @@ impl Daemon {
         open: Vec<(TunnelId, Opened)>,
     ) -> bool {
         self.ensure_host(host_id);
-        let reporter = Reporter {
-            events: self.events.clone(),
-            host_id: host_id.clone(),
-            number,
-            journal: self.journal.clone(),
-        };
+        let reporter = self.new_reporter(host_id, number);
         let ids: Vec<_> = open.iter().map(|(id, _)| id.clone()).collect();
         match link::adopt(master.clone(), open, reporter) {
             Ok(jobs) => {

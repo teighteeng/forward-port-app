@@ -1,6 +1,8 @@
 //! One test program for all integration tests, so a module that uses only part of the rig
 //! does not leave the rest of it as dead code.
 
+#[cfg(target_os = "linux")]
+mod check;
 mod cli;
 mod client;
 #[cfg(target_os = "linux")]
@@ -10,6 +12,8 @@ mod daemon;
 mod exposes;
 mod fixtures;
 mod hosts;
+#[cfg(target_os = "linux")]
+mod idle;
 mod logins;
 mod proto;
 #[cfg(target_os = "linux")]
