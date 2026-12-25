@@ -573,7 +573,7 @@ fn a_scan_from_before_says_nothing_about_the_port() {
         tool.says(&format!(
             "mkdir {old} 2>/dev/null || {{ real \"$@\"; exit; }}
 real \"$@\" >{old}/rows
-until [ -e {wait_file} ]; do sleep 0.1; done
+until [ -e {wait_file} ] || [ ! -e \"$HOME\" ]; do sleep 0.1; done
 cat {old}/rows"
         ));
         let old = format!("old{attempt}");

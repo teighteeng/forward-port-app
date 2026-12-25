@@ -625,7 +625,7 @@ fn a_question_after_the_login_gets_a_no() {
     // Asks as an ssh does that ours has started, and tells when the helper has ended.
     let proxy = folder.join("proxy");
     let script = format!(
-        "(until [ -e {0}/go ]; do sleep 0.1; done; \"$SSH_ASKPASS\" late; echo $? >{0}/said) \\\n\
+        "(until [ -e {0}/go ] || [ ! -e {0} ]; do sleep 0.1; done; \"$SSH_ASKPASS\" late; echo $? >{0}/said) \\\n\
          >/dev/null & exec /usr/sbin/sshd -i -f {0}/sshd_config\n",
         folder.display()
     );

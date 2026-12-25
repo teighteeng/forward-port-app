@@ -331,11 +331,17 @@ pub fn fwd(paths: &Paths, args: &[&str]) -> Command {
     command
 }
 
+/// Not one of those that the system gives out by itself: there another test can get it before it
+/// is used. Another one at every call.
 pub fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("find a free port")
-        .port()
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    loop {
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let port = 10_000 + (std::process::id().wrapping_mul(97).wrapping_add(count)) % 10_000;
+        if TcpListener::bind(("127.0.0.1", port as u16)).is_ok() {
+            return port as u16;
+        }
+    }
 }
 
 pub fn user() -> String {
