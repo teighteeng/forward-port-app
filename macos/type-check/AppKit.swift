@@ -1,6 +1,7 @@
 // Stand-in for Apple's AppKit, see run.sh. Only what the app uses, with the signatures from
-// developer.apple.com/documentation/appkit, looked up on 2026-12-25. Apple marks the classes
-// @MainActor in the headers; the pages show it for some of them only.
+// developer.apple.com/documentation/appkit, looked up on 2026-12-25. Apple marks NSResponder,
+// and so all below it, @MainActor, but not the menu and status item classes. Of the delegate
+// protocols only the methods are marked.
 
 @_exported import Foundation
 
@@ -34,15 +35,15 @@ extension NotificationCenter {
     public func terminate(_ sender: Any?) {}
 }
 
-@MainActor public protocol NSApplicationDelegate: NSObjectProtocol {
-    func applicationDidFinishLaunching(_ notification: Notification)
+public protocol NSApplicationDelegate: NSObjectProtocol {
+    @MainActor func applicationDidFinishLaunching(_ notification: Notification)
 }
 extension NSApplicationDelegate {
-    public func applicationDidFinishLaunching(_ notification: Notification) {}
+    @MainActor public func applicationDidFinishLaunching(_ notification: Notification) {}
 }
 
-public typealias NSRectEdge = CGRectEdge
-public enum CGRectEdge { case minX, minY, maxX, maxY }
+/// Apple's is in Foundation.
+public enum NSRectEdge: UInt, Sendable { case minX, minY, maxX, maxY }
 
 @MainActor open class NSView: NSResponder {
     public unowned(unsafe) var window: NSWindow? { fatalError() }
@@ -63,12 +64,12 @@ public enum CGRectEdge { case minX, minY, maxX, maxY }
 
 @MainActor open class NSStatusBarButton: NSButton {}
 
-@MainActor open class NSStatusBar: NSObject {
+open class NSStatusBar: NSObject {
     public class var system: NSStatusBar { fatalError() }
     public func statusItem(withLength length: CGFloat) -> NSStatusItem { fatalError() }
 }
 
-@MainActor open class NSStatusItem: NSObject {
+open class NSStatusItem: NSObject {
     public class var squareLength: CGFloat { fatalError() }
     public var button: NSStatusBarButton? { fatalError() }
 }
@@ -143,13 +144,13 @@ public enum CGRectEdge { case minX, minY, maxX, maxY }
     public var resolvesAliases: Bool { get { fatalError() } set {} }
 }
 
-@MainActor public protocol NSWindowDelegate: NSObjectProtocol {
-    func windowDidBecomeKey(_ notification: Notification)
-    func windowWillClose(_ notification: Notification)
+public protocol NSWindowDelegate: NSObjectProtocol {
+    @MainActor func windowDidBecomeKey(_ notification: Notification)
+    @MainActor func windowWillClose(_ notification: Notification)
 }
 extension NSWindowDelegate {
-    public func windowDidBecomeKey(_ notification: Notification) {}
-    public func windowWillClose(_ notification: Notification) {}
+    @MainActor public func windowDidBecomeKey(_ notification: Notification) {}
+    @MainActor public func windowWillClose(_ notification: Notification) {}
 }
 
 @MainActor open class NSPopover: NSResponder {
@@ -165,24 +166,24 @@ extension NSWindowDelegate {
     public func performClose(_ sender: Any?) {}
 }
 
-@MainActor public protocol NSPopoverDelegate: NSObjectProtocol {
-    func popoverWillShow(_ notification: Notification)
-    func popoverWillClose(_ notification: Notification)
-    func popoverDidClose(_ notification: Notification)
+public protocol NSPopoverDelegate: NSObjectProtocol {
+    @MainActor func popoverWillShow(_ notification: Notification)
+    @MainActor func popoverWillClose(_ notification: Notification)
+    @MainActor func popoverDidClose(_ notification: Notification)
 }
 extension NSPopoverDelegate {
-    public func popoverWillShow(_ notification: Notification) {}
-    public func popoverWillClose(_ notification: Notification) {}
-    public func popoverDidClose(_ notification: Notification) {}
+    @MainActor public func popoverWillShow(_ notification: Notification) {}
+    @MainActor public func popoverWillClose(_ notification: Notification) {}
+    @MainActor public func popoverDidClose(_ notification: Notification) {}
 }
 
-@MainActor open class NSMenu: NSObject {
+open class NSMenu: NSObject {
     public init(title: String) {}
-    nonisolated public override init() {}
+    public override init() {}
     public func addItem(_ newItem: NSMenuItem) {}
 }
 
-@MainActor open class NSMenuItem: NSObject {
+open class NSMenuItem: NSObject {
     public init(title string: String, action selector: Selector?, keyEquivalent charCode: String) {}
     public weak var target: AnyObject?
     public var submenu: NSMenu?
