@@ -109,12 +109,12 @@ fn connect() -> Action {
     Action::Connect { host_id: rig_id() }
 }
 
-fn host<'a>(state: &'a State, name: &str) -> &'a Host {
+pub fn host<'a>(state: &'a State, name: &str) -> &'a Host {
     let mut hosts = state.hosts.iter();
     hosts.find(|host| host.name.as_str() == name).unwrap()
 }
 
-fn is_running(pid: u32) -> bool {
+pub fn is_running(pid: u32) -> bool {
     let ps = Command::new("ps")
         .args(["-o", "stat=", "-p", &pid.to_string()])
         .output()
@@ -304,10 +304,11 @@ fn a_failed_connection_says_why() {
         // ssh's own words are there too.
         assert!(text.contains("\nssh: "), "{text}");
         let state = world.state();
-        let Connection::Failed { reason: shown, .. } = host(&state, name).connection else {
-            panic!("{state:?}");
-        };
-        assert_eq!(shown, reason);
+        match &host(&state, name).connection {
+            Connection::Failed { reason: shown, .. } => assert_eq!(*shown, reason),
+            Connection::HostKeyChanged { .. } => assert_eq!(name, "changed"),
+            other => panic!("{other:?}"),
+        }
     }
     let output = world.fwd(&["scan", "no-such-host"]);
     assert_eq!(output.status.code(), Some(1));
@@ -621,7 +622,7 @@ fn a_connection_that_hangs_can_be_cancelled_and_blocks_nobody() {
         let Outcome::Failed { error, .. } = outcome else {
             panic!("{outcome:?}");
         };
-        assert_eq!(error, Error::LoginCancelled);
+        assert_eq!(error, Error::LoginCancelled { timed_out: None });
     }
     let state = world.state();
     assert_eq!(state.hosts[0].connection, Connection::NotConnected);
@@ -728,7 +729,7 @@ fn a_panic_closes_the_connections() {
         let mut masters = Masters::default();
         let master = Master::new(&paths, HOST);
         masters.add(master.clone());
-        assert_eq!(master.start(|| {}), Ok(()));
+        assert_eq!(master.start(&[], || {}), Ok(()));
         pid = master.pid().unwrap();
         assert!(is_running(pid));
         panic!("on purpose");
@@ -739,7 +740,7 @@ fn a_panic_closes_the_connections() {
     // One that is closed before it starts never starts.
     let master = Master::new(&paths, HOST);
     master.begin_close();
-    assert_eq!(master.start(|| {}), Err(Failure::Cancelled));
+    assert_eq!(master.start(&[], || {}), Err(Failure::Cancelled));
 }
 
 /// Until the daemon can adopt it (plan, task 10), it must at least not be in the way.

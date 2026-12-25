@@ -96,7 +96,7 @@ pub enum Found {
     Tried {
         asker: Asker,
         host: Box<AddedHost>,
-        result: Result<Settings, (Error, String)>,
+        result: Result<Box<Settings>, (Error, String)>,
     },
 }
 
@@ -158,6 +158,7 @@ impl Daemon {
                 target: None,
                 reach: Reach::NotChecked,
                 connection: Connection::NotConnected,
+                touch_key: None,
                 scan: Scan::NotScanned,
             });
             (host.source, host.hidden) = (source, hidden.contains(name));
@@ -182,6 +183,12 @@ impl Daemon {
                 }
             }
         }
+    }
+
+    /// For when ssh gets another environment, which counts for the settings too.
+    pub fn forget_settings(&mut self) {
+        self.directory.seen = None;
+        self.read_hosts();
     }
 
     /// Whether ssh knows it. A host in the list can have left the config.
@@ -331,7 +338,7 @@ impl Daemon {
                 result,
             } => {
                 let outcome = match result {
-                    Ok(settings) => self.keep_added(*host, settings),
+                    Ok(settings) => self.keep_added(*host, *settings),
                     Err((error, text)) => failed(error, ForeignText::new(&text)),
                 };
                 self.reply(asker, outcome);
@@ -416,7 +423,7 @@ impl Daemon {
             let _ = events.send(Event::Found(Found::Tried {
                 asker: late,
                 host: Box::new(host),
-                result,
+                result: result.map(Box::new),
             }));
         });
         if let Err(e) = started {

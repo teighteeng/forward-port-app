@@ -237,8 +237,13 @@ fn new_dir() -> PathBuf {
 }
 
 fn keygen(path: &Path) {
+    locked_key(path, "");
+}
+
+/// A key with a passphrase.
+pub fn locked_key(path: &Path, passphrase: &str) {
     let status = Command::new("ssh-keygen")
-        .args(["-q", "-t", "ed25519", "-N", "", "-C", "rig", "-f"])
+        .args(["-q", "-t", "ed25519", "-N", passphrase, "-C", "rig", "-f"])
         .arg(path)
         .stdin(Stdio::null())
         .status()
@@ -301,8 +306,8 @@ fn home_of(path: &Path) -> PathBuf {
     path.with_file_name("home")
 }
 
-/// The program with this config and state folder, and a home folder of its own. The daemon that
-/// it starts has the same.
+/// The program with this config and state folder, and with a home folder and a login shell of its
+/// own. The daemon that it starts has the same. Nobody's key agent is there.
 pub fn fwd(paths: &Paths, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
     command
@@ -317,6 +322,11 @@ pub fn fwd(paths: &Paths, args: &[&str]) -> Command {
         .arg(&paths.state_dir)
         .args(args)
         .env("HOME", home_of(&paths.state_dir))
+        .env(
+            "SHELL",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rig/shell.sh"),
+        )
+        .env_remove("SSH_AUTH_SOCK")
         .stdin(Stdio::null());
     command
 }

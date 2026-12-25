@@ -1,5 +1,6 @@
 //! Everything the program does; `main.rs` only picks the role.
 
+pub mod askpass;
 pub mod cli;
 pub mod client;
 pub mod daemon;

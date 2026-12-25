@@ -6,12 +6,15 @@
 mod claim;
 mod connection;
 mod directory;
+mod helper;
 mod hosts;
 mod link;
+mod login;
 mod outbox;
 
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -26,15 +29,17 @@ use crate::NAME;
 use crate::paths::Paths;
 use crate::proto::action::Action;
 use crate::proto::reply::Error;
-use crate::proto::state::{Scan, Settings};
+use crate::proto::state::{LoginShellProblem, Scan, Settings, Warning};
 use crate::proto::{
     ActionId, ClientId, ClientKind, ClientMessage, ClosingReason, DaemonMessage, ForeignText,
-    Hello, HostId, Outcome, PROTOCOL, State, Verdict, Welcome,
+    Hello, HostId, Outcome, PROTOCOL, Prompt, State, Verdict, Welcome,
 };
 use crate::ssh::added::AddedHost;
+use crate::ssh::environment::{self, Values};
 use crate::ssh::master::Masters;
 use claim::Claim;
 use directory::{Directory, Found};
+use helper::{Asked, Helper};
 use hosts::{Links, Runs, Scans, done, failed};
 use outbox::{LAST_WORDS, Outbox};
 
@@ -64,6 +69,20 @@ pub enum Event {
     Gone {
         id: ClientId,
     },
+    /// ssh asks something, through a helper with this number.
+    Asked {
+        number: u64,
+        asked: Asked,
+        helper: Helper,
+    },
+    HelperGone {
+        number: u64,
+    },
+    /// The login shell has been asked for its values.
+    Environment {
+        problem: Option<LoginShellProblem>,
+        changed: bool,
+    },
     /// Something happened to the connection of a host.
     Link {
         host_id: HostId,
@@ -85,10 +104,13 @@ pub enum Event {
 pub fn run(paths: &Paths) -> ExitCode {
     claim::close_inherited_files();
     claim::leave_terminal();
+    forbid_core_files();
+    // Now, because later the file can be another build, or deleted.
+    let program = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"));
     let started = paths
         .make_state_dir()
-        .and_then(|()| Claim::take(paths))
-        .and_then(|claimed| {
+        .and_then(|()| Ok((Claim::take(paths)?, program?)))
+        .and_then(|(claimed, program)| {
             let Some((claim, listener)) = claimed else {
                 return Ok(None);
             };
@@ -96,7 +118,7 @@ pub fn run(paths: &Paths) -> ExitCode {
             let (sender, events) = sync_channel(64);
             watch_signals(sender.clone())?;
             claim::log_to_file(paths)?;
-            let daemon = Daemon::new(paths, sender.clone());
+            let daemon = Daemon::new(paths, program, sender.clone());
             thread::spawn(move || connection::accept(listener, sender));
             Ok(Some((claim, daemon, events)))
         });
@@ -104,6 +126,7 @@ pub fn run(paths: &Paths) -> ExitCode {
         // In this order: if this thread panics, the daemon closes its connections first.
         Ok(Some((claim, mut daemon, events))) => {
             log(&format!("started, build {}", crate::build_number()));
+            daemon.look_up_environment();
             let reason = daemon.handle_events(&claim, &events);
             daemon.end(&claim, &events, reason);
             ExitCode::SUCCESS
@@ -114,6 +137,17 @@ pub fn run(paths: &Paths) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// A typed answer is in the memory of this process, of the helper and of ssh, and a crash must not
+/// write that to a file. Every process started here has the same limit.
+fn forbid_core_files() {
+    let none = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: only reads `none`.
+    unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) };
 }
 
 fn watch_signals(events: SyncSender<Event>) -> Result<(), String> {
@@ -156,10 +190,14 @@ struct Client {
     shows: Option<HostId>,
     /// The list of hosts is on it too.
     shows_list: bool,
+    /// What it has reported.
+    environment: Values,
 }
 
 struct Daemon {
     paths: Paths,
+    /// This program, to start the helper from.
+    program: PathBuf,
     /// For the threads it starts.
     events: SyncSender<Event>,
     state: State,
@@ -168,9 +206,12 @@ struct Daemon {
     clients: BTreeMap<ClientId, Client>,
     /// Go out after the state that shows their result.
     replies: Vec<(Asker, Outcome)>,
+    /// Go out after the replies.
+    prompts: Vec<(ClientId, Prompt)>,
     directory: Directory,
-    links: Links,
+    /// Before the links, so that a panic ends every ssh before the helpers with its questions.
     masters: Masters,
+    links: Links,
     runs: Runs,
     local_scans: Scans,
     /// The last number that a connection or a tunnel got.
@@ -180,7 +221,7 @@ struct Daemon {
 }
 
 impl Daemon {
-    fn new(paths: &Paths, events: SyncSender<Event>) -> Self {
+    fn new(paths: &Paths, program: PathBuf, events: SyncSender<Event>) -> Self {
         let state = State {
             hosts: vec![],
             tunnels: vec![],
@@ -195,14 +236,16 @@ impl Daemon {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         Self {
             paths: paths.clone(),
+            program,
             events,
             sent: state.clone(),
             state,
             clients: BTreeMap::new(),
             replies: vec![],
+            prompts: vec![],
             directory: Directory::default(),
-            links: BTreeMap::new(),
             masters: Masters::default(),
+            links: BTreeMap::new(),
             runs: BTreeMap::new(),
             local_scans: Scans::default(),
             last_number: 0,
@@ -237,6 +280,7 @@ impl Daemon {
                     log("the socket or the lock file is gone, so a new daemon has to start");
                     return ClosingReason::Stopping;
                 }
+                self.end_late_logins();
                 self.scan_what_is_due();
                 self.look_up_hosts();
                 self.publish();
@@ -268,6 +312,11 @@ impl Daemon {
                 client.outbox.send(&DaemonMessage::Reply { id, outcome });
             }
         }
+        for (client, prompt) in std::mem::take(&mut self.prompts) {
+            if let Some(client) = self.clients.get(&client) {
+                client.outbox.send(&DaemonMessage::Prompt(prompt));
+            }
+        }
     }
 
     fn handle(&mut self, claim: &Claim, event: Event) -> Option<ClosingReason> {
@@ -295,6 +344,7 @@ impl Daemon {
                         kind: hello.client,
                         shows: None,
                         shows_list: false,
+                        environment: Values::default(),
                     };
                     self.clients.insert(id, client);
                     self.scan_what_is_due();
@@ -315,6 +365,7 @@ impl Daemon {
                     ClientMessage::Hello(_) => {
                         client.outbox.end(ClosingReason::BadMessage);
                         self.clients.remove(&id);
+                        self.cancel_logins_of(&id);
                     }
                     ClientMessage::Action {
                         id: action_id,
@@ -322,14 +373,23 @@ impl Daemon {
                     } => {
                         self.act(action, (id, action_id));
                     }
-                    // No prompt is ever open yet, and an answer to a closed one is ignored.
-                    ClientMessage::Answer { .. } => {}
+                    ClientMessage::Answer { prompt_id, answer } => {
+                        self.on_answer(&id, &prompt_id, answer);
+                    }
                 }
             }
             Event::Gone { id } => {
                 self.clients.remove(&id);
+                self.cancel_logins_of(&id);
                 self.look_up_hosts();
             }
+            Event::Asked {
+                number,
+                asked,
+                helper,
+            } => self.on_asked(number, asked, helper),
+            Event::HelperGone { number } => self.on_helper_gone(number),
+            Event::Environment { problem, changed } => self.on_environment(problem, changed),
             Event::Link {
                 host_id,
                 number,
@@ -384,8 +444,23 @@ impl Daemon {
             }
             Action::RemoveHost { host_id } => self.remove_host(&host_id),
             Action::HideHost { host_id, hidden } => self.hide_host(&host_id, hidden),
-            // The daemon does not use them yet (plan, tasks 7 and 11).
-            Action::ReportEnvironment { .. } | Action::CheckConnections { .. } => done(),
+            Action::ReportEnvironment {
+                path,
+                ssh_auth_sock,
+            } => {
+                let is_there = |text: &String| !text.is_empty();
+                let values = Values {
+                    path: path.filter(is_there),
+                    ssh_auth_sock: ssh_auth_sock.filter(is_there),
+                };
+                environment::use_client(values.clone(), false);
+                if let Some(client) = self.clients.get_mut(&asker.0) {
+                    client.environment = values;
+                }
+                done()
+            }
+            // The daemon does not use it yet (plan, task 11).
+            Action::CheckConnections { .. } => done(),
             // Not built yet.
             Action::Expose { .. }
             | Action::AllowAnyone { .. }
@@ -394,6 +469,27 @@ impl Daemon {
             | Action::ChangeSettings { .. } => failed(Error::NotPossible, ForeignText::default()),
         };
         self.reply(asker, outcome);
+    }
+
+    /// Asks the login shell. Every ssh that starts meanwhile waits for it.
+    fn look_up_environment(&self) {
+        let events = self.events.clone();
+        environment::look_up(move |problem, changed| {
+            let _ = events.send(Event::Environment { problem, changed });
+        });
+    }
+
+    fn on_environment(&mut self, problem: Option<LoginShellProblem>, changed: bool) {
+        let warnings = &mut self.state.warnings;
+        warnings.retain(|warning| !matches!(warning, Warning::LoginShell { .. }));
+        if let Some(problem) = problem {
+            log("the login shell gives no PATH: the one of a client counts");
+            warnings.push(Warning::LoginShell { problem });
+        }
+        if changed {
+            self.forget_settings();
+        }
+        self.look_up_hosts();
     }
 
     fn show(&mut self, host_id: Option<HostId>, shows_list: bool, client: &ClientId) -> Outcome {

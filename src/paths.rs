@@ -68,6 +68,11 @@ impl Paths {
         self.state_dir.join("ssh_config")
     }
 
+    /// The same for a login that can ask the user something.
+    pub fn login_ssh_config(&self) -> PathBuf {
+        self.state_dir.join("ssh_config_login")
+    }
+
     /// The hosts added by hand and the hidden ones, see [`crate::ssh::added`].
     pub fn hosts_file(&self) -> PathBuf {
         self.state_dir.join("hosts.json")

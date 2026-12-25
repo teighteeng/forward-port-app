@@ -1,11 +1,15 @@
 //! ssh command lines, config reader, login prompts.
 
 pub mod added;
+pub mod changed;
+pub mod environment;
 pub mod hosts;
 pub mod master;
+pub mod question;
 pub mod reach;
 pub mod run;
 pub mod settings;
+pub mod way;
 
 use std::ffi::OsString;
 use std::fs;
@@ -19,31 +23,68 @@ use std::sync::{Mutex, PoisonError};
 use crate::paths::{Paths, replace_file};
 use added::{AddedHost, HostsFile};
 
+/// Whether ssh may ask the user something.
+#[derive(Clone, Copy, PartialEq)]
+enum Asks {
+    /// It fails instead.
+    Never,
+    /// It starts our helper, see [`login_command`].
+    Us,
+}
+
 /// The one place an `ssh` command that reads the user's config starts, so the config setting
 /// cannot be forgotten. It never asks: see [`own_config`]. `ssh -G` goes this way too, so it
 /// prints what a real connection gets.
-///
-/// For a login with prompts (task 7) it needs a second file without `BatchMode`, under another
-/// name, because both kinds run at the same time.
 pub fn command(paths: &Paths) -> io::Result<Command> {
-    /// So that the file never goes back to hosts that were read before a change.
+    let file = write_own_config(paths, paths.own_ssh_config(), Asks::Never)?;
+    Ok(command_with(&file))
+}
+
+/// What one login needs to ask its questions.
+pub struct Askpass {
+    /// This program: ssh starts it for every question (see [`crate::askpass`]).
+    pub program: PathBuf,
+    pub socket: PathBuf,
+    /// Made for this login, and good for all its questions.
+    pub token: String,
+}
+
+/// The same for a login that a user started and that may ask. It has a file of its own, because
+/// both kinds run at the same time.
+fn login_command(paths: &Paths, askpass: &Askpass) -> io::Result<Command> {
+    let file = write_own_config(paths, paths.login_ssh_config(), Asks::Us)?;
+    let mut command = command_with(&file);
+    command
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .env("SSH_ASKPASS", &askpass.program)
+        .env(crate::askpass::SOCKET, &askpass.socket)
+        .env(crate::askpass::TOKEN, &askpass.token);
+    Ok(command)
+}
+
+fn write_own_config(paths: &Paths, file: PathBuf, asks: Asks) -> io::Result<PathBuf> {
+    /// So that a file never goes back to hosts that were read before a change.
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     // The daemon says when it cannot read the file.
     let added = HostsFile::read(paths).unwrap_or_default().added;
-    let (file, text) = (paths.own_ssh_config(), own_config(paths, &added));
+    let text = own_config(paths, &added, asks);
     if !fs::read(&file).is_ok_and(|there| there == text) {
         replace_file(&file, &text)?;
     }
-    Ok(command_with(&file))
+    Ok(file)
 }
 
 fn command_with(config: &Path) -> Command {
     let mut command = Command::new("ssh");
     command.arg("-F").arg(config);
+    environment::apply(&mut command);
     // Our config does not reach an ssh in a `ProxyCommand` that the user wrote. Without this,
-    // that one could open a password window by itself.
+    // that one could open a password window by itself. The empty name is for the notice to touch
+    // a security key, which does not care about the first one.
     command.env("SSH_ASKPASS_REQUIRE", "never");
+    command.env("SSH_ASKPASS", "");
+    command.env_remove("SSH_ASKPASS_PROMPT");
     command
 }
 
@@ -58,7 +99,7 @@ impl Trial {
         let mut added = HostsFile::read(paths).unwrap_or_default().added;
         added.push(host.clone());
         let file = paths.state_dir.join(format!("ssh_config_trial_{number}"));
-        replace_file(&file, &own_config(paths, &added))?;
+        replace_file(&file, &own_config(paths, &added, Asks::Never))?;
         Ok(Self(file))
     }
 
@@ -81,8 +122,15 @@ impl Drop for Trial {
 /// host gets the same `-F`, but no `-o`. Without `BatchMode` it sends empty passwords, and
 /// servers block an address for that. An ssh in a `ProxyCommand` that the user wrote gets
 /// neither.
-fn own_config(paths: &Paths, added: &[AddedHost]) -> Vec<u8> {
-    let mut text = b"BatchMode yes\n".to_vec();
+///
+/// For a login that asks, all of its ssh have to wait for the user: the time for a connection is
+/// up to the daemon then, which stops the clock while a question is open (0 is no limit; for ssh,
+/// "none" is as if the line were not there). A picture of the host key has no place in a question.
+fn own_config(paths: &Paths, added: &[AddedHost], asks: Asks) -> Vec<u8> {
+    let mut text = match asks {
+        Asks::Never => b"BatchMode yes\n".to_vec(),
+        Asks::Us => b"BatchMode no\nConnectTimeout 0\nVisualHostKey no\n".to_vec(),
+    };
     for host in added {
         text.extend(host.block().bytes());
     }
@@ -121,6 +169,7 @@ fn include_argument(path: &Path) -> Vec<u8> {
 /// fails at once instead of making a connection of its own, and it never reads `~/.ssh`.
 pub fn control(socket: &Path) -> Command {
     let mut command = Command::new("ssh");
+    environment::apply_known(&mut command);
     command.args(["-F", "/dev/null", "-S"]);
     command.arg(socket_argument(socket));
     for option in [

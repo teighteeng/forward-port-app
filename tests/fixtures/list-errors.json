@@ -410,6 +410,22 @@
       "to": "menu_bar",
       "message": {
         "type": "reply",
+        "id": "a24",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "login_cancelled",
+            "timed_out": true
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
         "id": "a30",
         "outcome": {
           "type": "done",

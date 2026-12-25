@@ -12,6 +12,7 @@ pub const PINE: &str = "h2";
 pub const BIRCH: &str = "h3";
 pub const CEDAR: &str = "h5";
 pub const EDGE: &str = "h6";
+pub const MAPLE: &str = "h7";
 pub const OLD_WIKI: &str = "h9";
 pub const CODE_FORGE: &str = "h10";
 
@@ -29,6 +30,7 @@ pub fn host(id: &str, name: &str, user: &str, address: &str) -> Host {
         }),
         reach: Reach::Reachable,
         connection: Connection::NotConnected,
+        touch_key: None,
         scan: Scan::NotScanned,
     }
 }

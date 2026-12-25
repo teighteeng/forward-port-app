@@ -9,12 +9,14 @@ use std::sync::mpsc::{Receiver, Sender, SyncSender, channel};
 use std::thread;
 
 use super::Event;
-use crate::proto::state::{Refusal, Scan};
+use crate::proto::state::{ConnectFailure, Connection, Refusal, Scan};
 use crate::proto::{ForeignText, HostId, TunnelId};
 use crate::scan;
 use crate::scan::local::is_held;
 use crate::ssh::master::{Failure, Master};
 use crate::ssh::run::{Output, RunError};
+use crate::ssh::way::Way;
+use crate::ssh::{changed, environment};
 
 /// Every job gets one answer, unless the connection ends first.
 pub enum Job {
@@ -42,7 +44,13 @@ pub enum Report {
     Connected {
         response_ms: u32,
     },
-    NotConnected(Failure),
+    /// Which ssh programs log in. Comes before any of them asks something.
+    Way(Way),
+    NotConnected {
+        failure: Failure,
+        /// What the host shows when its key is not the saved one, if ssh said it all.
+        changed: Option<Connection>,
+    },
     /// The connection ended by itself.
     Dropped,
     Opened(TunnelId),
@@ -111,9 +119,26 @@ fn work(
             master.close();
         }
     }
+    // The settings are read with the same values as the connection.
+    environment::wait();
+    let way = master.asks().then(|| master.way());
+    let mut options = Vec::new();
+    if let Some(way) = &way {
+        reporter.send(Report::Way(way.clone()));
+        // The user's own limit, where no other ssh has to be waited for.
+        if let Some(leg) = way.legs.first().filter(|leg| leg.settings.is_direct()) {
+            options.push(format!("ConnectTimeout={}", leg.settings.connect_timeout));
+        }
+    }
     let on_drop = reporter.clone();
-    if let Err(failure) = master.start(move || on_drop.send(Report::Dropped)) {
-        return reporter.send(Report::NotConnected(failure));
+    if let Err(failure) = master.start(&options, move || on_drop.send(Report::Dropped)) {
+        let is_changed = matches!(failure, Failure::Failed(ConnectFailure::HostKeyChanged, _));
+        let changed = is_changed.then(|| {
+            let way = way.unwrap_or_else(|| master.way());
+            changed::read(&master.text(), &way)
+        });
+        let changed = changed.flatten();
+        return reporter.send(Report::NotConnected { failure, changed });
     }
     let response_ms = master.response_time().as_millis() as u32;
     reporter.send(Report::Connected { response_ms });

@@ -361,7 +361,7 @@ fn list_errors() -> Body {
             ConnectFailure::Other,
             "kex_exchange_identification: Connection closed by remote host",
         ),
-        (Error::LoginCancelled, ""),
+        (Error::LoginCancelled { timed_out: None }, ""),
         (
             Error::LoginElsewhere {
                 client_id: "c2".into(),
@@ -405,6 +405,12 @@ fn list_errors() -> Body {
         invalid(Field::KeyFile, ValueProblem::NotFound),
         invalid(Field::JumpHost, ValueProblem::NotFound),
         invalid(Field::ScanEverySeconds, ValueProblem::NotAllowed),
+        (
+            Error::LoginCancelled {
+                timed_out: Some(true),
+            },
+            "",
+        ),
     ];
     let mut messages: Vec<_> = (1..)
         .zip(errors)

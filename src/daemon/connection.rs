@@ -7,21 +7,33 @@ use std::sync::mpsc::SyncSender;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+
 use super::Event;
+use super::helper::{Asked, Helper, processes_behind};
 use super::outbox::Outbox;
+use crate::proto::askpass::AskpassRequest;
 use crate::proto::frame::{LineReader, ReadError};
-use crate::proto::{ClientId, ClientMessage, ClosingReason};
+use crate::proto::{ClientId, ClientMessage, ClosingReason, Hello};
 
 /// For the whole `hello`, from the moment the client connects.
 const HELLO_LIMIT: Duration = Duration::from_secs(5);
+
+/// The first line says who is there.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum First {
+    Client(ClientMessage),
+    Helper(AskpassRequest),
+}
 
 /// The thread that takes new connections, for as long as the daemon runs.
 pub fn accept(listener: UnixListener, events: SyncSender<Event>) {
     for number in 1..=u64::MAX {
         let started = listener.accept().and_then(|(stream, _)| {
             let events = events.clone();
-            let id = ClientId(format!("c{number}"));
-            thread::Builder::new().spawn(move || serve(stream, id, events))
+            thread::Builder::new().spawn(move || serve(stream, number, events))
         });
         if let Err(e) = started {
             super::log(&format!("cannot take a connection: {e}"));
@@ -31,30 +43,76 @@ pub fn accept(listener: UnixListener, events: SyncSender<Event>) {
     }
 }
 
-/// Reads until the client leaves or its connection is closed.
-fn serve(stream: UnixStream, id: ClientId, events: SyncSender<Event>) {
-    let outbox = Arc::new(Outbox::new());
+type Reader = LineReader<BufReader<TimedStream>>;
+
+/// Reads until the other side leaves or its connection is closed.
+fn serve(stream: UnixStream, number: u64, events: SyncSender<Event>) {
     let Ok(write_half) = stream.try_clone() else {
         return;
     };
-    let writer = outbox.clone();
-    if (thread::Builder::new().spawn(move || writer.write_to(write_half))).is_err() {
-        return;
-    }
     let mut reader = LineReader::new(BufReader::new(TimedStream {
         stream,
         deadline: Some(Instant::now() + HELLO_LIMIT),
     }));
-
-    let hello = match reader.read() {
-        Ok(Some(ClientMessage::Hello(hello))) => hello,
-        Ok(None) | Err(ReadError::Io(_)) => return outbox.close(),
-        Ok(Some(_)) | Err(ReadError::BadMessage) => return outbox.end(ClosingReason::BadMessage),
-        Err(ReadError::TooLong) => return outbox.end(ClosingReason::LineTooLong),
-    };
+    let first = reader.read();
     if reader.get_mut().get_mut().no_deadline().is_err() {
-        return outbox.close();
+        return;
     }
+    let first = match first {
+        Ok(Some(First::Helper(request))) => {
+            return serve_helper(reader, write_half, number, request, events);
+        }
+        Ok(None) | Err(ReadError::Io(_)) => return,
+        Ok(Some(First::Client(ClientMessage::Hello(hello)))) => Ok(hello),
+        Ok(Some(First::Client(_))) | Err(ReadError::BadMessage) => Err(ClosingReason::BadMessage),
+        Err(ReadError::TooLong) => Err(ClosingReason::LineTooLong),
+    };
+    let outbox = Arc::new(Outbox::new());
+    let writer = outbox.clone();
+    if (thread::Builder::new().spawn(move || writer.write_to(write_half))).is_err() {
+        return;
+    }
+    match first {
+        Ok(hello) => serve_client(reader, outbox, number, hello, events),
+        Err(reason) => outbox.end(reason),
+    }
+}
+
+/// The daemon's own thread writes the answer. This one only waits for the end.
+fn serve_helper(
+    mut reader: Reader,
+    stream: UnixStream,
+    number: u64,
+    request: AskpassRequest,
+    events: SyncSender<Event>,
+) {
+    let AskpassRequest::Askpass { token, text, kind } = request;
+    let asked = Asked {
+        token,
+        text,
+        kind,
+        processes: processes_behind(&stream),
+    };
+    let asked = Event::Asked {
+        number,
+        asked,
+        helper: Helper::new(stream),
+    };
+    if events.send(asked).is_err() {
+        return;
+    }
+    while let Ok(Some(IgnoredAny)) = reader.read() {}
+    let _ = events.send(Event::HelperGone { number });
+}
+
+fn serve_client(
+    mut reader: Reader,
+    outbox: Arc<Outbox>,
+    number: u64,
+    hello: Hello,
+    events: SyncSender<Event>,
+) {
+    let id = ClientId(format!("c{number}"));
     let hello = Event::Hello {
         id: id.clone(),
         hello,
