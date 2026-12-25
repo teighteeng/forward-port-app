@@ -25,7 +25,7 @@ use app::proto::{
 use app::ssh::master::Master;
 
 use crate::client::{Raw, is_done, signal, wait_until};
-use crate::rig::{HOST, Rig, locked_key, write_private};
+use crate::rig::{HOST, Rig, free_port, locked_key, write_private};
 use crate::tunnels::{World, ask, host, is_running, program};
 
 /// An expose needs up to five scans, one after the other.
@@ -1226,3 +1226,73 @@ fn the_terminal_screen_shows_who_can_connect() {
     assert!(row(&private).contains("server only  listening"), "{text}");
     assert!(row(&public).contains("! anyone     listening"), "{text}");
 }
+
+/// The short `ssh -O forward` is killed when the connection has already done what it asked for. So
+/// that is no "no" of the server: the port has to go, and with it the whole connection.
+#[test]
+fn a_port_with_an_unknown_answer_is_closed() {
+    let world = world("GatewayPorts clientspecified");
+    let bin = world.rig.dir.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let wanted = bin.join("wanted");
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in\n*\" -O forward $(cat '{}')\"*) \
+         /usr/bin/ssh \"$@\"; : >'{}'; kill -9 $$ ;;\nesac\nexec /usr/bin/ssh \"$@\"\n",
+        wanted.display(),
+        bin.join("killed").display()
+    );
+    write_private(&wanted, "none");
+    write_private(&bin.join("ssh"), &script);
+    fs::set_permissions(bin.join("ssh"), fs::Permissions::from_mode(0o700)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let started = world.home.fwd(&["status"]).env("PATH", path).status();
+    assert!(started.unwrap().success());
+    let mut client = Raw::join(&world.home);
+    client.stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    // It comes back by itself every time.
+    let other = open(&mut client, program("other"), OpenTo::ServerOnly);
+
+    let local = program("private");
+    let server = server_port();
+    let free = free_port();
+    let forward = Action::Forward {
+        host_id: HOST.into(),
+        server_port: program("server program"),
+        local_port: free,
+    };
+    for (id, kills, action, port) in [
+        (
+            "probe",
+            "-R *:0:",
+            expose(local, server, OpenTo::Anyone),
+            server,
+        ),
+        (
+            "expose",
+            &format!("-R *:{server}:"),
+            expose(local, server, OpenTo::Anyone),
+            server,
+        ),
+        ("forward", "-L ", forward, free),
+    ] {
+        let master = world.home.masters()[0];
+        write_private(&wanted, kills);
+        let outcome = client.act(id, action);
+        assert!(bin.join("killed").exists(), "{id}: {outcome:?}");
+        let expected = Error::Refused {
+            reason: Refusal::Other,
+            tunnel_id: None,
+        };
+        assert_eq!(failure(outcome), expected, "{id}");
+        assert_eq!(ask(port), None, "{id}");
+        assert!(!is_running(master), "{id}");
+        write_private(&wanted, "none");
+        fs::remove_file(bin.join("killed")).unwrap();
+        client.wait_for_state(|state| {
+            state.tunnels.len() == 1 && state.tunnels[0].status == TunnelStatus::Open
+        });
+        assert_eq!(open_ports(&world), [other.server_port], "{id}");
+        assert_eq!(ask(other.server_port).as_deref(), Some("other"));
+    }
+}
+
