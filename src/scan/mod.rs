@@ -147,19 +147,42 @@ pub fn reached_by(scan: &Scan, port: u16) -> Option<(&ListeningPort, IpAddr)> {
     let Scan::Done { ports, .. } = scan else {
         return None;
     };
-    (ports.iter().filter(|row| row.port == port))
-        .flat_map(|row| row.addresses.iter().map(move |address| (row, address)))
-        .filter_map(|(row, address)| Some((row, address.as_str().parse().ok()?)))
-        .map(|(row, address): (_, IpAddr)| match address {
-            IpAddr::V4(v4) if v4.is_unspecified() => (row, IpAddr::from([127, 0, 0, 1])),
-            IpAddr::V6(v6) if v6.is_unspecified() => (row, IpAddr::from([0, 0, 0, 0, 0, 0, 0, 1])),
-            _ => (row, address),
+    let rows = ports.iter().enumerate().filter(|(_, row)| row.port == port);
+    let (place, address) = first_reached(rows)?;
+    Some((&ports[place], address))
+}
+
+/// The place of the row that a connection reaches, and the address for it. All rows have the same
+/// port.
+fn first_reached<'a>(
+    rows: impl Iterator<Item = (usize, &'a ListeningPort)>,
+) -> Option<(usize, IpAddr)> {
+    rows.flat_map(|(place, row)| row.addresses.iter().map(move |address| (place, address)))
+        .filter_map(|(place, address)| Some((place, address.as_str().parse().ok()?)))
+        .map(|(place, address): (_, IpAddr)| match address {
+            // The system prefers the exact address to all of its kind.
+            IpAddr::V4(v4) if v4 == Ipv4Addr::LOCALHOST => (0, place, address),
+            IpAddr::V4(v4) if v4.is_unspecified() => (1, place, Ipv4Addr::LOCALHOST.into()),
+            IpAddr::V6(v6) if v6.is_loopback() => (2, place, address),
+            IpAddr::V6(v6) if v6.is_unspecified() => (3, place, Ipv6Addr::LOCALHOST.into()),
+            _ => (4, place, address),
         })
-        .min_by_key(|(_, address)| match address {
-            IpAddr::V4(v4) if v4.octets() == [127, 0, 0, 1] => 0,
-            IpAddr::V6(v6) if v6.is_loopback() => 1,
-            _ => 2,
-        })
+        .min_by_key(|(rank, ..)| *rank)
+        .map(|(_, place, address)| (place, address))
+}
+
+/// Marks the rows that [`reached_by`] never gives, so that no client has to know that rule.
+pub fn mark_not_reached(scan: &mut Scan) {
+    let Scan::Done { ports, .. } = scan else {
+        return;
+    };
+    // They are sorted by port.
+    for rows in ports.chunk_by_mut(|a, b| a.port == b.port) {
+        let reached = first_reached(rows.iter().enumerate()).map(|(place, _)| place);
+        for (place, row) in rows.iter_mut().enumerate() {
+            row.not_reached = reached.is_some_and(|reached| reached != place);
+        }
+    }
 }
 
 /// The program that has the port on exactly this address, or on all of its kind.
@@ -293,8 +316,9 @@ mod tests {
             program: Some(program.into()),
             usually: None,
             system: false,
+            not_reached: false,
         };
-        let scan = Scan::done(
+        let mut scan = Scan::done(
             0,
             vec![
                 row(80, "public", &["192.0.2.1"]),
@@ -302,6 +326,8 @@ mod tests {
                 row(81, "all", &["0.0.0.0", "::"]),
                 row(82, "six", &["::"]),
                 row(83, "other", &["192.0.2.1"]),
+                row(85, "exact", &["127.0.0.1"]),
+                row(85, "wide", &["0.0.0.0"]),
             ],
         );
         for (port, program, address) in [
@@ -309,6 +335,7 @@ mod tests {
             (81, "all", "127.0.0.1"),
             (82, "six", "::1"),
             (83, "other", "192.0.2.1"),
+            (85, "exact", "127.0.0.1"),
         ] {
             let (row, reached) = reached_by(&scan, port).unwrap();
             assert_eq!(row.program, Some(program.into()));
@@ -316,6 +343,13 @@ mod tests {
         }
         assert!(reached_by(&scan, 84).is_none());
         assert!(reached_by(&Scan::NoTool, 80).is_none());
+        mark_not_reached(&mut scan);
+        let Scan::Done { ports, .. } = &scan else {
+            panic!("not done");
+        };
+        let not_reached = ports.iter().filter(|row| row.not_reached);
+        let names: Vec<_> = not_reached.filter_map(|row| row.program.clone()).collect();
+        assert_eq!(names, ["public".into(), "wide".into()]);
         for (port, address, program) in [
             (80, "127.0.0.1", Some("private")),
             (80, "::1", None),

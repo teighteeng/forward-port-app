@@ -175,6 +175,7 @@ mod tests {
             program: Some("a-program-with-a-name".into()),
             usually: None,
             system: false,
+            not_reached: false,
         });
         state_line(&State {
             hosts: vec![],

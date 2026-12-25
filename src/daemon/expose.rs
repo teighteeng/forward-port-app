@@ -434,6 +434,7 @@ mod tests {
             program: Some(program.into()),
             usually: None,
             system: false,
+            not_reached: false,
         };
         let full = Scan::done(0, vec![row("nginx", "127.0.0.1"), row("sshd", "::")]);
         let mut cut = full.clone();

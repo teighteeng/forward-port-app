@@ -88,6 +88,7 @@ pub fn ports(rows: &[Row]) -> (Vec<ListeningPort>, bool) {
         program: program.clone(),
         usually: None,
         system: false,
+        not_reached: false,
     });
     (entries.collect(), is_complete)
 }

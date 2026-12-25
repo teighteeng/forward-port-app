@@ -1296,3 +1296,103 @@ fn a_port_with_an_unknown_answer_is_closed() {
     }
 }
 
+/// A server where the login cannot see the name of the program `stranger`, as if it belonged to
+/// another user.
+fn world_with_a_stranger() -> (World, Tool) {
+    let (world, tool) = world_with_tool("");
+    tool.says("real \"$@\" | sed 's/users:((\"stranger.*//'");
+    (world, tool)
+}
+
+pub fn connect(client: &mut Raw) {
+    let host_id = HOST.into();
+    assert!(is_done(&client.act("connect", Action::Connect { host_id })));
+}
+
+fn scan_server(client: &mut Raw) {
+    let host_id = Some(HOST.into());
+    assert!(is_done(&client.act("scan", Action::Scan { host_id })));
+}
+
+fn forward_to(client: &mut Raw, server_port: u16) -> Tunnel {
+    for _ in 0..5 {
+        let action = Action::Forward {
+            host_id: HOST.into(),
+            server_port,
+            local_port: free_port(),
+        };
+        if let Outcome::Done { tunnel_id, .. } = client.act("forward", action) {
+            return get(client.state.as_ref().unwrap(), &tunnel_id.unwrap()).clone();
+        }
+    }
+    panic!("every free port was taken at once");
+}
+
+/// Its old name would say that all is as before.
+#[test]
+fn a_forward_loses_the_name_of_its_program_with_the_program() {
+    let (world, _tool) = world_with_a_stranger();
+    let mut client = client(&world);
+    let port = server_port();
+    let mine = Program::start(&world, "mine", port);
+    connect(&mut client);
+    scan_server(&mut client);
+    let id = forward_to(&mut client, port).id;
+    let shown = |client: &mut Raw| {
+        scan_server(client);
+        let tunnel = get(client.state.as_ref().unwrap(), &id);
+        assert_eq!(tunnel.program_before, None);
+        (tunnel.answering, tunnel.program.clone())
+    };
+    assert_eq!(shown(&mut client), (Answering::Yes, named("mine")));
+    drop(mine);
+    // What has stopped is worth a name.
+    assert_eq!(shown(&mut client), (Answering::No, named("mine")));
+    let stranger = Program::start(&world, "stranger", port);
+    assert_eq!(shown(&mut client), (Answering::Yes, None));
+    drop(stranger);
+    let _mine = Program::start(&world, "mine", port);
+    assert_eq!(shown(&mut client), (Answering::Yes, named("mine")));
+}
+
+/// ssh goes to 127.0.0.1 first, and the program of the user has only the other address.
+#[test]
+fn a_program_that_ssh_does_not_reach_is_marked() {
+    let (world, _tool) = world_with_a_stranger();
+    let mut client = client(&world);
+    let port = server_port();
+    let _stranger = Program::start(&world, "stranger", port);
+    let _mine = TcpListener::bind(("::1", port)).unwrap();
+    let alone = TcpListener::bind("[::1]:0").unwrap();
+    let alone = alone.local_addr().unwrap().port();
+    connect(&mut client);
+    scan_server(&mut client);
+    let state = client.state.as_ref().unwrap();
+    let rows = |scan: &Scan, port: u16| -> Vec<(String, bool, bool)> {
+        let Scan::Done { ports, .. } = scan else {
+            panic!("{scan:?}");
+        };
+        let rows = ports.iter().filter(|row| row.port == port);
+        rows.map(|row| {
+            let address = row.addresses[0].as_str().to_string();
+            (address, row.program.is_some(), row.not_reached)
+        })
+        .collect()
+    };
+    let expected = [
+        ("127.0.0.1".into(), false, false),
+        ("::1".into(), true, true),
+    ];
+    assert_eq!(rows(&host(state, HOST).scan, port), expected);
+    let tunnel = forward_to(&mut client, port);
+    assert_eq!((tunnel.answering, tunnel.program), (Answering::Yes, None));
+    assert_eq!(ask(tunnel.local_port).as_deref(), Some("stranger"));
+
+    // This machine: our own forward has the address, and it is not in the list.
+    let _here = TcpListener::bind(("::1", tunnel.local_port)).unwrap();
+    assert!(is_done(&client.act("here", Action::Scan { host_id: None })));
+    let state = client.state.as_ref().unwrap();
+    let here = rows(&state.local_scan, tunnel.local_port);
+    assert_eq!(here, [("::1".into(), true, true)]);
+    assert!(rows(&state.local_scan, alone).iter().all(|row| !row.2));
+}

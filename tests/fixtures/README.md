@@ -44,7 +44,7 @@ has no twin.
 | `state-touch-key` | Not drawn: ssh waits until somebody touches a security key |
 | `state-scanning` | Scanning |
 | `state-scan-failed` | Not drawn: the scan tool is there but fails |
-| `state-same-port-twice` | Not drawn: two programs have the same port on different addresses |
+| `state-same-port-twice` | Not drawn: two programs have the same port on different addresses, and ssh reaches only one |
 | `state-forward-refused` | Not drawn: ssh failed for a reason that only its own text tells |
 | `state-no-server-ports` | No ports on the server |
 | `state-unknown-programs` | Programs the login cannot see |

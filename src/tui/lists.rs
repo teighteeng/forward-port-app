@@ -5,7 +5,6 @@ use crate::proto::state::{
     Connection, Direction, Host, ListeningPort, Scan, Tunnel, TunnelStatus, WhoCanConnect,
 };
 use crate::proto::{HostId, State};
-use crate::scan::reached_by;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
@@ -161,15 +160,19 @@ pub fn ports<'a>(scan: &'a Scan, filter: &str) -> Vec<(PortId, &'a ListeningPort
     rows
 }
 
-/// Whether a forward to this port ends at this program. With two programs on one port, ssh
-/// reaches only one of them.
-pub fn is_reached(scan: &Scan, port: &ListeningPort) -> bool {
-    reached_by(scan, port.port).is_none_or(|(row, _)| row == port)
+/// The program that a tunnel to this port ends at in place of this one. With two programs on one
+/// port, ssh reaches only one of them.
+pub fn reached_instead<'a>(scan: &'a Scan, port: &ListeningPort) -> Option<&'a ListeningPort> {
+    let Scan::Done { ports, .. } = scan else {
+        return None;
+    };
+    let mut others = ports.iter().filter(|row| row.port == port.port);
+    others.find(|row| port.not_reached && !row.not_reached)
 }
 
 /// The running tunnels that lead to this row.
 pub fn forwards_of<'a>(state: &'a State, host: &Host, port: &ListeningPort) -> Vec<&'a Tunnel> {
-    if !is_reached(&host.scan, port) {
+    if port.not_reached {
         return vec![];
     }
     let mut tunnels = tunnels(state, &host.id);

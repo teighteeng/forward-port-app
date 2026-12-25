@@ -254,7 +254,7 @@ fn ports(app: &App, state: &State, host: &Host, hints: &mut Vec<Hint>) {
     if let Some((port_id, port)) = rows.iter().find(|(id, _)| Some(id) == selected) {
         if let Some(tunnel) = lists::forwards_of(state, host, port).first() {
             hints.push(stop(tunnel));
-        } else if lists::is_reached(&host.scan, port) {
+        } else if !port.not_reached {
             let forward = Command::Send(Action::Forward {
                 host_id: id(),
                 server_port: port.port,

@@ -576,8 +576,8 @@ pub fn program(name: Option<&Label>) -> &str {
 /// The line under the port list. `reached` is the program that has the port in its place.
 pub fn port(port: &ListeningPort, reached: Option<&ListeningPort>) -> String {
     let number = port.port;
-    if let Some(reached) = reached {
-        let program = program(reached.program.as_ref());
+    if port.not_reached {
+        let program = program(reached.and_then(|reached| reached.program.as_ref()));
         return format!("ssh reaches {program} on port {number}, not this one");
     }
     let addresses: Vec<_> = (port.addresses.iter())
