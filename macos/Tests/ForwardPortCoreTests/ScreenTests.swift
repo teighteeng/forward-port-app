@@ -461,9 +461,13 @@ final class ScreenTests: XCTestCase {
 
     // MARK: one host
 
+    /// Stops a test whose page is not the kind it reads.
+    private struct WrongPage: Error {}
+
     private func message(_ page: HostDetail) throws -> Message {
         guard case .message(let message) = page.body else {
-            throw XCTSkip("no message on the page of \(page.name)")
+            XCTFail("no message on the page of \(page.name)")
+            throw WrongPage()
         }
         return message
     }
@@ -528,7 +532,8 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(rows.map(\.program), ["java", "node"])
         XCTAssertEqual(rows.map { $0.tunnel != nil }, [true, false])
         XCTAssertEqual(rows[1].detail, "ssh reaches java on port 8080, not this one")
-        XCTAssertEqual(rows[1].detailHelp, "192.0.2.40")
+        XCTAssertEqual(
+            rows[1].detailHelp, "ssh reaches java on port 8080, not this one\n192.0.2.40")
         // Not told apart: both say it.
         guard
             case .ports(let ports) = try host(
@@ -549,7 +554,10 @@ final class ScreenTests: XCTestCase {
         let state = try Fixtures.state("state-same-port-twice")
         func rows(_ state: DaemonState, form: PortForm? = nil) throws -> [HostDetail.PortRow] {
             let page = try host("h2", state) { $0.form = form }
-            guard case .ports(let ports) = page.body else { throw XCTSkip("no ports") }
+            guard case .ports(let ports) = page.body else {
+                XCTFail("no ports")
+                throw WrongPage()
+            }
             return ports.rows.filter { $0.port == "8080" }
         }
         let found = try rows(state)

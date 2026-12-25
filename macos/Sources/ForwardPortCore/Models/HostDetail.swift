@@ -36,7 +36,8 @@ public struct HostDetail: Equatable, Sendable {
         public let program: String
         public let programIsKnown: Bool
         public let detail: String
-        /// The tooltip of `detail`: always the addresses.
+        /// The tooltip of `detail`: the addresses, after the note when there is one, because a long
+        /// program name can push the end of the note out of the row.
         public let detailHelp: String
         /// `detail` says why the port cannot be had: no button and no menu.
         public let isNotReached: Bool
@@ -657,7 +658,6 @@ extension HostDetail.PortRow {
         tunnel = worst ?? line
 
         isNotReached = tunnel == nil && port.notReached == true
-        detailHelp = addresses
         if !isNotReached {
             detail = addresses
         } else if let reached {
@@ -667,6 +667,7 @@ extension HostDetail.PortRow {
             // Our own tunnel is what is left out of the list.
             detail = "Port \(port.port) leads to one of your tunnels, not to this program"
         }
+        detailHelp = isNotReached ? "\(detail)\n\(addresses)" : addresses
 
         let place: PortForm.Place =
             isServer ? .serverPort(host.id, port.port) : .localPort(host.id, port.port)
