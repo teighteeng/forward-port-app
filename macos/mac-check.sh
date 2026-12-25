@@ -185,11 +185,42 @@ look() {
   ask "Click Cancel, then the arrow at the top left. In the list of hosts, click Tunnels. Do you see a list of tunnels?"
   ask "Click the arrow at the top left. Is the list of hosts back?"
   ask "On all these screens, was all text complete, with nothing cut off or on top of other text? (Long names may end in dots.)"
+  sample_windows
   ask "Click Leave Sample Data. Is the yellow line gone?"
   ask "At the bottom, click Active, then Problem, then Idle. Does the menu bar icon change each time?"
   ask "Is every icon easy to see, and all text easy to read?"
   ask "Open the window, then click the icon again. Does the window close?"
   ask "Open it once more, then click on the desktop. Does the window close?"
+}
+
+# Optional. Every question is asked, also after a no: the windows do not need each other.
+sample_windows() {
+  printf '\n>> Also look at the login windows, the changed key and the quit question? Optional, about 5 minutes. [y/n] '
+  local answer=''
+  IFS= read -r answer
+  case "$answer" in
+    y | Y | yes) ;;
+    *) note "The windows in Sample Data: skipped"; return 0 ;;
+  esac
+  title "The windows in Sample Data"
+  printf '\nType only made-up words in these windows, never a real password.\n'
+  printf 'Each one opens from the menu bar icon: the gear, then Login Windows.\n'
+  ask "Choose Key passphrase. Does a window \"Unlock your key for...\" open in front of all others?"
+  ask "Type abc without clicking first. Do three dots show in the field?"
+  ask "Copy any word in another app, come back to the window and press Command-V. Do more dots show?"
+  ask "Press Escape. Does the window close?"
+  ask "Choose Server imitates. Is the server's text in a grey box of its own, with a warning below that you must never answer with the passphrase of a key?"
+  ask "Type abc and press Return. Does the window close, and does the menu bar window then say \"This is sample data, so nothing was sent.\"?"
+  printf '\nThe next question is the most important one here.\n'
+  ask "Choose New host key. A window \"First connection to...\" opens. Press Return. Does it close, and does the menu bar window then NOT say \"This is sample data, so nothing was sent.\"? (If that line shows, answer n.)"
+  ask "Choose Jump host password. Does the title name jump@edge-gate, and the text maple-db?"
+  ask "Click the red dot of that window. Does it close?"
+  ask "Now the gear, Sample Data, Host key changed. Click atlas-staging, then Show Details... Does a window show two fingerprints and a command, and no button that accepts the new key?"
+  ask "Click Copy Command. Does the button say Copied, and does Command-V in another app give the command?"
+  ask "Close that window. Then the gear, Sample Data, Open to anyone, and the gear again, Quit Forward Port. Does a window ask first, and name port 3000 as open to anyone?"
+  ask "Press Escape. Does the question close, and is the icon still in the menu bar?"
+  ask "In all these windows, was all text complete, with nothing cut off or on top of other text?"
+  printf '\nLeave no window open, and click the menu bar icon once more.\n'
 }
 
 environment() {
@@ -235,7 +266,7 @@ quit() {
   else
     note "The helper runs while the app is open: NO"
   fi
-  wait_enter "Click the menu bar icon, then the gear at the bottom right, then Quit Forward Port."
+  wait_enter "Click the menu bar icon, then the gear at the bottom right, then Quit Forward Port. If a window asks first, click Keep Running or Quit Anyway."
   local tries=0
   while app_runs && [ "$tries" -lt 10 ]; do sleep 1; tries=$((tries + 1)); done
   if app_runs; then
