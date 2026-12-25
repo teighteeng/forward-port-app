@@ -7,8 +7,8 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, Stdio};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,9 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(30);
 
 /// For an answer of the master itself, which does not need the server.
 const CONTROL_LIMIT: Duration = Duration::from_secs(5);
+
+/// For an answer that the server gives, as for a port that it has to open.
+const SERVER_LIMIT: Duration = Duration::from_secs(10);
 
 /// For a master to end by itself before it is killed.
 const END_LIMIT: Duration = Duration::from_secs(2);
@@ -72,6 +75,8 @@ pub struct Master {
     log: PathBuf,
     process: Mutex<Process>,
     changed: Condvar,
+    /// Held for reading by every ssh that talks to the socket, see [`Master::call`].
+    calls: RwLock<()>,
 }
 
 struct Process {
@@ -121,6 +126,7 @@ impl Master {
                 counts_since: None,
             }),
             changed: Condvar::new(),
+            calls: RwLock::new(()),
         })
     }
 
@@ -207,7 +213,8 @@ impl Master {
             }
         }
         if self.socket.symlink_metadata().is_ok() {
-            let _ = self.control(&["-O", "exit"]);
+            // Not through `call`: this is about the master before this one.
+            let _ = run(self.control_command(&["-O", "exit"]), b"", CONTROL_LIMIT);
             // It answers before it closes its ports, and the new one may want the same.
             let deadline = Instant::now() + KILL_LIMIT;
             while UnixStream::connect(&self.socket).is_ok() && Instant::now() < deadline {
@@ -349,6 +356,20 @@ impl Master {
         matches!(self.lock().phase, Phase::Ended)
     }
 
+    /// Also every ssh that went through it, see [`Master::call`].
+    fn is_gone(&self) -> bool {
+        let free = !matches!(self.calls.try_write(), Err(TryLockError::WouldBlock));
+        self.is_ended() && free
+    }
+
+    /// Closes it and waits until nothing talks to its socket any more.
+    pub fn make_room(&self) {
+        while !self.is_ended() {
+            self.close();
+        }
+        drop(self.calls.write());
+    }
+
     fn wait_ended(&self, deadline: Instant) -> bool {
         let left = deadline.saturating_duration_since(Instant::now());
         let runs = |process: &mut Process| !matches!(process.phase, Phase::Ended);
@@ -356,11 +377,35 @@ impl Master {
         !waited.unwrap_or_else(PoisonError::into_inner).1.timed_out()
     }
 
-    /// `ssh -O ...`: the master itself answers.
-    pub fn control(&self, arguments: &[&str]) -> Result<Output, RunError> {
+    /// The next master of this host has the same socket. So nothing starts here once this one
+    /// ends, and the next one waits for what still runs: a port that was asked for here must
+    /// never open there, where nobody knows about it.
+    fn call(&self, command: Command, input: &[u8], limit: Duration) -> Result<Output, RunError> {
+        let _call = self.calls.read().unwrap_or_else(PoisonError::into_inner);
+        let is_over = {
+            let process = self.lock();
+            process.closing || process.died || matches!(process.phase, Phase::Ended)
+        };
+        if is_over {
+            return Err(RunError::CannotRun(io::ErrorKind::NotConnected.into()));
+        }
+        run(command, input, limit)
+    }
+
+    fn control_command(&self, arguments: &[&str]) -> Command {
         let mut command = super::control(&self.socket);
         command.args(arguments).args(super::ANY_HOST);
-        run(command, b"", CONTROL_LIMIT)
+        command
+    }
+
+    /// `ssh -O ...`: the master itself answers.
+    pub fn control(&self, arguments: &[&str]) -> Result<Output, RunError> {
+        self.call(self.control_command(arguments), b"", CONTROL_LIMIT)
+    }
+
+    /// The same for what the master has to ask the server.
+    pub fn control_server(&self, arguments: &[&str]) -> Result<Output, RunError> {
+        self.call(self.control_command(arguments), b"", SERVER_LIMIT)
     }
 
     /// Runs a command on the server.
@@ -372,7 +417,7 @@ impl Master {
     ) -> Result<Output, RunError> {
         let mut command = super::control(&self.socket);
         command.arg("-T").args(super::ANY_HOST).arg(command_line);
-        run(command, input, limit)
+        self.call(command, input, limit)
     }
 
     /// How long the server takes to answer. Asks for a subsystem that does not exist: the
@@ -382,7 +427,7 @@ impl Master {
         let mut command = super::control(&self.socket);
         command.arg("-s").args(super::ANY_HOST).arg("response-time");
         let started = Instant::now();
-        let _ = run(command, b"", CONTROL_LIMIT);
+        let _ = self.call(command, b"", CONTROL_LIMIT);
         started.elapsed() / 2
     }
 
@@ -481,13 +526,13 @@ pub struct Masters(Vec<Arc<Master>>);
 
 impl Masters {
     pub fn add(&mut self, master: Arc<Master>) {
-        self.0.retain(|master| !master.is_ended());
+        self.0.retain(|master| !master.is_gone());
         self.0.push(master);
     }
 
     /// The ones of this host that are not gone yet. Two of them cannot have the socket.
     pub fn of(&self, host: &str) -> Vec<Arc<Master>> {
-        let running = |m: &&Arc<Master>| m.host == host && !m.is_ended();
+        let running = |m: &&Arc<Master>| m.host == host && !m.is_gone();
         self.0.iter().filter(running).cloned().collect()
     }
 

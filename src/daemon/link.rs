@@ -7,9 +7,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel};
 use std::thread;
+use std::time::Instant;
 
 use super::Event;
-use crate::proto::state::{ConnectFailure, Connection, Refusal, Scan};
+use super::probe::{self, Expose, Here, Why};
+use crate::proto::state::{ClosedReason, ConnectFailure, Connection, Refusal, Scan, WhoCanConnect};
 use crate::proto::{ForeignText, HostId, TunnelId};
 use crate::scan;
 use crate::scan::local::is_held;
@@ -25,14 +27,20 @@ pub enum Job {
 }
 
 #[derive(Clone)]
-pub struct Spec {
+pub enum Spec {
+    Forward(Forward),
+    Expose(Expose),
+}
+
+#[derive(Clone)]
+pub struct Forward {
     pub local_port: u16,
     /// As the server sees it, in brackets if it is an IPv6 address.
     pub target: String,
     pub server_port: u16,
 }
 
-impl Spec {
+impl Forward {
     /// Opening and closing need exactly the same text.
     fn argument(&self) -> String {
         let (local, server) = (self.local_port, self.server_port);
@@ -54,6 +62,27 @@ pub enum Report {
     /// The connection ended by itself.
     Dropped,
     Opened(TunnelId),
+    /// The probe of an expose is open at this port of the server.
+    Probe(u16),
+    ProbeClosed,
+    /// The port of an expose is open, and nobody knows yet who can connect.
+    Unchecked(TunnelId),
+    /// It stays open.
+    Exposed {
+        tunnel: TunnelId,
+        who: WhoCanConnect,
+        here: Here,
+        /// Scans that started before this moment say nothing about the port.
+        since: Instant,
+    },
+    /// The port of an expose is closed until the user chooses.
+    KeptClosed {
+        tunnel: TunnelId,
+        reason: ClosedReason,
+        here: Here,
+        /// See [`Report::Closed`].
+        connection_ended: bool,
+    },
     Refused {
         tunnel: TunnelId,
         reason: Refusal,
@@ -113,12 +142,8 @@ fn work(
     jobs: &Receiver<Job>,
     reporter: &Reporter,
 ) {
-    for master in &earlier {
-        // It has the same socket.
-        while !master.is_ended() {
-            master.close();
-        }
-    }
+    // They have the same socket.
+    earlier.iter().for_each(|master| master.make_room());
     // The settings are read with the same values as the connection.
     environment::wait();
     let way = master.asks().then(|| master.way());
@@ -146,9 +171,12 @@ fn work(
     let mut open = BTreeMap::new();
     for job in jobs {
         let (report, connection_ended) = match job {
-            Job::Open { tunnel, spec } => match forward(master, &spec) {
+            Job::Open {
+                tunnel,
+                spec: Spec::Forward(spec),
+            } => match forward(master, &spec) {
                 Ok(()) => {
-                    open.insert(tunnel.clone(), spec);
+                    open.insert(tunnel.clone(), Opened::Forward(spec));
                     (Report::Opened(tunnel), false)
                 }
                 Err(refused) => {
@@ -161,9 +189,49 @@ fn work(
                     (report, refused.connection_ended)
                 }
             },
+            Job::Open {
+                tunnel,
+                spec: Spec::Expose(spec),
+            } => match probe::open(master, &tunnel, &spec, reporter) {
+                Ok(it) => {
+                    open.insert(tunnel.clone(), Opened::Expose(it.opened));
+                    let report = Report::Exposed {
+                        tunnel,
+                        who: it.who,
+                        here: it.here,
+                        since: it.since,
+                    };
+                    (report, false)
+                }
+                Err(probe::NotOpen {
+                    why,
+                    connection_ended,
+                }) => {
+                    let report = match why {
+                        Why::Refused(reason, ssh_text) => Report::Refused {
+                            tunnel,
+                            reason,
+                            ssh_text,
+                            connection_ended,
+                        },
+                        Why::Closed(reason, here) => Report::KeptClosed {
+                            tunnel,
+                            reason,
+                            here,
+                            connection_ended,
+                        },
+                        Why::Stopped => Report::Closed {
+                            tunnel,
+                            connection_ended,
+                        },
+                    };
+                    (report, connection_ended)
+                }
+            },
             Job::Close { tunnel } => {
                 let closed = match open.remove(&tunnel) {
-                    Some(spec) => cancel(master, &spec),
+                    Some(Opened::Forward(spec)) => cancel(master, &spec),
+                    Some(Opened::Expose(opened)) => probe::close(master, &opened),
                     None => true,
                 };
                 if !closed {
@@ -183,13 +251,18 @@ fn work(
     }
 }
 
+enum Opened {
+    Forward(Forward),
+    Expose(probe::Opened),
+}
+
 struct Refused {
     reason: Refusal,
     ssh_text: ForeignText,
     connection_ended: bool,
 }
 
-fn forward(master: &Master, spec: &Spec) -> Result<(), Refused> {
+fn forward(master: &Master, spec: &Forward) -> Result<(), Refused> {
     let refused = |reason, ssh_text: &str| Refused {
         reason,
         ssh_text: ForeignText::new(ssh_text),
@@ -220,7 +293,7 @@ fn forward(master: &Master, spec: &Spec) -> Result<(), Refused> {
 
 /// Whether the port is closed for certain. ssh can fail here and still exit with 0 (tested), so
 /// anything it says counts as a failure, and the port itself is tried too.
-fn cancel(master: &Master, spec: &Spec) -> bool {
+fn cancel(master: &Master, spec: &Forward) -> bool {
     match master.control(&["-O", "cancel", "-L", &spec.argument()]) {
         Ok(output) => {
             output.status.success() && text(&output).trim().is_empty() && !is_held(spec.local_port)
@@ -229,7 +302,7 @@ fn cancel(master: &Master, spec: &Spec) -> bool {
     }
 }
 
-fn text(output: &Output) -> String {
+pub fn text(output: &Output) -> String {
     let (stderr, stdout) = (&output.stderr, &output.stdout);
     format!(
         "{}\n{}",

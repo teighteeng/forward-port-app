@@ -871,7 +871,14 @@ fn wrong_words_are_wrong_usage() {
         &["stop"],
         &["stop", "80", "--all"],
         &["status", "--all"],
-        &["expose", "rig", "80"],
+        &["expose", "rig"],
+        &["expose", "rig", "80", "0"],
+        // Open to anyone only with both words, and only here.
+        &["expose", "rig", "80", "--anyone"],
+        &["expose", "rig", "80", "--yes"],
+        &["forward", "rig", "80", "--anyone", "--yes"],
+        &["stop", "--all", "--anyone", "--yes"],
+        &["--anyone", "--yes"],
         &["--self-check", "status"],
     ] {
         let output = home.fwd(args).stderr(Stdio::piped()).output().unwrap();

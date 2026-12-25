@@ -6,11 +6,13 @@
 mod claim;
 mod connection;
 mod directory;
+mod expose;
 mod helper;
 mod hosts;
 mod link;
 mod login;
 mod outbox;
+mod probe;
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -461,10 +463,15 @@ impl Daemon {
             }
             // The daemon does not use it yet (plan, task 11).
             Action::CheckConnections { .. } => done(),
+            Action::Expose {
+                host_id,
+                local_port,
+                server_port,
+                open_to,
+            } => return self.expose(host_id, local_port, server_port, open_to, asker),
+            Action::AllowAnyone { tunnel_id } => return self.allow_anyone(tunnel_id, asker),
             // Not built yet.
-            Action::Expose { .. }
-            | Action::AllowAnyone { .. }
-            | Action::ChangePort { .. }
+            Action::ChangePort { .. }
             | Action::ChangeTunnel { .. }
             | Action::ChangeSettings { .. } => failed(Error::NotPossible, ForeignText::default()),
         };

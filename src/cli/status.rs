@@ -3,7 +3,9 @@
 use super::say;
 use super::session::Session;
 use crate::proto::State;
-use crate::proto::state::{Answering, Connection, Direction, Tunnel, TunnelStatus};
+use crate::proto::state::{
+    Answering, ClosedReason, Connection, Direction, Tunnel, TunnelStatus, WhoCanConnect,
+};
 
 pub fn print(session: &Session, json: bool) {
     if json {
@@ -53,6 +55,24 @@ fn connection(connection: &Connection) -> Option<String> {
     })
 }
 
+/// Never leaves out that a port is open to anyone, whatever the tunnel does.
+fn who(tunnel: &Tunnel) -> Option<&'static str> {
+    let Direction::Expose {
+        who_can_connect, ..
+    } = tunnel.direction
+    else {
+        return None;
+    };
+    match who_can_connect {
+        WhoCanConnect::Nobody => None,
+        WhoCanConnect::ServerOnly => Some(", server only"),
+        WhoCanConnect::Anyone => Some(", to anyone"),
+        // The status says that it is just being checked.
+        WhoCanConnect::NotConfirmed if tunnel.status == TunnelStatus::Checking => None,
+        WhoCanConnect::NotConfirmed => Some(", maybe to anyone"),
+    }
+}
+
 /// This machine is on the left, the arrow points at the program that answers.
 pub fn line(session: &Session, tunnel: &Tunnel) -> String {
     let arrow = match tunnel.direction {
@@ -71,12 +91,18 @@ pub fn line(session: &Session, tunnel: &Tunnel) -> String {
     let status = match &tunnel.status {
         TunnelStatus::Open if tunnel.answering == Answering::No => "open, no answer",
         TunnelStatus::Open => "open",
-        TunnelStatus::Opening | TunnelStatus::Checking => "opening",
+        TunnelStatus::Opening => "opening",
+        TunnelStatus::Checking => "checking who can connect",
         TunnelStatus::Reconnecting => "reconnecting",
-        TunnelStatus::Closed { .. } => "closed",
+        TunnelStatus::Closed { reason } => match reason {
+            ClosedReason::WouldOpenToAnyone => "closed, the server would open it to anyone",
+            ClosedReason::CannotTell { .. } => "closed, nobody can tell who could connect",
+            ClosedReason::OpenedToAnyone => "closed, the server had opened it to anyone",
+            ClosedReason::ProgramChanged => "closed, another program has the local port",
+        },
         TunnelStatus::Refused { .. } => "could not open",
         TunnelStatus::Stopped => "stopped, the connection dropped",
         TunnelStatus::NotRunning => "not running",
     };
-    line + "  " + status
+    line + "  " + status + who(tunnel).unwrap_or("")
 }
