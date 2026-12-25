@@ -656,8 +656,9 @@ impl Daemon {
                 tunnel,
                 who,
                 here,
+                ours,
                 since,
-            } => self.exposed(&tunnel, who, here, since),
+            } => self.exposed(&tunnel, who, here, ours, since),
             Report::KeptClosed {
                 tunnel,
                 reason,
@@ -722,6 +723,7 @@ impl Daemon {
                 let mut spec = run.spec.clone();
                 if let (Spec::Expose(spec), Some(watch)) = (&mut spec, &mut run.watch) {
                     watch.forwarded = None;
+                    watch.ours = vec![];
                     spec.behind.clone_from(&watch.behind);
                     spec.again = !run.new;
                     tunnel.status = TunnelStatus::Checking;

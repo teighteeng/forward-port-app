@@ -41,9 +41,14 @@ pub enum Left {
     Open,
 }
 
-pub fn left_of_port<'a>(lines: impl Iterator<Item = &'a str>) -> Left {
+/// `ours` is where the port listened. Another program can have the same port on another address.
+/// Empty: nobody knows, so everything counts.
+pub fn left_of_port<'a>(lines: impl Iterator<Item = &'a str>, ours: &[Label]) -> Left {
     let mut left = Left::Nothing;
     for line in lines {
+        if !ours.is_empty() && !can_be_of(line, ours) {
+            continue;
+        }
         match line.split_whitespace().next() {
             // The heading, and connections that both sides have ended.
             None | Some("State" | "TIME-WAIT") => {}
@@ -56,13 +61,30 @@ pub fn left_of_port<'a>(lines: impl Iterator<Item = &'a str>) -> Left {
     left
 }
 
-/// `LISTEN 0 128 127.0.0.1:5432 0.0.0.0:* ...`
+/// Also when the line cannot be read.
+fn can_be_of(line: &str, ours: &[Label]) -> bool {
+    let Some((addresses, _)) = any_address(line) else {
+        return true;
+    };
+    let is_ours = |address: IpAddr| ours.iter().any(|our| our.as_str().parse() == Ok(address));
+    let all = |address: &IpAddr| match address {
+        IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+        IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+    };
+    // A connection has one address, also when the port listens on all of them.
+    let is_connection = line.split_whitespace().next() != Some("LISTEN");
+    (addresses.iter()).any(|address| is_ours(*address) || is_connection && is_ours(all(address)))
+}
+
 fn local_address(line: &str) -> Option<(Vec<IpAddr>, u16)> {
+    let is_listening = line.split_whitespace().next() == Some("LISTEN");
+    any_address(line).filter(|_| is_listening)
+}
+
+/// `LISTEN 0 128 127.0.0.1:5432 0.0.0.0:* ...`
+fn any_address(line: &str) -> Option<(Vec<IpAddr>, u16)> {
     let mut words = line.split_whitespace();
-    if words.next() != Some("LISTEN") {
-        return None;
-    }
-    let (address, port) = words.nth(2)?.rsplit_once(':')?;
+    let (address, port) = words.nth(3)?.rsplit_once(':')?;
     let port = port.parse().ok()?;
     // `[::1]`, `127.0.0.53%lo`, `[fe80::1]%eth0`
     let address = address.split('%').next()?;
@@ -96,7 +118,7 @@ mod tests {
                 .iter()
                 .map(|state| format!("{state} 0 0 127.0.0.1:80 x"));
             let lines: Vec<_> = ["State Recv-Q".into()].into_iter().chain(lines).collect();
-            left_of_port(lines.iter().map(String::as_str))
+            left_of_port(lines.iter().map(String::as_str), &[])
         };
         assert_eq!(left(&[]), Left::Nothing);
         assert_eq!(left(&["TIME-WAIT"]), Left::Nothing);
@@ -104,6 +126,37 @@ mod tests {
         for state in ["LISTEN", "ESTAB", "SYN-RECV", "NEW-WORD"] {
             assert_eq!(left(&["CLOSE-WAIT", state]), Left::Open);
         }
+    }
+
+    #[test]
+    fn only_our_addresses_are_left() {
+        let left = |line: &str, ours: &[&str]| {
+            let ours: Vec<Label> = ours.iter().map(|&address| address.into()).collect();
+            left_of_port([line].into_iter(), &ours)
+        };
+        let private = ["127.0.0.1", "::1"];
+        let public = ["0.0.0.0", "::"];
+        for (line, is_private, is_public) in [
+            ("LISTEN 0 5 127.0.0.1:80 0.0.0.0:*", true, false),
+            ("LISTEN 0 5 [::1]:80 [::]:*", true, false),
+            ("LISTEN 0 5 *:80 *:*", false, true),
+            ("LISTEN 0 5 192.0.2.7:80 0.0.0.0:*", false, false),
+            ("ESTAB 0 0 127.0.0.1:80 127.0.0.1:9", true, true),
+            ("ESTAB 0 0 [::ffff:127.0.0.1]:80 [::1]:9", true, true),
+            ("ESTAB 0 0 192.0.2.7:80 192.0.2.8:9", false, true),
+            ("ESTAB 0 0 [2001:db8::7]:80 [2001:db8::8]:9", false, true),
+            ("ESTAB something else", true, true),
+        ] {
+            let expected = |is_ours| if is_ours { Left::Open } else { Left::Nothing };
+            assert_eq!(left(line, &private), expected(is_private), "{line}");
+            assert_eq!(left(line, &public), expected(is_public), "{line}");
+            assert_eq!(left(line, &[]), Left::Open);
+        }
+        // Without IPv6, another program can have the port there.
+        assert_eq!(
+            left("ESTAB 0 0 [::1]:80 [::1]:9", &["0.0.0.0"]),
+            Left::Nothing
+        );
     }
 
     #[test]

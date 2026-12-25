@@ -43,14 +43,14 @@ fn on_server(master: &Master, command: &str) -> Result<Output, RunError> {
 }
 
 /// Whether nothing of a port is left on the server: it does not listen, and no connection to it
-/// is open. `None` when that cannot be told.
-pub fn is_port_unused(master: &Master, port: u16) -> Option<bool> {
+/// is open. `None` when that cannot be told. For `ours`, see [`ss::left_of_port`].
+pub fn is_port_unused(master: &Master, port: u16, ours: &[Label]) -> Option<bool> {
     // A connection that is just ending can need a moment.
     const TRIES: usize = 4;
     for attempt in 1.. {
         let command = format!("ss -tan 'sport = :{port}'");
         let lines = complete_lines(on_server(master, &command)).ok()?;
-        match ss::left_of_port(lines.iter().map(String::as_str)) {
+        match ss::left_of_port(lines.iter().map(String::as_str), ours) {
             ss::Left::Nothing => return Some(true),
             ss::Left::Ending if attempt < TRIES => thread::sleep(Duration::from_millis(300)),
             _ => return Some(false),
@@ -179,27 +179,42 @@ pub fn addresses(scan: &Scan, port: u16) -> Vec<Label> {
     rows.flat_map(|row| row.addresses.clone()).collect()
 }
 
-/// Who can connect to a port that the server opened for us. What was there in the scan `before`
-/// is not ours. IPv4 and IPv6 count together: one address for everybody is enough for "anyone".
-/// Whatever a scan does not show for certain is `NotConfirmed`.
-pub fn who_can_connect(before: Option<&Scan>, now: &Scan, port: u16) -> WhoCanConnect {
-    if ![Some(now), before]
-        .into_iter()
-        .flatten()
-        .all(|scan| is_complete_for(scan, port))
-    {
-        return WhoCanConnect::NotConfirmed;
+/// Where the server opened a port for us: what was there in the scan `before` is not ours.
+/// Nothing when one of the scans does not have every row of the port: what is left of it can be
+/// another program.
+pub fn opened_since(before: &Scan, now: &Scan, port: u16) -> Vec<Label> {
+    if !is_complete_for(before, port) || !is_complete_for(now, port) {
+        return vec![];
     }
-    let others = before.map_or_else(Vec::new, |before| addresses(before, port));
+    let others = addresses(before, port);
     let mut ours = addresses(now, port);
     ours.retain(|address| !others.contains(address));
+    ours
+}
+
+/// Who can connect to a port that the server opened for us, right after that.
+pub fn who_can_connect(before: &Scan, now: &Scan, port: u16) -> WhoCanConnect {
+    match is_complete_for(before, port) {
+        true => who_still_can(now, port, &opened_since(before, now, port)),
+        false => WhoCanConnect::NotConfirmed,
+    }
+}
+
+/// The same later. The server never changes where a port listens, so `ours` stay the same, and
+/// any other address belongs to another program. IPv4 and IPv6 count together: one address for
+/// everybody is enough for "anyone". Whatever the scan does not show for certain is
+/// `NotConfirmed`.
+pub fn who_still_can(now: &Scan, port: u16, ours: &[Label]) -> WhoCanConnect {
+    let there = addresses(now, port);
+    if ours.is_empty() || !is_complete_for(now, port) || !ours.iter().all(|a| there.contains(a)) {
+        return WhoCanConnect::NotConfirmed;
+    }
     let is_loopback = |address: &Label| {
         let address: Result<IpAddr, _> = address.as_str().parse();
         address.is_ok_and(|address| address.is_loopback())
     };
-    match ours.is_empty() {
-        true => WhoCanConnect::NotConfirmed,
-        false if ours.iter().all(is_loopback) => WhoCanConnect::ServerOnly,
+    match ours.iter().all(is_loopback) {
+        true => WhoCanConnect::ServerOnly,
         false => WhoCanConnect::Anyone,
     }
 }
@@ -312,20 +327,21 @@ mod tests {
         ] {
             let rows: Vec<_> = addresses.iter().map(|&address| (3000, address)).collect();
             let now = scan(&rows);
-            assert_eq!(who_can_connect(Some(&nothing), &now, 3000), expected);
-            assert_eq!(who_can_connect(None, &now, 3000), expected);
+            assert_eq!(who_can_connect(&nothing, &now, 3000), expected);
+            let ours = super::addresses(&now, 3000);
+            assert_eq!(who_still_can(&now, 3000, &ours), expected);
             // Of another port.
-            assert_eq!(who_can_connect(None, &now, 3001), NotConfirmed);
+            assert_eq!(who_can_connect(&nothing, &now, 3001), NotConfirmed);
             for unknown in [Scan::NoTool, Scan::NoShell, Scan::Scanning, failed("")] {
-                assert_eq!(who_can_connect(None, &unknown, 3000), NotConfirmed);
-                assert_eq!(who_can_connect(Some(&unknown), &now, 3000), NotConfirmed);
+                assert_eq!(who_can_connect(&nothing, &unknown, 3000), NotConfirmed);
+                assert_eq!(who_can_connect(&unknown, &now, 3000), NotConfirmed);
             }
         }
         // What was there before is not ours, whatever it is.
         let before = scan(&[(3000, "192.0.2.1")]);
         let now = scan(&[(3000, "192.0.2.1"), (3000, "127.0.0.1")]);
-        assert_eq!(who_can_connect(Some(&before), &now, 3000), ServerOnly);
-        assert_eq!(who_can_connect(Some(&before), &before, 3000), NotConfirmed);
+        assert_eq!(who_can_connect(&before, &now, 3000), ServerOnly);
+        assert_eq!(who_can_connect(&before, &before, 3000), NotConfirmed);
 
         // The rows of this port may be among the ones that are cut off.
         let mut cut = scan(&[(3000, "127.0.0.1"), (3001, "127.0.0.1")]);
@@ -333,7 +349,10 @@ mod tests {
             panic!("not done");
         };
         *ports_left_out = 1;
-        assert_eq!(who_can_connect(None, &cut, 3000), ServerOnly);
-        assert_eq!(who_can_connect(None, &cut, 3001), NotConfirmed);
+        assert_eq!(who_can_connect(&nothing, &cut, 3000), ServerOnly);
+        assert_eq!(who_can_connect(&nothing, &cut, 3001), NotConfirmed);
+        assert_eq!(opened_since(&nothing, &cut, 3000).len(), 1);
+        assert!(opened_since(&nothing, &cut, 3001).is_empty());
+        assert!(opened_since(&cut, &now, 3001).is_empty());
     }
 }

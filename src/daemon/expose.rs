@@ -4,7 +4,7 @@
 //!
 //! [`probe`]: super::probe
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -21,8 +21,8 @@ use crate::proto::state::{
     Answering, ClosedReason, Direction, PortUser, Refusal, Scan, Tunnel, TunnelStatus,
     WhoCanConnect,
 };
-use crate::proto::{ForeignText, HostId, Outcome, TunnelId};
-use crate::scan::who_can_connect;
+use crate::proto::{ForeignText, HostId, Label, Outcome, TunnelId};
+use crate::scan::{addresses, is_complete_for, who_still_can};
 use crate::ssh::master::Master;
 
 /// What the daemon remembers of an expose while it runs.
@@ -34,6 +34,8 @@ pub struct Watch {
     since: Option<Instant>,
     /// The port on this connection, once it is open.
     pub forwarded: Option<Arc<Forwarded>>,
+    /// Where the port listens on the server. Empty until a scan has shown it.
+    pub ours: Vec<Label>,
     /// Where it leads, see [`Here`].
     address: Option<IpAddr>,
     /// The program that the user exposed. Missing until one is there.
@@ -63,6 +65,14 @@ impl Watch {
         let master = master.clone();
         // Without this thread, it only takes longer.
         let _ = thread::Builder::new().spawn(move || forwarded.cancel(&master));
+    }
+
+    /// For a port that the scan right after it opened did not show. One that is cut off can have
+    /// only the row of another program with the same port, which would then count as ours.
+    fn find_ours(&mut self, scan: &Scan, server_port: u16) {
+        if self.ours.is_empty() && is_complete_for(scan, server_port) {
+            self.ours = addresses(scan, server_port);
+        }
     }
 
     /// Whether a scan can say something about the open port.
@@ -245,7 +255,14 @@ impl Daemon {
         }
     }
 
-    pub fn exposed(&mut self, id: &TunnelId, now: WhoCanConnect, here: Here, since: Instant) {
+    pub fn exposed(
+        &mut self,
+        id: &TunnelId,
+        now: WhoCanConnect,
+        here: Here,
+        ours: Vec<Label>,
+        since: Instant,
+    ) {
         let Some(run) = self.runs.get_mut(id) else {
             return;
         };
@@ -253,6 +270,7 @@ impl Daemon {
         let Some(watch) = &mut run.watch else { return };
         watch.since = Some(since);
         watch.address = here.address;
+        watch.ours = ours;
         watch.is_unsure = false;
         if watch.behind.is_none() {
             watch.behind.clone_from(&here.behind);
@@ -303,12 +321,14 @@ impl Daemon {
 
     // Scans
 
-    /// What a scan of the server says about who can connect. It takes our own ports out of it.
+    /// What a scan of the server says about who can connect. It takes our own ports out of it,
+    /// and leaves other programs that have the same port on another address.
     pub fn look_at_exposed(&mut self, id: &HostId, scan: &mut Scan, started: Option<Instant>) {
-        let mut ours: BTreeSet<u16> = BTreeSet::new();
+        // Without addresses, the whole port.
+        let mut ours: BTreeMap<u16, Vec<Label>> = BTreeMap::new();
         let probe = self.links.get(id).and_then(|link| link.probe.as_ref());
         let probe = probe.filter(|probe| probe.closed.is_none() || started < probe.closed);
-        ours.extend(probe.map(|probe| probe.server_port));
+        ours.extend(probe.map(|probe| (probe.server_port, vec![])));
         for tunnel in &mut self.state.tunnels {
             let Some(watch) = watch_of(&mut self.runs, &tunnel.id) else {
                 continue;
@@ -318,14 +338,21 @@ impl Daemon {
             }
             // The last scan counts and no earlier one, also when it could not tell.
             if tunnel.status == TunnelStatus::Open && watch.counts(started) {
-                set_who(tunnel, who_can_connect(None, scan, tunnel.server_port));
+                watch.find_ours(scan, tunnel.server_port);
+                set_who(tunnel, who_still_can(scan, tunnel.server_port, &watch.ours));
             }
             if who(tunnel) != Some(WhoCanConnect::Nobody) {
-                ours.insert(tunnel.server_port);
+                ours.insert(tunnel.server_port, watch.ours.clone());
             }
         }
         if let Scan::Done { ports, .. } = scan {
-            ports.retain(|row| !ours.contains(&row.port));
+            ports.retain_mut(|row| {
+                let Some(ours) = ours.get(&row.port) else {
+                    return true;
+                };
+                row.addresses.retain(|address| !ours.contains(address));
+                !ours.is_empty() && !row.addresses.is_empty()
+            });
         }
     }
 
@@ -392,4 +419,44 @@ impl Daemon {
 fn watch_of<'a>(runs: &'a mut super::hosts::Runs, id: &TunnelId) -> Option<&'a mut Watch> {
     runs.get_mut(id)
         .and_then(|run: &mut Run| run.watch.as_mut())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::state::ListeningPort;
+
+    #[test]
+    fn a_scan_that_is_cut_off_never_says_which_address_is_ours() {
+        let row = |program: &str, address: &str| ListeningPort {
+            port: 3000,
+            addresses: vec![address.into()],
+            program: Some(program.into()),
+            usually: None,
+            system: false,
+        };
+        let full = Scan::done(0, vec![row("nginx", "127.0.0.1"), row("sshd", "::")]);
+        let mut cut = full.clone();
+        let Scan::Done {
+            ports,
+            ports_left_out,
+            ..
+        } = &mut cut
+        else {
+            panic!("not done");
+        };
+        ports.truncate(1);
+        *ports_left_out = 1;
+
+        let mut watch = Watch::default();
+        watch.find_ours(&cut, 3000);
+        assert!(watch.ours.is_empty());
+        let who = |scan, watch: &Watch| who_still_can(scan, 3000, &watch.ours);
+        assert_eq!(who(&cut, &watch), WhoCanConnect::NotConfirmed);
+        watch.find_ours(&full, 3000);
+        assert_eq!(who(&full, &watch), WhoCanConnect::Anyone);
+        // Known once, it stays.
+        watch.find_ours(&Scan::done(0, vec![row("sshd", "::1")]), 3000);
+        assert_eq!(watch.ours, ["127.0.0.1".into(), "::".into()]);
+    }
 }
