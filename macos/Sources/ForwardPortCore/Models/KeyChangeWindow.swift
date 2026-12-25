@@ -5,8 +5,10 @@ struct ShownKeyChange: Equatable, Sendable {
     let name: String
     let change: KeyChange
     var isCopied = false
-    /// Tried again, and it is still the other key.
-    var wasTried = false
+    /// The change that was on screen at the last try.
+    var tried: KeyChange?
+    /// Tried again, and it is still the other key. Another change is news of its own.
+    var wasTried: Bool { tried == change }
 
     init?(_ host: RemoteHost) {
         guard case .hostKeyChanged(let change) = host.connection else { return nil }
@@ -80,7 +82,7 @@ extension PopoverModel {
         guard let old = keyChange else { return }
         if var new = state?.host(old.host).flatMap(ShownKeyChange.init) {
             new.isCopied = old.isCopied && old.change == new.change
-            new.wasTried = old.wasTried
+            new.tried = old.tried
             keyChange = new
         } else if !isPending(.connect(old.host)) {
             keyChange = nil

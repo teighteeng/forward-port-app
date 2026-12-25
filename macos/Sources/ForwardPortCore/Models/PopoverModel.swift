@@ -152,7 +152,6 @@ public struct PopoverModel: Equatable, Sendable {
             let effects = loginEnded(id, outcome, action)
             guard let action else { return effects + tellShownHost() }
             if action == .stopAll { return stoppedAll(outcome) }
-            if let host = keyChange?.host, action == .connect(host) { keyChange?.wasTried = true }
             updateKeyChange()
             switch outcome {
             case .done: done(action)
@@ -173,6 +172,8 @@ public struct PopoverModel: Equatable, Sendable {
             }
             return
         }
+        // Here and not at the reply: the state with the next change arrives before it.
+        if let shown = keyChange, action == .connect(shown.host) { keyChange?.tried = shown.change }
         pending[id] = action
     }
 

@@ -159,8 +159,8 @@ public struct LoginWindow: Equatable, Sendable {
             field = "Your answer"
             problem = ask.wrongAnswer ? "That was not accepted. Try again." : nil
             warning =
-                "Nobody knows which server gets this answer, so never answer with the passphrase "
-                + "of a key."
+                "Nobody knows which server gets this answer. If it asks for the passphrase of a "
+                + "key, click Cancel, run ssh-add in Terminal for that key, and try again."
             note = Self.once
             send = "Send"
         case .serverSays(let lines):

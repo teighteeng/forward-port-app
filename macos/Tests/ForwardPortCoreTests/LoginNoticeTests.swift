@@ -66,6 +66,32 @@ final class LoginNoticeTests: XCTestCase {
             HostDetail.keyChanged(host).title, "The host key of edge-gate changed")
     }
 
+    func testSaysTriedAgainOnlyOfTheKeyThatWasTried() throws {
+        let state = try Fixtures.state("state-host-key-changed-jump")
+        let host = try XCTUnwrap(
+            state.hosts.first {
+                if case .hostKeyChanged = $0.connection { true } else { false }
+            })
+        guard case .hostKeyChanged(var other) = host.connection else { return XCTFail() }
+        other.jumpHost = nil
+        other.fingerprint = "SHA256:another"
+        let next = state.changing(host.id) { (host: inout RemoteHost) in
+            host.connection = .hostKeyChanged(other)
+        }
+        for (after, problem) in [
+            (state, "Tried again. The key is still not the saved one."), (next, nil),
+        ] {
+            var model = connected(state)
+            _ = model.perform(.showKeyChange(host.id))
+            model.sent(.connect(host.id), id: "a1")
+            // The state comes before the reply.
+            _ = model.handle(.state(after))
+            _ = model.handle(
+                .reply("a1", .failed(.notConnected(.hostKeyChanged), sshText: [])))
+            XCTAssertEqual(try XCTUnwrap(model.keyChangeWindow).problem, problem)
+        }
+    }
+
     func testKeepsTheWindowOfALoginThatNobodyAnswered() throws {
         var model = connected(try Fixtures.state("state-login-in-menu-bar"))
         model.sent(.connect("h1"), id: "a1")
@@ -89,5 +115,9 @@ final class LoginNoticeTests: XCTestCase {
         let all = Drawing.text(window).joined(separator: "\n")
         XCTAssertFalse(all.contains("comes from atlas-staging"), all)
         XCTAssertFalse(all.contains("deploy@atlas-staging"), all)
+        XCTAssertEqual(
+            window.warning,
+            "Nobody knows which server gets this answer. If it asks for the passphrase of a key, "
+                + "click Cancel, run ssh-add in Terminal for that key, and try again.")
     }
 }
