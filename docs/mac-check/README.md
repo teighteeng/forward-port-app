@@ -25,7 +25,8 @@ includes, and lists them. A host that is missing from the list is a finding. "No
 right only if the config is missing or names no host.
 
 **Opening the list makes one short connection to each host,** without a login, to see whether it
-is reachable. macOS may ask for the Local Network permission at that moment. A host that goes
+is reachable. macOS may ask for the Local Network permission at that moment: click Allow. Wait a
+minute with the window open before you trust an "Unreachable" from before that. A host that goes
 through another host is not checked. The app logs in only after you click a host or Connect, or
 start a tunnel. The app writes `hosts.json` in its state folder, `~/.local/state/fwd`.
 

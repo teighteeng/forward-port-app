@@ -66,6 +66,15 @@ final class HostsTests: XCTestCase {
         XCTAssertEqual(model.notice?.text, "Nothing was done. " + Self.newer)
     }
 
+    func testARefusedRemoveNamesTheLikelyReason() throws {
+        var model = PopoverModel()
+        _ = model.handle(.link(.connected("c1")))
+        _ = model.handle(.state(try Fixtures.state("state-host-added")))
+        model.sent(.removeHost("h12"), id: "a1")
+        _ = model.handle(.reply("a1", .failed(.notPossible, sshText: [])))
+        XCTAssertEqual(model.notice?.text, "Another host may connect through it.")
+    }
+
     func testSaysWhyAHostCannotBeRemoved() throws {
         let added = try Fixtures.state("state-host-added")
         func entry(_ state: DaemonState) throws -> MenuEntry {

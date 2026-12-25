@@ -215,6 +215,9 @@ first_look() {
   wait_enter "Finder shows \"Forward Port\". Double-click it."
   if app_runs; then note "The app runs: yes"; else note "The app runs: NO"; fi
   ask "Is there a new icon in the menu bar, a line with an arrow?" || return 1
+  printf '\nThe window lists your hosts and makes one short connection to each, without a login. macOS\n'
+  printf 'may ask right then whether Forward Port may find devices on your local network: click\n'
+  printf 'Allow. If the window has closed, click the icon again.\n'
   ask "Click the icon. Does a window open under it?" || return 1
   if daemon_runs; then
     note "The app started its fwd: yes"
@@ -232,12 +235,11 @@ your_hosts() {
     "\"No hosts yet\", but those files have names on Host lines" \
     "Some of my hosts, others are missing" "Something else" || return 1
   case "$picked" in 1 | 4) ;; *) return 1 ;; esac
-  printf '\nOpening that list makes one short connection to each host, without a login. macOS may\n'
-  printf 'ask at that moment whether Forward Port may find devices on your local network: click\n'
-  printf 'Allow. The window may close then: click the icon again.\n'
   pick "Did macOS ask about devices on your local network?" "No, it did not ask" \
     "Yes, and I clicked Allow" "Yes, and I clicked Don't Allow"
-  ask_plain "Do the hosts say \"Reachable\" or \"Unreachable\", as you would expect? (One that goes through another host says \"Not checked\".)"
+  # fwd keeps every answer for a minute, so one from before Allow still says "Unreachable".
+  [ "$picked" -ne 2 ] || wait_enter "Wait a minute with the window open."
+  ask_plain "Click the icon again if the window has closed. Do the hosts say \"Reachable\" or \"Unreachable\", as you would expect? (One that goes through another host says \"Not checked\".)"
 }
 
 return_cancels() {

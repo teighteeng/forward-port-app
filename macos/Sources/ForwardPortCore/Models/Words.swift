@@ -112,6 +112,9 @@ public struct Notice: Equatable, Sendable {
             case .changeSettings:
                 self.init("That setting cannot be changed right now, so it stays as it was.")
             case .addHost: self.init("The host cannot be added right now.")
+            // With a `Match exec` in the config the app does not know the way of most hosts, so
+            // it cannot switch this off beforehand.
+            case .removeHost: self.init("Another host may connect through it.")
             default:
                 self.init(
                     action.hides(in: state).map {
