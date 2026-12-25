@@ -15,9 +15,14 @@ pub struct StateDir {
 
 impl StateDir {
     pub fn new() -> StateDir {
+        Self::with_config("")
+    }
+
+    /// The text of the SSH config. There always is one: without it, the daemon would read the
+    /// real one.
+    pub fn with_config(ssh_config: &str) -> StateDir {
         let dir = super::new_dir();
-        // Without one of its own, the daemon would read the real one.
-        super::write_private(&dir.join("ssh_config"), "");
+        super::write_private(&dir.join("ssh_config"), ssh_config);
         let watcher = Command::new("/bin/sh")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rig/watch-state.sh"))
             .arg(&dir)
@@ -46,13 +51,23 @@ impl StateDir {
     /// The process numbers of the daemons in this folder.
     pub fn daemons(&self) -> Vec<u32> {
         let wanted = format!("--state-dir {} ", self.paths().state_dir.display());
+        Self::processes(|line| line.contains(&wanted) && line.ends_with(" daemon"))
+    }
+
+    /// The process numbers of the shared ssh connections with a socket in this folder.
+    pub fn masters(&self) -> Vec<u32> {
+        let wanted = format!("-S {}/s/", self.paths().state_dir.display());
+        Self::processes(|line| line.contains(&wanted) && line.contains(" ControlMaster=yes "))
+    }
+
+    fn processes(wanted: impl Fn(&str) -> bool) -> Vec<u32> {
         let ps = Command::new("ps")
             .args(["-A", "-o", "pid=", "-o", "args="])
             .output()
             .expect("run ps");
         String::from_utf8_lossy(&ps.stdout)
             .lines()
-            .filter(|line| line.contains(&wanted) && line.ends_with(" daemon"))
+            .filter(|line| wanted(line))
             .map(|line| line.split_whitespace().next().unwrap().parse().unwrap())
             .collect()
     }

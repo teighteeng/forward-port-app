@@ -1,31 +1,22 @@
 //! The daemon as a real process: one instance, the handshake, and clients that misbehave.
 
 use std::fs;
-use std::io::{BufReader, ErrorKind, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::io::{ErrorKind, Write};
+use std::os::unix::net::UnixListener;
 use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use app::proto::action::Action;
-use app::proto::frame::{LineReader, MAX_LINE, to_line};
+use app::proto::frame::{MAX_LINE, to_line};
 use app::proto::reply::Error;
 use app::proto::{
     ActionId, ClientKind, ClientMessage, ClosingReason, DaemonMessage, Hello, Outcome, PROTOCOL,
     State, Verdict, Welcome,
 };
 
+use crate::client::{Raw, SOON, environment, is_done, signal, wait_until};
 use crate::rig::StateDir;
-
-const SOON: Duration = Duration::from_secs(5);
-
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + SOON;
-    while !done() {
-        assert!(Instant::now() < deadline, "not within {SOON:?}: {what}");
-        thread::sleep(Duration::from_millis(20));
-    }
-}
 
 fn status(home: &StateDir) -> Output {
     home.fwd(&["status"]).output().expect("run fwd status")
@@ -46,100 +37,8 @@ fn start(home: &StateDir) -> u32 {
     daemons[0]
 }
 
-fn signal(pid: u32, signal: &str) {
-    let status = Command::new("kill")
-        .args([signal, &pid.to_string()])
-        .status()
-        .unwrap();
-    assert!(status.success());
-}
-
 fn log(home: &StateDir) -> String {
     fs::read_to_string(home.paths().daemon_log()).unwrap_or_default()
-}
-
-/// A client that talks line by line, so it can also do what a real one never does.
-struct Raw {
-    stream: UnixStream,
-    reader: LineReader<BufReader<UnixStream>>,
-}
-
-impl Raw {
-    fn connect(home: &StateDir) -> Raw {
-        Self::over(UnixStream::connect(home.paths().socket()).expect("connect"))
-    }
-
-    fn over(stream: UnixStream) -> Raw {
-        stream.set_read_timeout(Some(SOON * 2)).unwrap();
-        let reader = LineReader::new(BufReader::new(stream.try_clone().unwrap()));
-        Raw { stream, reader }
-    }
-
-    fn send(&mut self, message: &ClientMessage) {
-        self.stream.write_all(&to_line(message).unwrap()).unwrap();
-    }
-
-    fn read(&mut self) -> Option<DaemonMessage> {
-        self.reader.read().expect("read from the daemon")
-    }
-
-    fn hello(&mut self, protocol: u32, build: u64, can_take_over: bool) -> Welcome {
-        self.send(&ClientMessage::Hello(Hello {
-            protocol,
-            build,
-            client: ClientKind::Tui,
-            can_take_over,
-        }));
-        match self.read() {
-            Some(DaemonMessage::Welcome(welcome)) => welcome,
-            other => panic!("not a welcome: {other:?}"),
-        }
-    }
-
-    /// Accepted, with the first state already read.
-    fn join(home: &StateDir) -> Raw {
-        let mut raw = Raw::connect(home);
-        assert_eq!(raw.hello(PROTOCOL, 0, true).verdict, Verdict::Accepted);
-        let state = raw.read();
-        assert!(matches!(state, Some(DaemonMessage::State(_))), "{state:?}");
-        raw
-    }
-
-    fn act(&mut self, id: &str, action: Action) -> Outcome {
-        self.send(&ClientMessage::Action {
-            id: id.into(),
-            action,
-        });
-        match self.read() {
-            Some(DaemonMessage::Reply { id: got, outcome }) if got == id.into() => outcome,
-            other => panic!("not the reply to {id}: {other:?}"),
-        }
-    }
-
-    fn assert_closed(&mut self, reason: ClosingReason) {
-        assert_eq!(self.read(), Some(DaemonMessage::Closing { reason }));
-        self.assert_end();
-    }
-
-    fn assert_end(&mut self) {
-        // The system says "reset" when the daemon left something unread.
-        match self.reader.read::<DaemonMessage>() {
-            Ok(None) => {}
-            Err(app::proto::frame::ReadError::Io(e)) if e.kind() == ErrorKind::ConnectionReset => {}
-            other => panic!("not the end: {other:?}"),
-        }
-    }
-}
-
-fn environment() -> Action {
-    Action::ReportEnvironment {
-        path: Some("/usr/bin:/bin".into()),
-        ssh_auth_sock: None,
-    }
-}
-
-fn is_done(outcome: &Outcome) -> bool {
-    matches!(outcome, Outcome::Done { .. })
 }
 
 #[test]

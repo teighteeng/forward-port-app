@@ -35,8 +35,17 @@ impl Rig {
         Self::start_on(free_port)
     }
 
+    /// With more lines for the sshd config.
+    pub fn start_with(sshd_config: &str) -> Rig {
+        Self::start_as(free_port, sshd_config)
+    }
+
     /// Asks `next_port` again for every attempt.
-    pub fn start_on(mut next_port: impl FnMut() -> u16) -> Rig {
+    pub fn start_on(next_port: impl FnMut() -> u16) -> Rig {
+        Self::start_as(next_port, "")
+    }
+
+    fn start_as(mut next_port: impl FnMut() -> u16, sshd_config: &str) -> Rig {
         assert!(
             Path::new(SSHD).exists(),
             "{SSHD} is missing: install the OpenSSH server to run these tests \
@@ -52,7 +61,7 @@ impl Rig {
                 watcher: None,
             };
             rig.make_keys();
-            match rig.start_sshd() {
+            match rig.start_sshd(sshd_config) {
                 Ok(()) => {
                     rig.write_client_config();
                     return rig;
@@ -88,8 +97,12 @@ impl Rig {
         .expect("copy the public key");
     }
 
-    fn start_sshd(&mut self) -> Result<(), String> {
+    fn start_sshd(&mut self, more_config: &str) -> Result<(), String> {
+        // Sessions run the real login shell. With another home it does not read the files of
+        // the person who runs the tests, which can be slow or print something.
+        fs::create_dir(self.dir.join("home")).expect("make the home folder");
         let dir = self.dir.display();
+        // Without penalties: after a few refused logins, sshd drops new connections unanswered.
         write_private(
             &self.dir.join("sshd_config"),
             &format!(
@@ -104,6 +117,9 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitUserRC no
 PermitUserEnvironment no
+PerSourcePenalties no
+SetEnv HOME={dir}/home ZDOTDIR={dir}/home
+{more_config}
 ",
                 port = self.port
             ),
@@ -213,7 +229,7 @@ fn keygen(path: &Path) {
     assert!(status.success(), "ssh-keygen failed");
 }
 
-fn write_private(path: &Path, text: &str) {
+pub fn write_private(path: &Path, text: &str) {
     use std::io::Write;
     fs::OpenOptions::new()
         .write(true)

@@ -1,65 +1,24 @@
-//! `fwd status`: what the daemon has open. Starts the daemon if none runs.
+//! `fwd status`: what the daemon has open.
 
-use std::process::ExitCode;
+use super::say;
+use super::session::Session;
+use crate::proto::State;
+use crate::proto::state::{Answering, Connection, Direction, Tunnel, TunnelStatus};
 
-use crate::NAME;
-use crate::client;
-use crate::paths::Paths;
-use crate::proto::state::{Connection, TunnelStatus};
-use crate::proto::{ClientKind, DaemonMessage, State};
-
-pub fn run(paths: &Paths, json: bool) -> ExitCode {
-    let state = match read_state(paths) {
-        Ok(state) => state,
-        Err(message) => {
-            eprintln!("{NAME}: {message}");
-            return ExitCode::FAILURE;
-        }
-    };
+pub fn print(session: &Session, json: bool) {
     if json {
-        let text = serde_json::to_string(&state).expect("a state is always valid JSON");
-        println!("{text}");
-    } else {
-        println!("{}", summary(&state));
+        super::print_json(&session.state);
+        return;
     }
-    ExitCode::SUCCESS
-}
-
-fn read_state(paths: &Paths) -> Result<State, String> {
-    let mut connection = client::connect(paths, ClientKind::Command).map_err(|e| match e {
-        client::Error::UpdateNeeded { daemon_is_older } => update_needed(daemon_is_older),
-        client::Error::Failed(message) => message,
-    })?;
-    loop {
-        match connection.read() {
-            Ok(Some(DaemonMessage::State(state))) => return Ok(state),
-            Ok(Some(DaemonMessage::Closing { .. }) | None) => {
-                return Err("the daemon ended, try again".into());
-            }
-            Ok(Some(_)) => {}
-            Err(e) => return Err(format!("cannot talk to the daemon: {e}")),
+    say(&summary(&session.state));
+    for host in &session.state.hosts {
+        if let Some(text) = connection(&host.connection) {
+            say(&format!("  {}  {text}", host.name.as_str()));
         }
     }
-}
-
-fn update_needed(daemon_is_older: bool) -> String {
-    let (older, what_to_do) = if !daemon_is_older {
-        (
-            format!("this {NAME} is older than the running daemon"),
-            format!("Use the newer {NAME}."),
-        )
-    } else if cfg!(target_os = "macos") {
-        (
-            format!("the running daemon is older than this {NAME}"),
-            format!("Run {NAME}-install-app to update the menu bar app."),
-        )
-    } else {
-        (
-            format!("the running daemon is older than this {NAME}"),
-            format!("Only a build made by bin/{NAME} can replace it."),
-        )
-    };
-    format!("Update needed: {older}. {what_to_do}")
+    for tunnel in &session.state.tunnels {
+        say(&format!("  {}", line(session, tunnel)));
+    }
 }
 
 fn summary(state: &State) -> String {
@@ -78,4 +37,46 @@ fn summary(state: &State) -> String {
         count(connected, "host"),
         count(open, "tunnel")
     )
+}
+
+fn connection(connection: &Connection) -> Option<String> {
+    Some(match connection {
+        Connection::NotConnected => return None,
+        Connection::Connecting => "connecting".into(),
+        Connection::LoggingIn { .. } => "logging in".into(),
+        Connection::Connected { response_ms } => format!("connected, {response_ms} ms"),
+        Connection::Reconnecting { .. } => "reconnecting".into(),
+        Connection::NeedsLogin => "needs login".into(),
+        Connection::Dropped => "disconnected, the connection dropped".into(),
+        Connection::Failed { .. } => "could not connect".into(),
+        Connection::HostKeyChanged { .. } => "host key changed".into(),
+    })
+}
+
+/// This machine is on the left, the arrow points at the program that answers.
+pub fn line(session: &Session, tunnel: &Tunnel) -> String {
+    let arrow = match tunnel.direction {
+        Direction::Forward => "->",
+        Direction::Expose { .. } => "<-",
+    };
+    let mut line = format!(
+        "127.0.0.1:{} {arrow} {}:{}",
+        tunnel.local_port,
+        session.host_name(&tunnel.host_id),
+        tunnel.server_port
+    );
+    if let Some(program) = &tunnel.program {
+        line += &format!("  {}", program.as_str());
+    }
+    let status = match &tunnel.status {
+        TunnelStatus::Open if tunnel.answering == Answering::No => "open, no answer",
+        TunnelStatus::Open => "open",
+        TunnelStatus::Opening | TunnelStatus::Checking => "opening",
+        TunnelStatus::Reconnecting => "reconnecting",
+        TunnelStatus::Closed { .. } => "closed",
+        TunnelStatus::Refused { .. } => "could not open",
+        TunnelStatus::Stopped => "stopped, the connection dropped",
+        TunnelStatus::NotRunning => "not running",
+    };
+    line + "  " + status
 }

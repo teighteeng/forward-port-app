@@ -2,9 +2,11 @@
 //! does not leave the rest of it as dead code.
 
 mod cli;
+mod client;
 mod daemon;
 mod fixtures;
 mod proto;
 #[path = "../rig/mod.rs"]
 mod rig;
 mod rig_login;
+mod tunnels;
