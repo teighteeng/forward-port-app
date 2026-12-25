@@ -129,8 +129,9 @@ pub fn run(paths: &Paths) -> ExitCode {
             watch_signals(sender.clone())?;
             parent::watch(sender.clone()).map_err(|e| format!("cannot watch the parent: {e}"))?;
             claim::log_to_file(paths)?;
+            paths.delete_unfinished_files();
             let found = journal::read(paths);
-            let daemon = Daemon::new(paths, program, sender.clone(), Journal::new(paths, &found));
+            let daemon = Daemon::new(paths, program, sender.clone(), Journal::new(paths));
             thread::spawn(move || connection::accept(listener, sender));
             Ok(Some((claim, daemon, events, found)))
         });

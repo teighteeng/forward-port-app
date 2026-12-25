@@ -8,6 +8,9 @@
 //!   daemon's own thread, in [`Daemon::write_journal`], after every event and before any client
 //!   hears of it.
 //! - A file that cannot be written is deleted: without one, the next daemon closes everything.
+//! - One from a newer build is replaced like a damaged one: every connection from before is closed
+//!   by then, so nothing in it is true any more. Left alone, it would make that newer build open
+//!   ports again that the user has closed meanwhile.
 //!
 //! The file does not have to survive a crash of the system, because no connection does.
 
@@ -132,18 +135,14 @@ pub fn read(paths: &Paths) -> Found {
     }
 }
 
-/// For when nobody is left who could go on with it. One from a newer build stays.
+/// For when nobody is left who could go on with it.
 pub fn delete(paths: &Paths) {
-    if read(paths) != Found::NeedsNewerBuild {
-        let _ = fs::remove_file(paths.session_file());
-    }
+    let _ = fs::remove_file(paths.session_file());
 }
 
 /// Shared with the threads of the connections.
 pub struct Journal {
     file: PathBuf,
-    /// Not where the file is from a newer build, which may need it.
-    writes: bool,
     now: Mutex<Now>,
 }
 
@@ -158,10 +157,9 @@ struct Now {
 
 impl Journal {
     /// Leaves the file as it is until something changes.
-    pub fn new(paths: &Paths, found: &Found) -> Self {
+    pub fn new(paths: &Paths) -> Self {
         Self {
             file: paths.session_file(),
-            writes: *found != Found::NeedsNewerBuild,
             now: Mutex::default(),
         }
     }
@@ -185,9 +183,6 @@ impl Journal {
     }
 
     fn write(&self, now: &mut Now) -> io::Result<()> {
-        if !self.writes {
-            return Ok(());
-        }
         let stored = Stored {
             version: VERSION,
             session: &now.session,

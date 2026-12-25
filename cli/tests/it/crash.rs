@@ -579,20 +579,49 @@ fn without_a_good_journal_every_connection_is_closed() {
         assert_as_shown(&world);
         world.forward(program("hello"));
         assert_as_shown(&world);
-        if text != Some(newer) {
-            assert_eq!(journal(&world)["version"], 1);
-            continue;
-        }
-        assert!(daemon_log(&world).contains("from a newer build"));
-        assert_eq!(fs::read_to_string(&file).unwrap(), newer);
-        // What this build has opened is not in it.
-        let mut client = crash(&world, Killed::ParentToo);
-        assert_eq!(client.state.take().unwrap().tunnels, []);
-        assert_as_shown(&world);
-        signal(world.home.daemons()[0], "-TERM");
-        wait_until("it is gone", || world.home.daemons().is_empty());
-        assert_eq!(fs::read_to_string(&file).unwrap(), newer);
+        assert_eq!(journal(&world)["version"], 1);
+        assert_eq!(
+            daemon_log(&world).contains("from a newer build"),
+            text == Some(newer)
+        );
     }
+}
+
+/// The user has closed everything in the older build, so the newer one must not open what its own
+/// file from before says.
+#[test]
+fn a_journal_from_a_newer_build_is_replaced() {
+    let world = World::new();
+    world.forward(program("hello"));
+    world.home.kill_daemon_and_parent();
+    let file = world.home.paths().session_file();
+    let mut newer = journal(&world);
+    newer["version"] = 99.into();
+    write_private(&file, &newer.to_string());
+    // Also when nothing opens here.
+    assert_eq!(world.state().tunnels, []);
+    let now = journal(&world);
+    assert_eq!(now["version"], 1);
+    assert_eq!(
+        (&now["tunnels"], &now["connections"]),
+        (&json!([]), &json!([]))
+    );
+    assert_nothing_left(&world);
+}
+
+/// The daemon can be killed between the two steps of writing one.
+#[test]
+fn unfinished_files_go_at_the_next_start() {
+    let world = World::new();
+    let folder = world.home.paths().state_dir;
+    world.home.paths().make_state_dir().unwrap();
+    let ours = ["session.12.0", "hosts.12.3", "ssh_config.4.5"];
+    for name in ours.iter().chain(&["library.1.2"]) {
+        write_private(&folder.join(name), "x");
+    }
+    world.state();
+    assert!(ours.iter().all(|name| !folder.join(name).exists()));
+    assert!(folder.join("library.1.2").exists());
 }
 
 /// The number in the journal belongs to another program by now.

@@ -110,10 +110,7 @@ impl Daemon {
             Found::Session(session) => session,
             Found::Nothing => Session::default(),
             Found::NeedsNewerBuild => {
-                log(
-                    "session.json is from a newer build: left alone. Every connection from before \
-                     is closed, and what opens now is not written down",
-                );
+                log("session.json is from a newer build: every connection from before is closed");
                 Session::default()
             }
             Found::Damaged => {
