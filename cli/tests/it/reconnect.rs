@@ -250,11 +250,13 @@ fn a_server_port_that_is_still_ours_is_tried_again() {
         status,
         TunnelStatus::Checking | TunnelStatus::Reconnecting
     ));
-    thread::sleep(Duration::from_secs(4));
-    let state = world.state();
-    let waiting = get(&state, &tunnel.id);
-    assert_eq!(waiting.status, TunnelStatus::Reconnecting);
-    assert_eq!(who(waiting), WhoCanConnect::Nobody);
+    // Several tries, and between them it waits.
+    for _ in 0..2 {
+        let status = |state: &State| get(state, &tunnel.id).status.clone();
+        client.wait_for_state(|state| status(state) == TunnelStatus::Checking);
+        let state = client.wait_for_state(|state| status(state) == TunnelStatus::Reconnecting);
+        assert_eq!(who(get(&state, &tunnel.id)), WhoCanConnect::Nobody);
+    }
 
     signal(old, "-CONT");
     let state = client.wait_for_state(is_open);
