@@ -105,7 +105,8 @@ fn slow(seconds: f32) -> (World, Raw) {
 
 #[test]
 fn a_port_that_opens_is_open_before_the_handover() {
-    let (world, mut client) = slow(0.3);
+    // Takes about a second by itself, and the handover waits for 4.
+    let (world, mut client) = slow(0.0);
     let master = world.master();
     client.start("a", expose(program("hello"), server_port(), OpenTo::Anyone));
     client.wait_for_state(|state| state.tunnels.len() == 2);
