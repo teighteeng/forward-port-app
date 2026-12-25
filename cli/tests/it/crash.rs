@@ -195,6 +195,61 @@ fn a_forward_stays_open() {
     }
 }
 
+/// As on a machine that is very busy: the list of processes comes too late a few times. The next
+/// daemon does not know the port from before, which is open to anyone.
+#[test]
+fn a_connection_that_cannot_be_found_at_first_ends_later() {
+    start_with_a_late_list(false);
+}
+
+/// Nor does its ssh answer, until the daemon has given up on that too.
+#[test]
+fn a_connection_that_does_not_answer_either_ends_later() {
+    start_with_a_late_list(true);
+}
+
+fn start_with_a_late_list(stopped: bool) {
+    let world = world(PUBLIC);
+    let mut before = client(&world);
+    let tunnel = open(&mut before, program("hello"), OpenTo::Anyone);
+    let master = world.master();
+    let bin = world.home.dir.join("slow");
+    fs::create_dir(&bin).unwrap();
+    let count = bin.join("count");
+    let script = format!(
+        "#!/bin/sh\necho >>{0}\n[ $(wc -l <{0}) -le 4 ] && sleep 3\nexec /usr/bin/ps \"$@\"\n",
+        count.display()
+    );
+    write_private(&bin.join("ps"), &script);
+    fs::set_permissions(bin.join("ps"), fs::Permissions::from_mode(0o700)).unwrap();
+    world.home.kill_daemon_and_parent();
+    if stopped {
+        signal(master, "-STOP");
+    }
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let started = world.home.fwd(&["status"]).env("PATH", path).status();
+    assert!(started.unwrap().success());
+    if stopped {
+        assert!(is_running(master) && open_ports(&world).contains(&tunnel.server_port));
+        signal(master, "-CONT");
+    }
+    let started = Instant::now();
+    while !daemon_log(&world).contains("every ssh of an earlier daemon has ended\n") {
+        assert!(started.elapsed() < PATIENCE, "it has given up");
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!is_running(master));
+    assert_as_shown(&world);
+    // A connection of this daemon was not touched.
+    assert!(is_done(&client(&world).act(
+        "connect",
+        Action::Connect {
+            host_id: HOST.into()
+        }
+    )));
+    assert_as_shown(&world);
+}
+
 /// Its end is noticed, although it is not a child of this daemon.
 #[test]
 fn an_adopted_connection_that_drops_is_shown() {
@@ -398,10 +453,11 @@ fn a_port_that_was_opening_is_opened_again_from_the_start() {
         let tunnel = state.tunnels.first();
         tunnel.is_some_and(|tunnel| who(tunnel) == WhoCanConnect::NotConfirmed)
     });
+    // At once: the daemon closes a port that no scan can tell about after a while.
+    world.home.kill_daemon_and_parent();
     assert_eq!(open_ports(&world), [server]);
     let master = world.master();
     assert_eq!(journal(&world)["tunnels"][0]["phase"], "opening");
-    world.home.kill_daemon_and_parent();
     tool.says("real \"$@\"");
     let mut client = client(&world);
     assert!(!is_running(master));

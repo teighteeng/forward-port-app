@@ -26,14 +26,15 @@ const KILL_LIMIT: Duration = Duration::from_secs(1);
 pub struct Row {
     pub pid: u32,
     pub group: u32,
+    parent: u32,
     args: String,
 }
 
 /// `None` when nobody can tell.
 pub fn list() -> Option<Vec<Row>> {
     let mut command = Command::new("ps");
-    command.args(["-A", "-ww", "-o", "pid=", "-o", "pgid=", "-o", "uid="]);
-    command.args(["-o", "args="]);
+    command.args(["-A", "-ww", "-o", "pid=", "-o", "pgid=", "-o", "ppid="]);
+    command.args(["-o", "uid=", "-o", "args="]);
     let output = run(command, b"", LIST_LIMIT).ok()?;
     // SAFETY: takes nothing and cannot fail.
     let user = unsafe { libc::getuid() };
@@ -47,11 +48,13 @@ fn rows(ps: &str, user: u32) -> Vec<Row> {
     let row = |line: &str| {
         let (pid, rest) = line.trim_start().split_once(' ')?;
         let (group, rest) = rest.trim_start().split_once(' ')?;
+        let (parent, rest) = rest.trim_start().split_once(' ')?;
         let (owner, args) = rest.trim_start().split_once(' ')?;
         let is_ours = owner.parse() == Ok(user);
         is_ours.then_some(Row {
             pid: pid.parse().ok()?,
             group: group.parse().ok()?,
+            parent: parent.parse().ok()?,
             args: args.trim_start().to_string(),
         })
     };
@@ -147,10 +150,16 @@ impl Folder {
         }
     }
 
-    /// Every ssh of ours outside of the groups in `kept`.
+    /// Every ssh of ours outside of the groups in `kept` and of those that this process has
+    /// started itself.
     fn left_behind(&self, rows: &[Row], kept: &[u32]) -> Vec<Target> {
+        let own = std::process::id();
+        let is_own = |group| (rows.iter()).any(|row| row.pid == group && row.parent == own);
         let mut found = Vec::new();
-        for row in rows.iter().filter(|row| !kept.contains(&row.group)) {
+        for row in rows {
+            if kept.contains(&row.group) || is_own(row.group) {
+                continue;
+            }
             // The short check of a jump host has no socket.
             let is_ours = || {
                 self.socket_of(row).is_some() || self.names(row) && row.args.contains(" -S none ")
@@ -169,7 +178,7 @@ impl Folder {
     }
 
     /// Ends every ssh of an earlier daemon, except the masters in `kept` with their groups.
-    /// Whether none is left.
+    /// Whether none is left for certain. Can be called again at any time.
     ///
     /// Any of them can be in the middle of a login, where an ssh that loses its question sends an
     /// empty password. So they are all stopped before they are all killed.
@@ -227,14 +236,18 @@ mod tests {
     }
 
     fn row(pid: u32, group: u32, args: &str) -> Row {
-        let args = args.into();
-        Row { pid, group, args }
+        Row {
+            pid,
+            group,
+            parent: 1,
+            args: args.into(),
+        }
     }
 
     #[test]
     fn only_processes_of_the_user_are_listed() {
-        let ps = "    1     1     0 init\n   10    10  1000 ssh a  b\n   11    10  1000 x\n\
-                  \x20  12    12  1001 ssh\n bad\n";
+        let ps = "    1     1     0     0 init\n   10    10     1  1000 ssh a  b\n\
+                  \x20  11    10     1  1000 x\n   12    12     1  1001 ssh\n bad\n";
         assert_eq!(rows(ps, 1000), [row(10, 10, "ssh a  b"), row(11, 10, "x")]);
         // The real one has at least this test.
         assert!(list().is_some_and(|rows| rows.iter().any(|row| row.pid == std::process::id())));
@@ -306,6 +319,17 @@ mod tests {
         use Target::*;
         let found = folder().left_behind(&rows, &[10]);
         assert_eq!(found, [Group(20), Group(30), Group(40), One(51)]);
+    }
+
+    #[test]
+    fn what_this_process_has_started_is_not_left_behind() {
+        let own = Row {
+            parent: std::process::id(),
+            ..master(20, "aa")
+        };
+        let jump = format!("ssh -F {DIR}/ssh_config_login -W [b]:22 a");
+        let rows = [master(10, "aa"), own, row(21, 20, &jump)];
+        assert_eq!(folder().left_behind(&rows, &[]), [Target::Group(10)]);
     }
 
     #[test]
