@@ -2,7 +2,7 @@
 //! and tunnels go through its socket.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -37,6 +37,11 @@ const END_LIMIT: Duration = Duration::from_secs(2);
 
 /// For the system to clean up after a kill.
 const KILL_LIMIT: Duration = Duration::from_secs(1);
+
+/// A server can send a banner of any length, and a forward writes a line for every connection
+/// that its program refuses. Only the last part of the log is ever read.
+const LOG_READ: u64 = 64 * 1024;
+const LOG_LIMIT: u64 = 1024 * 1024;
 
 /// The user's config can set all of these; it must not push the master into the background,
 /// open its own tunnels, or hide why a login failed.
@@ -208,6 +213,7 @@ impl Master {
                 drop(process);
                 return Err(self.why());
             }
+            self.limit_log();
             // ssh makes it right after the login, already open for connections.
             if self.socket.exists() {
                 process.ready = true;
@@ -416,7 +422,17 @@ impl Master {
         if is_over {
             return Err(RunError::CannotRun(io::ErrorKind::NotConnected.into()));
         }
+        self.limit_log();
         run(command, input, limit)
+    }
+
+    /// Empties the log when it is too long. Both of its writers, `-E` and stderr, append, so
+    /// they go on at the new end. What they write at this very moment can be lost.
+    fn limit_log(&self) {
+        let is_long = fs::metadata(&self.log).is_ok_and(|log| log.len() > LOG_LIMIT);
+        if is_long && let Ok(log) = fs::OpenOptions::new().write(true).open(&self.log) {
+            let _ = log.set_len(0);
+        }
     }
 
     fn control_command(&self, arguments: &[&str]) -> Command {
@@ -458,11 +474,17 @@ impl Master {
         started.elapsed() / 2
     }
 
-    /// What ssh wrote. Only the end: a server can send a banner of any length.
+    /// The end of what ssh wrote.
     pub fn text(&self) -> String {
-        let text = fs::read(&self.log).unwrap_or_default();
-        let end = &text[text.len().saturating_sub(64 * 1024)..];
-        String::from_utf8_lossy(end).into_owned()
+        let read = || {
+            let mut log = fs::File::open(&self.log)?;
+            let start = log.metadata()?.len().saturating_sub(LOG_READ);
+            log.seek(SeekFrom::Start(start))?;
+            let mut text = Vec::new();
+            log.take(LOG_READ).read_to_end(&mut text)?;
+            io::Result::Ok(text)
+        };
+        String::from_utf8_lossy(&read().unwrap_or_default()).into_owned()
     }
 
     fn why(&self) -> Failure {
