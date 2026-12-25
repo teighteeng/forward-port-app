@@ -57,12 +57,12 @@ public struct HostList: Equatable, Sendable {
         } else if state.hosts.isEmpty {
             message = Message(
                 "No hosts yet",
-                "Forward Port reads your hosts from ~/.ssh/config and found none there.",
-                [Choice("Add Host…", .addHost)])
+                "Forward Port reads your hosts from ~/.ssh/config and found none there.")
         } else if visible.isEmpty {
+            // Until M4 brings the settings.
             message = Message(
-                "All hosts are hidden", "You can show them again in the settings.",
-                [Choice("Add Host…", .addHost)])
+                "All hosts are hidden",
+                "You will show them again in the settings, which this version does not have yet.")
         } else {
             message = Message(
                 "No host matches “\(filter)”",

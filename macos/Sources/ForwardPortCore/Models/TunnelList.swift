@@ -15,6 +15,7 @@ public struct TunnelList: Equatable, Sendable {
     }
 
     public static let title = "Tunnels"
+    public static let scopeLabel = "Show tunnels for"
     public static let filterHint = "Filter by port, program or host"
 
     /// The entries of the menu at the top.
@@ -43,13 +44,15 @@ public struct TunnelList: Equatable, Sendable {
                 state.host(tunnel.hostId)?.name,
             ])
         }
+        var returnKey = ReturnKey(isTaken: form != nil || !filter.isBlank)
         func section(_ title: String, _ tunnels: [Tunnel]) -> Section? {
             tunnels.isEmpty
                 ? nil
                 : Section(
                     title: "\(title) (\(tunnels.count))",
                     rows: tunnels.map {
-                        TunnelRow($0, in: state, accepted: accepted, form: form)
+                        TunnelRow(
+                            $0, in: state, accepted: accepted, form: form, returnKey: &returnKey)
                     })
         }
         sections = [

@@ -50,8 +50,10 @@ public enum Command: Equatable, Sendable {
     case acceptProgram(ProgramChange)
     /// Connect to the daemon again.
     case tryAgain
-    case addHost
+    case dismissNotice
     case openNetworkSettings
+    // No screen offers these three before their windows exist (M4).
+    case addHost
     /// Brings the window with the open question to the front.
     case showLogin(HostId)
     case showKeyChange(HostId)
@@ -62,14 +64,36 @@ public struct Choice: Equatable, Sendable {
     /// What VoiceOver reads when the title alone does not say enough.
     public let label: String
     public let command: Command
-    /// The one that Return presses.
-    public let isDefault: Bool
+    /// The one that Return presses. At most one on a screen, see `ReturnKey`.
+    public fileprivate(set) var isDefault: Bool
 
     init(_ title: String, label: String? = nil, _ command: Command, isDefault: Bool = false) {
         self.title = title
         self.label = label ?? title
         self.command = command
         self.isDefault = isDefault
+    }
+}
+
+/// With several default buttons in a window SwiftUI presses the first one, which may not be the
+/// one the user looks at. So only the first that asks for the key gets it.
+struct ReturnKey {
+    private var isTaken: Bool
+
+    /// Taken from the start while the user types in a field that has the key.
+    init(isTaken: Bool) { self.isTaken = isTaken }
+
+    mutating func take() -> Bool {
+        defer { isTaken = true }
+        return !isTaken
+    }
+
+    mutating func give(to choices: [Choice]) -> [Choice] {
+        choices.map { choice in
+            var choice = choice
+            if choice.isDefault { choice.isDefault = take() }
+            return choice
+        }
     }
 }
 
@@ -89,7 +113,7 @@ public struct Message: Equatable, Sendable {
     public let text: String
     /// What ssh or a server wrote. Shown as a quote, apart from our own words.
     public let sshText: [String]
-    public let choices: [Choice]
+    public internal(set) var choices: [Choice]
 
     init(_ title: String, _ text: String, sshText: [String] = [], _ choices: [Choice] = []) {
         self.title = title
@@ -118,6 +142,8 @@ func count(_ number: Int, _ one: String, _ many: String? = nil) -> String {
 }
 
 extension String {
+    var isBlank: Bool { trimmingCharacters(in: .whitespaces).isEmpty }
+
     /// For a filter field: an empty one matches everything.
     func matches(anyOf values: [String?]) -> Bool {
         let wanted = trimmingCharacters(in: .whitespaces)
