@@ -123,9 +123,11 @@ public struct HostDetail: Equatable, Sendable {
         fileprivate var typesNumbers: Bool { !serverPort.isBlank || !localPort.isBlank }
     }
 
-    /// `nil` when the host has left the list.
+    /// `nil` when the host has left the list. `hasLoginWindow` counts only while the host waits
+    /// for a login here.
     public init?(
-        _ hostId: HostId, in state: DaemonState, clientId: ClientId?, input: Input = Input()
+        _ hostId: HostId, in state: DaemonState, clientId: ClientId?, input: Input = Input(),
+        hasLoginWindow: Bool = true
     ) {
         guard let host = state.host(hostId) else { return nil }
         let all = state.tunnels(of: hostId)
@@ -137,7 +139,8 @@ public struct HostDetail: Equatable, Sendable {
         side = input.side
         scanAgain = .send(.scan(hostId))
 
-        let whole = Self.wholeMessage(host, all, clientId: clientId)
+        let whole = Self.wholeMessage(
+            host, all, clientId: clientId, hasLoginWindow: hasLoginWindow)
         let connection = whole == nil ? Self.connectionMessage(host, all) : nil
         let isServer = input.side == .server
         let scan = isServer ? host.scan : state.localScan
@@ -257,9 +260,12 @@ public struct HostDetail: Equatable, Sendable {
 
     /// About the host as a whole.
     private static func wholeMessage(
-        _ host: RemoteHost, _ tunnels: [Tunnel], clientId: ClientId?
+        _ host: RemoteHost, _ tunnels: [Tunnel], clientId: ClientId?, hasLoginWindow: Bool
     ) -> Message? {
         let name = host.name
+        let connecting = Message(
+            "Connecting to \(name)", "The ports show when the connection is ready.",
+            [Choice("Cancel", .send(.disconnect(host.id)))])
         func tryAgain(isDefault: Bool) -> Choice {
             Choice("Try Again", .send(.connect(host.id)), isDefault: isDefault)
         }
@@ -269,16 +275,14 @@ public struct HostDetail: Equatable, Sendable {
             return Message(
                 "Not connected", "Connect to see which ports are listening on \(name).",
                 [Choice("Connect", .send(.connect(host.id)), isDefault: true)])
-        case .connecting:
-            return Message(
-                "Connecting to \(name)", "The ports show when the connection is ready.",
-                [Choice("Cancel", .send(.disconnect(host.id)))])
+        case .connecting: return connecting
         case .loggingIn(let holder, let client):
             if holder == clientId {
-                // Until M4 brings the window, see `PopoverModel.handle`.
+                // The question comes right after the state, and its window can be closed.
+                guard hasLoginWindow else { return connecting }
                 return Message(
-                    "\(name) needs you to log in",
-                    "This version cannot ask you anything yet, so it cancels the login.")
+                    "\(name) is waiting for you", "It asks a question in a separate window.",
+                    [Choice("Show Window", .showLogin(host.id), isDefault: true)])
             }
             let closing = client == .tui ? "the terminal version" : "the other window"
             return Message(
@@ -290,9 +294,8 @@ public struct HostDetail: Equatable, Sendable {
         case .hostKeyChanged:
             return Message(
                 "The host key of \(name) changed",
-                // Until M4 brings the window with the details.
-                "Forward Port did not connect. This version cannot show what changed yet.",
-                [tryAgain(isDefault: false)])
+                "Forward Port did not connect. See what changed before you go on.",
+                [Choice("Show Details…", .showKeyChange(host.id), isDefault: true)])
         case .connected where host.scan == .noShell:
             return Message(
                 "\(name) has no shell",

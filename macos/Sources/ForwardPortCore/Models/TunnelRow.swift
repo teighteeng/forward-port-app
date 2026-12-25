@@ -30,8 +30,9 @@ extension Tunnel {
     /// newer daemon has a word for it that this app does not know.
     var isProblem: Bool { needsLook || mayBeOpenToAnyone }
 
-    /// Everything except a saved tunnel that nobody started.
-    var isActive: Bool { status != .notRunning || mayBeOpenToAnyone }
+    /// Everything except a saved tunnel that nobody started. An open port counts whatever the
+    /// status says.
+    var isActive: Bool { status != .notRunning || (whoCanConnect ?? .nobody) != .nobody }
 
     var isOpen: Bool { status == .open }
 

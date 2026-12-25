@@ -76,6 +76,11 @@ struct PopoverView: View {
                         Button(sample.title) { model.show(sample) }
                     }
                 }
+                Menu(SampleData.loginsTitle) {
+                    ForEach(model.sampleLogins) { sample in
+                        Button(sample.title) { model.show(sample) }
+                    }
+                }
             }
             if model.popover.sample != nil {
                 Button(SampleData.leaveTitle) { model.leaveSample() }

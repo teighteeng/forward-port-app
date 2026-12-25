@@ -1,0 +1,89 @@
+/// The host whose changed key the user looks at. Kept while it is tried again, when the state
+/// has no word of the change.
+struct ShownKeyChange: Equatable, Sendable {
+    let host: HostId
+    let name: String
+    let jumpHost: String?
+    let change: KeyChange
+    var isCopied = false
+    /// Tried again, and it is still the other key.
+    var wasTried = false
+
+    init?(_ host: RemoteHost) {
+        guard case .hostKeyChanged(let change) = host.connection else { return nil }
+        self.host = host.id
+        name = host.name
+        jumpHost = host.target?.jumpHost
+        self.change = change
+    }
+}
+
+/// What changed, and the way on. There is no button that accepts the new key.
+public struct KeyChangeWindow: Equatable, Sendable {
+    public let title: String
+    public let text: String
+    public let fingerprints: [Fact]
+    public let advice: String
+    public let command: Fact
+    /// After another try.
+    public let problem: String?
+    public let isTrying: Bool
+    public let choices: [Choice]
+
+    public static let trying = "Connecting…"
+
+    init(_ shown: ShownKeyChange, isTrying: Bool) {
+        let change = shown.change
+        title = "The host key of \(shown.name) changed"
+        text =
+            "Forward Port did not connect. The server may have been reinstalled, or someone may "
+            + "be intercepting the connection."
+            + (shown.jumpHost.map {
+                " The way there leads through \($0), so it can also be the key of that server."
+            } ?? "")
+        fingerprints = [
+            Fact("Saved fingerprint", change.savedFingerprint ?? "It cannot be read."),
+            Fact("\(change.keyType) fingerprint now", change.fingerprint),
+        ]
+        advice =
+            "Ask the person who runs the server. If the change is expected, remove the old key in "
+            + "Terminal, then try again:"
+        // As the daemon wrote it: it knows the name ssh saved the key under, and the quotes.
+        command = Fact("Command", change.removeCommand)
+        problem =
+            shown.wasTried && !isTrying ? "Tried again. The key is still not the saved one." : nil
+        self.isTrying = isTrying
+        choices =
+            [
+                Choice(
+                    shown.isCopied ? "Copied" : "Copy Command", label: "Copy Command",
+                    .copy(change.removeCommand))
+            ]
+            + (isTrying ? [] : [Choice("Try Again", .send(.connect(shown.host)))])
+            + [Choice("Close", .close(.keyChange), isDefault: true)]
+    }
+}
+
+extension PopoverModel {
+    public var keyChangeWindow: KeyChangeWindow? {
+        keyChange.map { KeyChangeWindow($0, isTrying: isPending(.connect($0.host))) }
+    }
+
+    mutating func showKeyChange(_ host: HostId) -> [Effect] {
+        guard let change = state?.host(host).flatMap(ShownKeyChange.init) else { return [] }
+        if keyChange?.host != host { keyChange = change }
+        return [.bringToFront(.keyChange)]
+    }
+
+    /// After every state and every reply.
+    mutating func updateKeyChange() {
+        guard let old = keyChange else { return }
+        if var new = state?.host(old.host).flatMap(ShownKeyChange.init) {
+            new.isCopied = old.isCopied && old.change == new.change
+            new.wasTried = old.wasTried
+            keyChange = new
+        } else if !isPending(.connect(old.host)) {
+            keyChange = nil
+        }
+    }
+}

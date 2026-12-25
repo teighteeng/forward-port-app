@@ -19,8 +19,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var checkMessage = MacCheck.waiting
 
     var onIconChange: () -> Void = {}
+    /// After everything that can open or close a window.
+    var onChange: () -> Void = {}
+    var bringToFront: (AppWindow) -> Void = { _ in }
 
     let samples: [SampleData.Sample]
+    let sampleLogins: [SampleData.Sample]
     private let sampleData: SampleData
     private var client: DaemonClient?
 
@@ -28,6 +32,7 @@ final class AppModel: ObservableObject {
         let resources = Bundle.main.resourceURL ?? Bundle.main.bundleURL
         sampleData = SampleData(folder: SampleData.folder(resources: resources))
         samples = sampleData.samples
+        sampleLogins = sampleData.logins
     }
 
     /// Tooltip, and what VoiceOver reads.
@@ -74,7 +79,18 @@ final class AppModel: ObservableObject {
         carryOut(popover.forwardByNumber())
     }
 
+    /// `typed` comes from the window's own field and is kept nowhere.
+    func answer(_ login: Int, _ typed: Secret) {
+        carryOut(popover.answer(login, typed))
+    }
+
+    func close(_ window: AppWindow) {
+        carryOut(popover.close(window))
+    }
+
     private func carryOut(_ effects: [PopoverModel.Effect]) {
+        // First, so that a window is there when an effect brings it to the front.
+        onChange()
         for effect in effects {
             switch effect {
             case .send(let action):
@@ -93,8 +109,17 @@ final class AppModel: ObservableObject {
                 if let url = URL(string: "x-apple.systempreferences:\(page)") {
                     NSWorkspace.shared.open(url)
                 }
-            case .addHost, .showLogin, .showKeyChange:
-                break  // Their windows come later (M4). Until then no screen offers them.
+            case .bringToFront(let window):
+                bringToFront(window)
+            case .startQuitTimer(let attempt):
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(PopoverModel.quitSeconds))
+                    self?.popover.quitTimeIsUp(attempt)
+                }
+            case .quit:
+                NSApplication.shared.terminate(nil)
+            case .addHost:
+                break  // Its window comes later (M4b). Until then no screen offers it.
             }
         }
     }
@@ -105,11 +130,13 @@ final class AppModel: ObservableObject {
         guard let state = sampleData.state(of: sample) else { return }
         client?.close()
         client = nil
-        popover.show(state, sample: sample.title)
+        popover.show(state, sample: sample.title, prompt: sampleData.prompt(of: sample))
+        onChange()
     }
 
     func leaveSample() {
         popover.leaveSample()
+        onChange()
         connect()
     }
 
@@ -119,8 +146,9 @@ final class AppModel: ObservableObject {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
     }
 
+    /// The user's own Quit, which may ask first.
     func quit() {
-        NSApplication.shared.terminate(nil)
+        carryOut(popover.quit())
     }
 
     func runMacCheck() {

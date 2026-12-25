@@ -293,9 +293,9 @@ final class ScreenTests: XCTestCase {
         let byNumber = closed.changing("h1") { $0.scan = .noTool }
         XCTAssertEqual(defaults(try host("h1", byNumber)), ["Keep Closed"])
         XCTAssertEqual(defaults(try host("h1", byNumber) { $0.serverPort = "5" }), ["Forward"])
-        // Going on after a changed host key is never one key away.
+        // Going on after a changed host key is never one key away: this only opens a window.
         let changed = try Fixtures.state("state-host-key-changed")
-        XCTAssertEqual(defaults(try host("h1", changed)), [])
+        XCTAssertEqual(defaults(try host("h1", changed)), ["Show Details…"])
         for (reason, expected) in [
             (ConnectFailure.hostKeyChanged, []), (.unreachable, ["Try Again"]),
         ] {
@@ -307,7 +307,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(defaults(try host("h5", alone)), ["Forward"])
     }
 
-    /// Their windows come with M4, which takes this test away.
+    /// Its window comes with M4b, which takes this test away.
     func testNoButtonForAWindowThatDoesNotExistYet() throws {
         for (name, state) in try Fixtures.states() {
             var hidden = state
@@ -322,10 +322,7 @@ final class ScreenTests: XCTestCase {
                 }
             }
             for choice in choices {
-                switch choice.command {
-                case .addHost, .showLogin, .showKeyChange: XCTFail("\(name): \(choice.title)")
-                default: break
-                }
+                XCTAssertNotEqual(choice.command, .addHost, "\(name): \(choice.title)")
             }
         }
     }
@@ -587,12 +584,15 @@ final class ScreenTests: XCTestCase {
             ("state-dropped", "h1", "The connection dropped", ["Reconnect"]),
             ("state-reconnecting", "h1", "Waiting for the connection", []),
             ("state-connecting", "h5", "Connecting to cedar-build", ["Cancel"]),
-            ("state-login-in-menu-bar", "h1", "atlas-staging needs you to log in", []),
+            (
+                "state-login-in-menu-bar", "h1", "atlas-staging is waiting for you",
+                ["Show Window"]
+            ),
             ("state-login-in-terminal", "h1", "Logging in from the terminal", []),
             ("state-unreachable", "h9", "Cannot reach old-wiki", ["Hide Host", "Try Again"]),
             (
                 "state-host-key-changed", "h1", "The host key of atlas-staging changed",
-                ["Try Again"]
+                ["Show Details…"]
             ),
             ("state-scanning", "h1", "Scanning ports", []),
             ("state-no-server-ports", "h5", "No ports found", []),

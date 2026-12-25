@@ -86,6 +86,39 @@ enum Drawing {
             + (message.choices.isEmpty ? [] : [choices(message.choices)])
     }
 
+    static func text(_ window: LoginWindow) -> [String] {
+        var lines = [window.title, window.text]
+        for line in window.quote?.lines ?? [] { lines.append("> \(line)") }
+        if let fact = window.fingerprint { lines.append("\(fact.label): \(fact.value)") }
+        if let field = window.field { lines.append("\(field): ____") }
+        if let problem = window.problem { lines.append("(!) \(problem)") }
+        if let warning = window.warning { lines.append("(!) \(warning)") }
+        if let note = window.note { lines.append(note) }
+        var buttons = choices(window.choices)
+        if let send = window.send { buttons += " [<\(send)>]" }
+        lines.append(buttons)
+        return lines
+    }
+
+    static func text(_ window: KeyChangeWindow) -> [String] {
+        var lines = [window.title, window.text]
+        for fact in window.fingerprints { lines.append("\(fact.label): \(fact.value)") }
+        lines.append("\(window.command.label): \(window.command.value)")
+        lines.append(window.advice)
+        if let problem = window.problem { lines.append("(!) \(problem)") }
+        lines.append(choices(window.choices))
+        return lines
+    }
+
+    static func text(_ window: QuitWindow) -> [String] {
+        var lines = [window.title]
+        for warning in window.warnings { lines.append("(!) \(warning)") }
+        lines.append(window.text)
+        for line in window.sshText { lines.append("> \(line)") }
+        lines.append(choices(window.choices))
+        return lines
+    }
+
     static func text(_ line: StatusLine) -> String {
         let sign =
             switch line.sign {

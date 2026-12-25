@@ -348,29 +348,6 @@ final class PopoverModelTests: XCTestCase {
         XCTAssertNil(model.notice)
     }
 
-    func testAPromptStaysUntilItsActionEnds() throws {
-        var model = PopoverModel()
-        var questions: [[PromptId]] = []
-        for step in try Fixtures.steps("flow-login-wrong-password")
-        where step.from == "daemon" && step.to == "tui" {
-            switch try step.daemonMessage() {
-            case .welcome(let welcome): _ = model.handle(.link(.connected(welcome.clientId)))
-            case .state(let state): _ = model.handle(.state(state))
-            case .reply(let id, let outcome): _ = model.handle(.reply(id, outcome))
-            case .prompt(let prompt):
-                XCTAssertEqual(model.handle(.prompt(prompt)), [.answer(prompt.id, .cancel)])
-                XCTAssertTrue(model.notice?.text.contains("cannot ask you anything yet") == true)
-                questions.append(model.prompts.values.map(\.id))
-            case .closing: XCTFail("closing")
-            }
-        }
-        XCTAssertEqual(questions, [["p1"], ["p2"]], "the second takes the place of the first")
-        XCTAssertEqual(model.prompts, [:])
-        XCTAssertNotNil(model.notice, "stays after the reply")
-        _ = model.perform(.dismissNotice)
-        XCTAssertNil(model.notice)
-    }
-
     // MARK: icon
 
     func testTheIconOfEveryState() throws {
