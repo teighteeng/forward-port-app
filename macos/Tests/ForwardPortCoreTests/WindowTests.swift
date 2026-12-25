@@ -829,7 +829,7 @@ final class WindowTests: XCTestCase {
             data.windows.map(\.title),
             [
                 "Code", "Jump host password", "Key passphrase", "New host key", "Password again",
-                "Server imitates", "Login failed", "Settings", "Settings need approval",
+                "Proxy command", "Server imitates", "Login failed", "Settings", "Settings need approval",
                 "Add host", "Add host name taken",
             ])
         let inMenuBar = try XCTUnwrap(data.samples.first { $0.title == "Login in menu bar" })
