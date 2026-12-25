@@ -6,7 +6,8 @@ use super::ids::{ActionId, HostId, PromptId};
 use super::secret::Secret;
 use super::text::{ForeignText, Label};
 
-/// Goes only to the client whose action started the login.
+/// Goes only to the client whose action started the login. A new one for the same action
+/// replaces the one before it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Prompt {
     pub id: PromptId,

@@ -105,7 +105,8 @@ pub enum Action {
     CheckConnections {
         cause: CheckCause,
     },
-    /// The client's own values, for when the login shell gives none that work.
+    /// The client's own values, for when the login shell gives none that work. Every client
+    /// sends it once, right after `accepted`.
     ReportEnvironment {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,

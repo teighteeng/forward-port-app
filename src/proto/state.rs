@@ -14,7 +14,8 @@ use super::text::{ForeignText, Label};
 pub struct State {
     /// In the order of the SSH config, then the added ones. Hidden hosts are included.
     pub hosts: Vec<Host>,
-    /// Of all hosts, running or saved, in the order they were made.
+    /// Of all hosts, running or saved, in the order they were made. The host of each one is in
+    /// `hosts`: a host that leaves the SSH config stays there while it has a tunnel.
     pub tunnels: Vec<Tunnel>,
     /// The programs listening on this machine, without the ports of our own forwards.
     pub local_scan: Scan,
@@ -166,13 +167,15 @@ pub enum ConnectFailure {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Scan {
-    /// No connection, or no client shows the host.
+    /// No connection, or no reason to scan: no client shows the host and it has no running
+    /// tunnel.
     NotScanned,
     /// The first one is running. A later one keeps the `done` before it.
     Scanning,
     Done {
         scanned_at: u64,
-        /// By port number.
+        /// By port number, then by address as text. A port is there twice when two programs
+        /// have it on different addresses.
         ports: Vec<ListeningPort>,
         /// How many more there were that did not fit in [`Scan::MAX_BYTES`].
         ports_left_out: u32,
@@ -194,7 +197,8 @@ impl Scan {
     /// Sorted, and cut to [`Scan::MAX_BYTES`], so that a server with very many ports or very
     /// long names cannot make the state too long to send.
     pub fn done(scanned_at: u64, mut ports: Vec<ListeningPort>) -> Self {
-        ports.sort_by_key(|port| port.port);
+        ports.iter_mut().for_each(|port| port.addresses.sort());
+        ports.sort_by(|a, b| (a.port, &a.addresses).cmp(&(b.port, &b.addresses)));
         let mut bytes = 0;
         let fitting = ports.iter().take_while(|port| {
             bytes += serde_json::to_vec(port).map_or(usize::MAX / 2, |json| json.len() + 1);
@@ -272,11 +276,13 @@ pub enum Direction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WhoCanConnect {
-    /// The port is not open on the server.
+    /// Nobody can reach the program on this machine through it. After a drop, the server may
+    /// still hold the port for a while.
     Nobody,
     /// Confirmed: only programs on the server itself.
     ServerOnly,
-    /// The port is open and no scan has told for whom. Treat it as open to anyone.
+    /// The port is open and no scan has told for whom. Treat it as open to anyone. Right
+    /// after opening, together with `checking`, the first scan is still running.
     NotConfirmed,
     /// Also every value this build does not know: never show less than the worst case.
     #[serde(other)]
@@ -297,7 +303,9 @@ pub enum TunnelStatus {
     /// Asked for, and waiting for the connection or for ssh.
     Opening,
     /// Finding out who could connect, before it opens and once more right after. "Nothing
-    /// is open yet" is true only while `who_can_connect` is `nobody`.
+    /// is open yet" is true only while `who_can_connect` is `nobody`. When the check after
+    /// opening gets no answer for about 10 seconds, a tunnel that was asked for as
+    /// `server_only` becomes `closed` with `cannot_tell`.
     Checking,
     Open,
     Reconnecting,
@@ -371,6 +379,8 @@ pub enum Refusal {
     ServerPortNeedsRoot,
     /// The server said no without a reason. Probably remote forwarding is turned off.
     ServerSaidNo,
+    /// ssh failed for a reason this build does not know. Only its own text says more.
+    Other,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -440,6 +450,34 @@ mod tests {
                 value
             );
         }
+    }
+
+    #[test]
+    fn the_same_port_is_sorted_by_address() {
+        let port = |port, addresses: &[&str]| ListeningPort {
+            port,
+            addresses: addresses.iter().map(|a| Label::new(a)).collect(),
+            program: None,
+            usually: None,
+            system: false,
+        };
+        let scan = Scan::done(
+            0,
+            vec![
+                port(80, &["::1"]),
+                port(80, &["192.0.2.1", "127.0.0.1"]),
+                port(22, &["::"]),
+            ],
+        );
+        let Scan::Done { ports, .. } = scan else {
+            panic!("not done");
+        };
+        let expected = [
+            port(22, &["::"]),
+            port(80, &["127.0.0.1", "192.0.2.1"]),
+            port(80, &["::1"]),
+        ];
+        assert_eq!(ports, expected);
     }
 
     #[test]

@@ -3,15 +3,18 @@
 //!
 //! One JSON object per line over a private Unix socket (see [`frame`]):
 //!
-//! 1. The client sends `hello`, the daemon answers `welcome`.
+//! 1. The client sends `hello`, the daemon answers `welcome`. Right after `accepted`, every
+//!    client sends the action `report_environment`, once.
 //! 2. The daemon sends the full `state`, then again after every change. No partial updates.
 //! 3. The client sends `action`s, each with an id of its own choice, and gets exactly one
 //!    `reply` to each when the action has ended. A reply comes after the `state` that shows
 //!    its result.
-//! 4. While an action logs in, the daemon can send `prompt`s to that client only. The reply
-//!    to the action also closes a prompt that is still open, and an answer to a closed
-//!    prompt is ignored.
-//! 5. The daemon says `closing` before it ends a connection itself.
+//! 4. While an action logs in, the daemon can send `prompt`s to that client only. One action
+//!    has at most one open prompt: a new one replaces the old one. The reply to the action
+//!    also closes a prompt that is still open, and an answer to a closed prompt is ignored.
+//! 5. The daemon says `closing` before it ends a connection itself. After the reason
+//!    `handover` a client tries to connect again for about 10 seconds and never starts a
+//!    daemon itself: only the client that got `handing_over` starts one.
 //!
 //! The askpass helper sends `askpass` instead of `hello` and gets one answer (see [`askpass`]).
 //!
@@ -25,6 +28,18 @@
 //! - The daemon sends codes and values, never sentences. Text that ssh or a server wrote is
 //!   always in `ssh_text` or `server_text`.
 //!
+//! # What always holds
+//!
+//! - **Every tunnel's host is in `hosts`.** A host that leaves the SSH config stays in the
+//!   list while it has a tunnel.
+//! - **A `HostId` and a `TunnelId` stay the same** when the daemon restarts.
+//! - **`nobody` means that nobody can reach the program on this machine.** It says nothing
+//!   about the server's port: after a drop, the server may hold it for a while.
+//! - **A host with a running tunnel is scanned** even when no client shows it.
+//! - **An expose that has just opened is `checking` with `not_confirmed`:** the port is open
+//!   and its first scan is running. When no scan can tell within about 10 seconds, the daemon
+//!   closes a port that was asked for as `server_only`, with the reason `cannot_tell`.
+//!
 //! # Rules for change
 //!
 //! - **A new optional field is fine.** Every reader ignores fields it does not know. In Rust
@@ -32,8 +47,9 @@
 //! - **Everything else raises [`PROTOCOL`]:** a new variant or code, a field that is new and
 //!   required, renamed, removed, or has a new meaning.
 //! - **An unknown "who can connect" counts as open to anyone**, should a client ever meet one.
-//! - **`hello`, `welcome` and the askpass messages never change**, not even with a new number:
-//!   builds of different ages read them. Tests hold their exact text.
+//! - **The fields of `hello` and `welcome` never change**, not even with a new number: builds
+//!   of different ages read them. Only a new optional field is fine. Tests hold their text.
+//! - **The askpass messages never change at all**, not even by an optional field.
 
 pub mod action;
 pub mod askpass;
@@ -84,7 +100,8 @@ pub enum DaemonMessage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClosingReason {
-    /// A newer build takes over: connect again in a moment.
+    /// A newer build takes over: connect again for about 10 seconds, and do not start a
+    /// daemon. The client that got `handing_over` does that.
     Handover,
     /// The daemon ends.
     Stopping,

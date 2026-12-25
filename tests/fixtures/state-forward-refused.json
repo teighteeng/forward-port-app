@@ -1,0 +1,496 @@
+{
+  "type": "state",
+  "hosts": [
+    {
+      "id": "h1",
+      "name": "atlas-staging",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "deploy",
+        "address": "192.0.2.17",
+        "port": 22
+      },
+      "reach": "reachable",
+      "connection": {
+        "type": "connected",
+        "response_ms": 24
+      },
+      "scan": {
+        "type": "done",
+        "scanned_at": 1798199992,
+        "ports": [
+          {
+            "port": 22,
+            "addresses": [
+              "0.0.0.0"
+            ],
+            "program": "sshd",
+            "system": false
+          },
+          {
+            "port": 80,
+            "addresses": [
+              "0.0.0.0"
+            ],
+            "program": "nginx",
+            "system": false
+          },
+          {
+            "port": 443,
+            "addresses": [
+              "0.0.0.0"
+            ],
+            "program": "nginx",
+            "system": false
+          },
+          {
+            "port": 3100,
+            "addresses": [
+              "127.0.0.1"
+            ],
+            "program": "grafana",
+            "system": false
+          },
+          {
+            "port": 4317,
+            "addresses": [
+              "127.0.0.1"
+            ],
+            "program": "otelcol",
+            "system": false
+          },
+          {
+            "port": 5432,
+            "addresses": [
+              "127.0.0.1"
+            ],
+            "program": "postgres",
+            "system": false
+          },
+          {
+            "port": 5672,
+            "addresses": [
+              "0.0.0.0"
+            ],
+            "program": "beam.smp",
+            "system": false
+          },
+          {
+            "port": 6379,
+            "addresses": [
+              "127.0.0.1"
+            ],
+            "program": "redis-server",
+            "system": false
+          },
+          {
+            "port": 8080,
+            "addresses": [
+              "0.0.0.0"
+            ],
+            "program": "java",
+            "system": false
+          },
+          {
+            "port": 8443,
+            "addresses": [
+              "0.0.0.0"
+            ],
+            "program": "caddy",
+            "system": false
+          },
+          {
+            "port": 9090,
+            "addresses": [
+              "127.0.0.1"
+            ],
+            "program": "prometheus",
+            "system": false
+          },
+          {
+            "port": 9100,
+            "addresses": [
+              "0.0.0.0"
+            ],
+            "program": "node_exporter",
+            "system": false
+          },
+          {
+            "port": 9200,
+            "addresses": [
+              "127.0.0.1"
+            ],
+            "program": "java",
+            "system": false
+          },
+          {
+            "port": 15672,
+            "addresses": [
+              "0.0.0.0"
+            ],
+            "program": "beam.smp",
+            "system": false
+          }
+        ],
+        "ports_left_out": 0
+      }
+    },
+    {
+      "id": "h2",
+      "name": "pine-metrics",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "ops",
+        "address": "192.0.2.40",
+        "port": 22
+      },
+      "reach": "reachable",
+      "connection": {
+        "type": "connected",
+        "response_ms": 31
+      },
+      "scan": {
+        "type": "done",
+        "scanned_at": 1798199992,
+        "ports": [
+          {
+            "port": 22,
+            "addresses": [
+              "0.0.0.0"
+            ],
+            "program": "sshd",
+            "system": false
+          },
+          {
+            "port": 5432,
+            "addresses": [
+              "127.0.0.1"
+            ],
+            "program": "postgres",
+            "system": false
+          },
+          {
+            "port": 9090,
+            "addresses": [
+              "127.0.0.1"
+            ],
+            "program": "prometheus",
+            "system": false
+          },
+          {
+            "port": 9093,
+            "addresses": [
+              "127.0.0.1"
+            ],
+            "program": "alertmanager",
+            "system": false
+          }
+        ],
+        "ports_left_out": 0
+      }
+    },
+    {
+      "id": "h3",
+      "name": "birch-web-1",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "deploy",
+        "address": "198.51.100.11",
+        "port": 22
+      },
+      "reach": "reachable",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    },
+    {
+      "id": "h4",
+      "name": "birch-web-2",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "deploy",
+        "address": "198.51.100.12",
+        "port": 22
+      },
+      "reach": "reachable",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    },
+    {
+      "id": "h5",
+      "name": "cedar-build",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "ci",
+        "address": "build.example.net",
+        "port": 22
+      },
+      "reach": "reachable",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    },
+    {
+      "id": "h6",
+      "name": "edge-gate",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "jump",
+        "address": "203.0.113.5",
+        "port": 22
+      },
+      "reach": "reachable",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    },
+    {
+      "id": "h7",
+      "name": "maple-db",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "admin",
+        "address": "maple-db",
+        "port": 22,
+        "jump_host": "edge-gate"
+      },
+      "reach": "not_checked",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    },
+    {
+      "id": "h8",
+      "name": "maple-cache",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "admin",
+        "address": "maple-cache",
+        "port": 22,
+        "jump_host": "edge-gate"
+      },
+      "reach": "not_checked",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    },
+    {
+      "id": "h9",
+      "name": "old-wiki",
+      "source": "ssh_config",
+      "hidden": false,
+      "target": {
+        "user": "root",
+        "address": "198.51.100.80",
+        "port": 22
+      },
+      "reach": "unreachable",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    },
+    {
+      "id": "h10",
+      "name": "code-forge",
+      "source": "ssh_config",
+      "hidden": true,
+      "target": {
+        "user": "git",
+        "address": "git.example.net",
+        "port": 22
+      },
+      "reach": "reachable",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    },
+    {
+      "id": "h11",
+      "name": "old-forge",
+      "source": "ssh_config",
+      "hidden": true,
+      "reach": "not_checked",
+      "connection": {
+        "type": "not_connected"
+      },
+      "scan": {
+        "type": "not_scanned"
+      }
+    }
+  ],
+  "tunnels": [
+    {
+      "id": "t2",
+      "host_id": "h1",
+      "direction": {
+        "type": "forward"
+      },
+      "local_port": 6379,
+      "server_port": 6379,
+      "status": {
+        "type": "refused",
+        "reason": {
+          "type": "other"
+        },
+        "ssh_text": [
+          "mux_client_request_session: read from master failed: Broken pipe"
+        ]
+      },
+      "answering": "not_checked",
+      "program": "redis-server",
+      "saved": false,
+      "auto_reconnect": true,
+      "start_at_login": false,
+      "needs_look": true
+    },
+    {
+      "id": "t4",
+      "host_id": "h2",
+      "direction": {
+        "type": "forward"
+      },
+      "local_port": 9090,
+      "server_port": 9090,
+      "status": {
+        "type": "open"
+      },
+      "answering": "yes",
+      "program": "prometheus",
+      "saved": true,
+      "auto_reconnect": true,
+      "start_at_login": false,
+      "needs_look": false
+    },
+    {
+      "id": "t5",
+      "host_id": "h3",
+      "direction": {
+        "type": "forward"
+      },
+      "local_port": 8443,
+      "server_port": 443,
+      "status": {
+        "type": "not_running"
+      },
+      "answering": "not_checked",
+      "program": "nginx",
+      "saved": true,
+      "auto_reconnect": true,
+      "start_at_login": true,
+      "needs_look": false
+    },
+    {
+      "id": "t6",
+      "host_id": "h5",
+      "direction": {
+        "type": "expose",
+        "asked_for": "server_only",
+        "who_can_connect": "nobody"
+      },
+      "local_port": 8025,
+      "server_port": 8025,
+      "status": {
+        "type": "not_running"
+      },
+      "answering": "not_checked",
+      "program": "mailpit",
+      "saved": true,
+      "auto_reconnect": false,
+      "start_at_login": false,
+      "needs_look": false
+    }
+  ],
+  "local_scan": {
+    "type": "done",
+    "scanned_at": 1798199992,
+    "ports": [
+      {
+        "port": 3000,
+        "addresses": [
+          "127.0.0.1"
+        ],
+        "program": "node",
+        "system": false
+      },
+      {
+        "port": 4000,
+        "addresses": [
+          "127.0.0.1"
+        ],
+        "program": "python3",
+        "system": false
+      },
+      {
+        "port": 7000,
+        "addresses": [
+          "0.0.0.0"
+        ],
+        "program": "ControlCenter",
+        "system": true
+      },
+      {
+        "port": 8025,
+        "addresses": [
+          "127.0.0.1"
+        ],
+        "program": "mailpit",
+        "system": false
+      },
+      {
+        "port": 8080,
+        "addresses": [
+          "0.0.0.0"
+        ],
+        "program": "java",
+        "system": false
+      },
+      {
+        "port": 49152,
+        "addresses": [
+          "0.0.0.0"
+        ],
+        "program": "rapportd",
+        "system": true
+      }
+    ],
+    "ports_left_out": 0
+  },
+  "settings": {
+    "scan_every_seconds": 10,
+    "auto_reconnect": true
+  },
+  "warnings": []
+}

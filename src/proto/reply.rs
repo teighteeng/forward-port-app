@@ -65,6 +65,11 @@ pub enum Error {
         field: Field,
         problem: ValueProblem,
     },
+    /// The state folder cannot be written, so nothing was done: what the daemon opens or
+    /// saves has to be on disk first.
+    CannotSave,
+    /// Only `ssh_text` says more, if there is any.
+    Other,
 }
 
 /// Named like the field of the action.

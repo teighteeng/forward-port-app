@@ -27,6 +27,20 @@
     },
     {
       "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a0",
+        "action": {
+          "type": "report_environment",
+          "path": "/usr/local/bin:/usr/bin:/bin",
+          "ssh_auth_sock": "/tmp/made-up-agent.sock"
+        }
+      }
+    },
+    {
+      "type": "message",
       "from": "daemon",
       "to": "menu_bar",
       "message": {
@@ -76,6 +90,18 @@
     },
     {
       "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a0",
+        "outcome": {
+          "type": "done"
+        }
+      }
+    },
+    {
+      "type": "message",
       "from": "tui",
       "to": "daemon",
       "message": {
@@ -96,6 +122,20 @@
         "build": 1798100000,
         "client_id": "c2",
         "verdict": "accepted"
+      }
+    },
+    {
+      "type": "message",
+      "from": "tui",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a0",
+        "action": {
+          "type": "report_environment",
+          "path": "/usr/local/bin:/usr/bin:/bin",
+          "ssh_auth_sock": "/tmp/made-up-agent.sock"
+        }
       }
     },
     {
@@ -145,6 +185,18 @@
           "auto_reconnect": true
         },
         "warnings": []
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "tui",
+      "message": {
+        "type": "reply",
+        "id": "a0",
+        "outcome": {
+          "type": "done"
+        }
       }
     },
     {

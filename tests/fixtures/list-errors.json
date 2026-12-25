@@ -240,6 +240,61 @@
         "outcome": {
           "type": "failed",
           "error": {
+            "type": "refused",
+            "reason": {
+              "type": "other"
+            },
+            "tunnel_id": "t2"
+          },
+          "ssh_text": [
+            "mux_client_request_session: read from master failed: Broken pipe"
+          ]
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a15",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "cannot_save"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a16",
+        "outcome": {
+          "type": "failed",
+          "error": {
+            "type": "other"
+          },
+          "ssh_text": [
+            "Control socket connect(/run/made-up): Connection refused"
+          ]
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "daemon",
+      "to": "menu_bar",
+      "message": {
+        "type": "reply",
+        "id": "a17",
+        "outcome": {
+          "type": "failed",
+          "error": {
             "type": "invalid_value",
             "field": "name",
             "problem": "taken"
@@ -253,7 +308,7 @@
       "to": "menu_bar",
       "message": {
         "type": "reply",
-        "id": "a15",
+        "id": "a18",
         "outcome": {
           "type": "failed",
           "error": {
@@ -270,7 +325,7 @@
       "to": "menu_bar",
       "message": {
         "type": "reply",
-        "id": "a16",
+        "id": "a19",
         "outcome": {
           "type": "failed",
           "error": {
@@ -287,7 +342,7 @@
       "to": "menu_bar",
       "message": {
         "type": "reply",
-        "id": "a17",
+        "id": "a20",
         "outcome": {
           "type": "failed",
           "error": {
@@ -304,7 +359,7 @@
       "to": "menu_bar",
       "message": {
         "type": "reply",
-        "id": "a18",
+        "id": "a21",
         "outcome": {
           "type": "failed",
           "error": {
@@ -321,7 +376,7 @@
       "to": "menu_bar",
       "message": {
         "type": "reply",
-        "id": "a19",
+        "id": "a22",
         "outcome": {
           "type": "failed",
           "error": {
@@ -338,7 +393,7 @@
       "to": "menu_bar",
       "message": {
         "type": "reply",
-        "id": "a20",
+        "id": "a23",
         "outcome": {
           "type": "failed",
           "error": {

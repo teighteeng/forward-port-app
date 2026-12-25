@@ -354,6 +354,31 @@ fn one_host() -> Vec<Fixture> {
                 };
             }),
         ),
+        not_drawn(
+            "state-same-port-twice",
+            "two programs have the same port on different addresses",
+            changed(|state| {
+                let ports = vec![
+                    port(8080, "node", "192.0.2.40"),
+                    port(8080, "java", "127.0.0.1"),
+                    port(22, "sshd", "0.0.0.0"),
+                ];
+                state.host(PINE).scan = Scan::done(NOW - 8, ports);
+                state.local_scan = Scan::done(
+                    NOW - 8,
+                    vec![port(5173, "node", "::1"), port(5173, "vite", "127.0.0.1")],
+                );
+            }),
+        ),
+        not_drawn(
+            "state-forward-refused",
+            "ssh failed for a reason that only its own text tells",
+            atlas_with(vec![refused(
+                forward("t2", ATLAS, 6379, 6379, "redis-server"),
+                Refusal::Other,
+                "mux_client_request_session: read from master failed: Broken pipe",
+            )]),
+        ),
         screen(
             "state-no-server-ports",
             &["No ports on the server"],

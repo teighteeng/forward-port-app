@@ -41,6 +41,8 @@ has no twin.
 | `state-host-key-changed-port` | Host key changed, host on port 2222 |
 | `state-scanning` | Scanning |
 | `state-scan-failed` | Not drawn: the scan tool is there but fails |
+| `state-same-port-twice` | Not drawn: two programs have the same port on different addresses |
+| `state-forward-refused` | Not drawn: ssh failed for a reason that only its own text tells |
 | `state-no-server-ports` | No ports on the server |
 | `state-unknown-programs` | Programs the login cannot see |
 | `state-no-shell` | Host with no shell |

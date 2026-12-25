@@ -57,6 +57,18 @@ impl Talk {
         self.0.push(Step::Disconnect { from, to });
     }
 
+    /// What every accepted client starts with. The state can also come before its action.
+    fn join(&mut self, party: Party, client_id: &str, state: &State) {
+        self.greet(party, BUILD, client_id, Verdict::Accepted);
+        let environment = Action::ReportEnvironment {
+            path: Some("/usr/local/bin:/usr/bin:/bin".into()),
+            ssh_auth_sock: Some("/tmp/made-up-agent.sock".into()),
+        };
+        self.client(party, action("a0", environment));
+        self.state(&[party], state);
+        self.daemon(party, done("a0", None));
+    }
+
     /// `hello` and its `welcome`.
     fn greet(&mut self, party: Party, build: u64, client_id: &str, verdict: Verdict) {
         let client = match party {
@@ -196,8 +208,7 @@ fn expose_asks_first() -> Fixture {
         talk.state(&[Tui], &state);
     };
 
-    talk.greet(Tui, BUILD, "c1", Verdict::Accepted);
-    show(&mut talk, vec![]);
+    talk.join(Tui, "c1", &small_connected());
     talk.client(Tui, action("a1", expose_to(OpenTo::ServerOnly)));
     let checking = shut(python("t1", WhoCanConnect::Nobody), TunnelStatus::Checking);
     show(&mut talk, vec![checking]);
@@ -237,8 +248,7 @@ fn wrong_password() -> Fixture {
         client: ClientKind::Tui,
     });
 
-    talk.greet(Tui, BUILD, "c1", Verdict::Accepted);
-    talk.state(&[Tui], &small());
+    talk.join(Tui, "c1", &small());
     talk.client(Tui, connect("a1"));
     talk.state(&[Tui], &small_with(Connection::Connecting));
     talk.ask(question);
@@ -294,8 +304,7 @@ fn new_host_key_cancelled() -> Fixture {
         talk.client(Tui, ClientMessage::Answer { prompt_id, answer });
     };
 
-    talk.greet(Tui, BUILD, "c1", Verdict::Accepted);
-    talk.state(&[Tui], &small());
+    talk.join(Tui, "c1", &small());
     ask(&mut talk, "p1", "a1");
     answer(&mut talk, "p1", Answer::Cancel);
     talk.helper(AskpassReply::AskpassCancel);
@@ -320,10 +329,8 @@ fn login_elsewhere() -> Fixture {
     let mut talk = Talk::default();
     let both = [MenuBar, Tui];
 
-    talk.greet(MenuBar, BUILD, "c1", Verdict::Accepted);
-    talk.state(&[MenuBar], &small());
-    talk.greet(Tui, BUILD, "c2", Verdict::Accepted);
-    talk.state(&[Tui], &small());
+    talk.join(MenuBar, "c1", &small());
+    talk.join(Tui, "c2", &small());
     talk.client(MenuBar, connect("a1"));
     talk.state(&both, &small_with(Connection::Connecting));
     talk.ask("Enter passphrase for key '/home/deploy/.ssh/id_ed25519': ");
@@ -375,8 +382,7 @@ fn update_needed() -> Fixture {
 /// A newer terminal build arrives while the menu bar app has a login open.
 fn handover() -> Fixture {
     let mut talk = Talk::default();
-    talk.greet(MenuBar, BUILD, "c1", Verdict::Accepted);
-    talk.state(&[MenuBar], &small());
+    talk.join(MenuBar, "c1", &small());
     talk.client(MenuBar, connect("a1"));
     talk.state(&[MenuBar], &small_with(Connection::Connecting));
     talk.ask("Enter passphrase for key '/home/deploy/.ssh/id_ed25519': ");

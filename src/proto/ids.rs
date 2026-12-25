@@ -24,7 +24,7 @@ ids! {
     ActionId
     /// One question of one login.
     PromptId
-    /// The same for as long as the host is in the list.
+    /// The same for as long as the host is in the list, also after a restart of the daemon.
     HostId
     /// The same for the whole life of a tunnel: through reconnects, a new port, a saved
     /// tunnel that stops and starts, and a restart of the daemon.

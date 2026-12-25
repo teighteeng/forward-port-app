@@ -1,5 +1,6 @@
-//! The first message in each direction. **Frozen:** a client and a daemon of different ages
-//! read these, so no field may ever be added, renamed or removed.
+//! The first message in each direction. A client and a daemon of different ages read these,
+//! so **no field here may ever be renamed, removed or get a new meaning**, not even with a new
+//! protocol number. A new optional field is fine.
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +13,8 @@ pub struct Hello {
     pub build: u64,
     pub client: ClientKind,
     /// If this build is newer, the daemon should end so that the client can start its own.
-    /// The terminal build on a Mac says no: only the app's copy may be the daemon there.
+    /// False only for the terminal build on a Mac where the app is installed: there only the
+    /// app's copy may be the daemon. Without the app the terminal build says true.
     pub can_take_over: bool,
 }
 
@@ -66,7 +68,7 @@ mod tests {
     const WELCOME: &str = r#"{"type":"welcome","protocol":1,"build":1798100000,"client_id":"c1","verdict":"accepted"}"#;
 
     #[test]
-    fn hello_never_changes() {
+    fn the_fields_of_hello_never_change() {
         let hello = ClientMessage::Hello(Hello {
             protocol: 1,
             build: 1_798_100_000,
@@ -89,7 +91,7 @@ mod tests {
     }
 
     #[test]
-    fn welcome_never_changes() {
+    fn the_fields_of_welcome_never_change() {
         let welcome = DaemonMessage::Welcome(Welcome {
             protocol: 1,
             build: 1_798_100_000,

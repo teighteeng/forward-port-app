@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// One line: a name, an address, a path. Never a sentence.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(from = "String", into = "String")]
 pub struct Label(String);
 

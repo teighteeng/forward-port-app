@@ -382,6 +382,18 @@ fn list_errors() -> Body {
             },
             "",
         ),
+        (
+            Error::Refused {
+                reason: Refusal::Other,
+                tunnel_id: Some("t2".into()),
+            },
+            "mux_client_request_session: read from master failed: Broken pipe",
+        ),
+        (Error::CannotSave, ""),
+        (
+            Error::Other,
+            "Control socket connect(/run/made-up): Connection refused",
+        ),
         invalid(Field::Name, ValueProblem::Taken),
         invalid(Field::Address, ValueProblem::Empty),
         invalid(Field::Port, ValueProblem::NotAllowed),
