@@ -25,6 +25,16 @@ pub struct World {
     pub rig: Rig,
 }
 
+/// Next to the reason of a failed test.
+impl Drop for World {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            let log = fs::read_to_string(self.home.paths().daemon_log());
+            eprintln!("the daemon said:\n{}", log.unwrap_or_default());
+        }
+    }
+}
+
 impl World {
     pub fn new() -> World {
         Self::with(Rig::start(), |config| config)
@@ -324,10 +334,13 @@ pub fn config_port(config: &str) -> &str {
 /// Each of these would break the master or open something on its own.
 #[test]
 fn the_users_config_cannot_change_what_the_master_does() {
-    let port = free_port();
-    let world = World::with(Rig::start(), |config| {
+    let rig = Rig::start();
+    // A file and not a port: another test could listen on that.
+    let opened = rig.dir.join("opened");
+    let socket = opened.display();
+    let world = World::with(rig, |config| {
         format!(
-            "{config}  LocalForward 127.0.0.1:{port} 127.0.0.1:1
+            "{config}  LocalForward {socket} 127.0.0.1:1
   ControlMaster auto
   ControlPath none
   ControlPersist yes
@@ -341,7 +354,7 @@ fn the_users_config_cannot_change_what_the_master_does() {
     });
     let tunnel = world.forward(program("hello"));
     assert_eq!(ask(tunnel.local_port).as_deref(), Some("hello"));
-    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    assert!(!opened.exists());
     // Another address of this machine: the forward listens on 127.0.0.1 only.
     assert!(TcpStream::connect(("127.0.0.2", tunnel.local_port)).is_err());
     let master = world.master();
@@ -431,7 +444,8 @@ fn a_lost_connection_stops_its_tunnels_and_they_can_start_again() {
     let start = Action::Start {
         tunnel_id: tunnel.id.clone(),
     };
-    assert!(is_done(&client.act("a1", start)));
+    let started = client.act("a1", start);
+    assert!(is_done(&started), "{started:?}");
     let state = client.state.take().unwrap();
     assert_eq!(state.tunnels[0].status, TunnelStatus::Open);
     assert_eq!(state.tunnels[0].id, tunnel.id);
@@ -857,7 +871,14 @@ fn wrong_words_are_wrong_usage() {
         &["stop"],
         &["stop", "80", "--all"],
         &["status", "--all"],
-        &["expose", "rig", "80"],
+        &["expose", "rig"],
+        &["expose", "rig", "80", "0"],
+        // Open to anyone only with both words, and only here.
+        &["expose", "rig", "80", "--anyone"],
+        &["expose", "rig", "80", "--yes"],
+        &["forward", "rig", "80", "--anyone", "--yes"],
+        &["stop", "--all", "--anyone", "--yes"],
+        &["--anyone", "--yes"],
         &["--self-check", "status"],
     ] {
         let output = home.fwd(args).stderr(Stdio::piped()).output().unwrap();

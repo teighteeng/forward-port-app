@@ -27,11 +27,23 @@ pub fn is_usable() -> bool {
     io::stdin().is_terminal() && stdout().is_terminal()
 }
 
+fn is_raw() -> bool {
+    // SAFETY: a plain system call into memory of the right size, which it fills if it returns 0.
+    unsafe {
+        let mut settings = std::mem::zeroed::<libc::termios>();
+        libc::tcgetattr(libc::STDIN_FILENO, &mut settings) == 0
+            && settings.c_lflag & (libc::ICANON | libc::ISIG | libc::ECHO) == 0
+    }
+}
+
 fn take() -> io::Result<()> {
     TAKEN.store(true, Ordering::SeqCst);
-    // After a stop that came from outside, the shell has changed the mode behind our back.
-    let _ = disable_raw_mode();
-    enable_raw_mode()?;
+    // After a stop that came from outside, the shell can have changed the mode behind our back.
+    // Otherwise it stays as it is: a Ctrl-Z between these two would not come here as a key.
+    if !is_raw() {
+        let _ = disable_raw_mode();
+        enable_raw_mode()?;
+    }
     // Pasted text must not count as keys.
     execute!(
         stdout(),

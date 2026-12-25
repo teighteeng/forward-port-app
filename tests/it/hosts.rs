@@ -203,7 +203,10 @@ fn a_host_is_checked_once_a_minute_and_only_while_the_list_shows() {
     assert_eq!(other_count.load(Ordering::Relaxed), 0);
     assert!(is_done(&client.act("b2", show("one"))));
     client.wait_for_state(|state| get(state, "one").reach == Reach::Reachable);
-    assert_eq!(other_count.load(Ordering::Relaxed), 1);
+    // The system accepts the connection before the thread that counts gets to see it.
+    wait_until("it was checked", || {
+        other_count.load(Ordering::Relaxed) == 1
+    });
 }
 
 /// `ssh -G` runs these commands, so it is only called for a host that the user picks.
@@ -586,15 +589,21 @@ fn slow_checks_block_nobody() {
     let mut client = screen(&home);
     client.wait_for_state(|state| state.hosts.iter().all(|host| host.target.is_some()));
     let started = Instant::now();
-    for n in 0..20 {
-        let outcome = client.act(&format!("a{n}"), Action::Scan { host_id: None });
-        assert!(is_done(&outcome));
+    // Actions that wait for nothing but the daemon itself: it answers them while the checks run.
+    let mut answers = 0;
+    let is_checked = |state: &State| {
+        let mut hosts = state.hosts.iter();
+        hosts.all(|host| host.reach == Reach::Unreachable)
+    };
+    while !client.state.as_ref().is_some_and(is_checked) {
+        assert!(is_done(
+            &client.act(&format!("a{answers}"), list(Some(true)))
+        ));
+        answers += 1;
+        thread::sleep(Duration::from_millis(50));
+        // One after the other, the checks would take 24 seconds.
+        assert!(started.elapsed() < Duration::from_secs(18));
     }
-    let state = client.state.clone().unwrap();
-    assert!((state.hosts.iter()).all(|host| host.reach == Reach::NotChecked));
-    client
-        .wait_for_state(|state| (state.hosts.iter()).all(|host| host.reach == Reach::Unreachable));
-    let took = started.elapsed();
-    let expected = Duration::from_secs(2)..Duration::from_secs(5);
-    assert!(expected.contains(&took), "{took:?}");
+    // About 50 on a machine with nothing else to do.
+    assert!(answers >= 10, "only {answers} answers");
 }

@@ -5,7 +5,9 @@ use crate::client::{self, Start};
 use crate::paths::Paths;
 use crate::proto::action::Action;
 use crate::proto::reply::Error;
-use crate::proto::state::{ConnectFailure, Host, PortUser, Refusal, Scan, State};
+use crate::proto::state::{
+    CannotTell, ClosedReason, ConnectFailure, Host, PortUser, Refusal, Scan, State,
+};
 use crate::proto::{ClientKind, DaemonMessage, ForeignText, HostId, Outcome, TunnelId};
 
 pub struct Session {
@@ -79,6 +81,7 @@ impl Session {
             }
             Error::NotConnected { reason } => not_connected(*reason).to_string(),
             Error::Refused { reason, .. } => self.refused(reason),
+            Error::Closed { reason, .. } => closed(reason),
             Error::LoginElsewhere { client, .. } => {
                 let place = match client {
                     ClientKind::Tui => "the terminal screen",
@@ -101,24 +104,38 @@ impl Session {
         };
         match reason {
             Refusal::LocalPortTaken { used_by, free_port } => {
-                let user = match used_by {
-                    PortUser::Tunnel { tunnel_id } => {
-                        let mut tunnels = self.state.tunnels.iter();
-                        let host = tunnels
-                            .find(|tunnel| tunnel.id == *tunnel_id)
-                            .map_or("?", |tunnel| self.host_name(&tunnel.host_id));
-                        format!("a tunnel to {host}")
-                    }
-                    PortUser::Program { name: Some(name) } => name.as_str().to_string(),
-                    PortUser::Program { name: None } => "another program".to_string(),
-                };
+                let user = self.port_user(used_by);
                 format!("the local port is in use by {user}{}", instead(free_port))
             }
+            Refusal::ServerPortTaken { used_by } => {
+                let user = self.port_user(used_by);
+                format!("the port of the server is in use by {user}")
+            }
+            Refusal::ServerPortNeedsRoot => {
+                "a port below 1024 on the server needs a root login".into()
+            }
+            Refusal::ServerSaidNo => "the server refused the port and gave no reason, reverse \
+                                      tunnels are probably turned off there"
+                .into(),
             Refusal::LocalPortNeedsAdmin { free_port } => format!(
                 "a local port below 1024 needs administrator rights{}",
                 instead(free_port)
             ),
-            _ => "ssh could not open the tunnel".into(),
+            Refusal::Other => "ssh could not open the tunnel".into(),
+        }
+    }
+
+    fn port_user(&self, user: &PortUser) -> String {
+        match user {
+            PortUser::Tunnel { tunnel_id } => {
+                let mut tunnels = self.state.tunnels.iter();
+                let host = tunnels
+                    .find(|tunnel| tunnel.id == *tunnel_id)
+                    .map_or("?", |tunnel| self.host_name(&tunnel.host_id));
+                format!("a tunnel to {host}")
+            }
+            PortUser::Program { name: Some(name) } => name.as_str().to_string(),
+            PortUser::Program { name: None } => "another program".to_string(),
         }
     }
 }
@@ -129,6 +146,31 @@ fn next(connection: &mut client::Connection) -> Result<DaemonMessage, String> {
         Ok(Some(message)) => Ok(message),
         Err(e) => Err(format!("cannot talk to the daemon: {e}")),
     }
+}
+
+/// There is no question on the command line, so it ends here.
+fn closed(reason: &ClosedReason) -> String {
+    let what = match reason {
+        ClosedReason::WouldOpenToAnyone => {
+            "the server would open the port to anyone who can reach it, so nothing was opened"
+        }
+        ClosedReason::CannotTell {
+            cause: CannotTell::NoScan,
+        } => {
+            "the server cannot be scanned, so nobody can tell who could connect, and the port is \
+             closed"
+        }
+        ClosedReason::CannotTell {
+            cause: CannotTell::UnclearScan,
+        } => "the scan cannot tell who could connect, so the port is closed",
+        ClosedReason::OpenedToAnyone => {
+            "the server opened the port to anyone for a moment, so it was closed at once"
+        }
+        ClosedReason::ProgramChanged => {
+            "another program has the local port now, so the port of the server is closed"
+        }
+    };
+    format!("{what}. To open it to anyone, add --anyone --yes")
 }
 
 fn not_connected(reason: ConnectFailure) -> &'static str {

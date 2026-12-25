@@ -802,7 +802,15 @@ fn a_question_has_two_minutes() {
     let mut late = screen(&world.home, ClientKind::Tui);
     let mut client = screen(&world.home, ClientKind::MenuBar);
     let started = std::time::Instant::now();
-    ask(&mut late, HOST);
+    // With a port that must never open.
+    let expose = Action::Expose {
+        host_id: HOST.into(),
+        local_port: 4000,
+        server_port: free_port(),
+        open_to: app::proto::action::OpenTo::ServerOnly,
+    };
+    late.start("a1", expose);
+    prompt(&mut late);
     let question = ask(&mut client, "patient");
     // More than the 30 seconds that a login has without a question.
     thread::sleep(Duration::from_secs(40));
@@ -815,6 +823,7 @@ fn a_question_has_two_minutes() {
     let timed_out = Some(true);
     let outcome = late.wait_for("a1");
     assert_eq!(error(outcome), Error::LoginCancelled { timed_out });
+    assert_eq!(late.state.as_ref().unwrap().tunnels, []);
     let took = started.elapsed().as_secs();
     assert!((114..120).contains(&took), "{took}");
     wait_until("only the one that works is left", || {
