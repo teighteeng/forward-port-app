@@ -10,6 +10,9 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
+use super::journal::{Entry, Exposed, Phase};
 use super::link::{Report, Reporter, is_refusal, text, why_unknown};
 use super::log;
 use crate::proto::action::OpenTo;
@@ -56,9 +59,10 @@ impl Expose {
 
 /// The program that has the local port. By its name: a dev server gets another process number
 /// with every restart.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Behind {
     /// Missing when it is not visible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<Label>,
 }
 
@@ -127,6 +131,13 @@ pub struct Forwarded {
 }
 
 impl Forwarded {
+    pub fn new(argument: String) -> Arc<Self> {
+        Arc::new(Self {
+            argument,
+            cancelled: OnceLock::new(),
+        })
+    }
+
     /// Whether ssh had nothing to say about it. Only the first call asks it: a second one would
     /// hear that there is no such port. The others wait for that answer.
     pub fn cancel(&self, master: &Master) -> bool {
@@ -142,6 +153,18 @@ pub struct Opened {
     ours: Vec<Label>,
     /// Otherwise a scan without the port proves nothing: some tools see no port at all.
     tool_sees: bool,
+}
+
+impl Opened {
+    /// One from an earlier daemon.
+    pub fn adopted(forwarded: Arc<Forwarded>, server_port: u16, ours: Vec<Label>) -> Self {
+        Self {
+            forwarded,
+            server_port,
+            tool_sees: !ours.is_empty(),
+            ours,
+        }
+    }
 }
 
 pub struct Open {
@@ -235,13 +258,24 @@ pub fn open(
         return Err(NotOpen::new(Why::Closed(reason, here)));
     }
 
-    let forwarded = Arc::new(Forwarded {
-        argument: spec.argument(
-            spec.server_port,
-            &scan::target(here.address, spec.local_port),
-        ),
-        cancelled: OnceLock::new(),
+    let target = scan::target(here.address, spec.local_port);
+    let forwarded = Forwarded::new(spec.argument(spec.server_port, &target));
+    let written = reporter.opens(Entry {
+        id: tunnel.clone(),
+        host_id: reporter.host_id.clone(),
+        phase: Phase::Opening,
+        was_open: false,
+        local_port: spec.local_port,
+        server_port: spec.server_port,
+        argument: forwarded.argument.clone(),
+        address: here.address,
+        expose: Some(Exposed {
+            open_to: spec.open_to,
+            behind: spec.behind.clone().or_else(|| here.behind.clone()),
+            ours: vec![],
+        }),
     });
+    written.map_err(|text| NotOpen::refused(Refusal::Other, &text))?;
     if let Err(text) = remote_forward(master, &forwarded.argument)? {
         return Err(why_refused(master, spec, &look(), &text));
     }
@@ -304,10 +338,6 @@ fn is_cancelled(master: &Master, argument: &str) -> bool {
 
 /// Opens a port that leads nowhere at the same listening address, looks who could connect, and
 /// closes it again. Also tells whether the scan showed it at all.
-///
-/// For the task that builds the journal (plan, task 10): the probe goes in there before it opens.
-/// Until then, a daemon that is killed right here leaves the probe on the server for as long as
-/// its ssh lives.
 fn try_out(
     master: &Master,
     spec: &Expose,
@@ -316,9 +346,14 @@ fn try_out(
     reporter: &Reporter,
 ) -> Result<(WhoCanConnect, bool), NotOpen> {
     let argument = spec.argument(0, NOWHERE);
+    let cannot_write = |text: String| NotOpen::refused(Refusal::Other, &text);
+    (reporter.probes(Some(&argument))).map_err(cannot_write)?;
     let printed = match remote_forward(master, &argument)? {
         Ok(printed) => printed,
-        Err(text) => return Err(NotOpen::refused(Refusal::ServerSaidNo, &text)),
+        Err(text) => {
+            let _ = reporter.probes(None);
+            return Err(NotOpen::refused(Refusal::ServerSaidNo, &text));
+        }
     };
     let port: Option<u16> = printed
         .split_whitespace()
@@ -342,6 +377,7 @@ fn try_out(
         master.close();
         return Err(NotOpen::connection_ended(""));
     }
+    let _ = reporter.probes(None);
     reporter.send(Report::ProbeClosed);
     Ok((who, !probe.is_empty()))
 }

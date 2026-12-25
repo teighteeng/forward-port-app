@@ -150,6 +150,18 @@ impl Raw {
         self.assert_end();
     }
 
+    /// The same after some states.
+    pub fn wait_closed(&mut self, reason: ClosingReason) {
+        loop {
+            match self.read() {
+                Some(DaemonMessage::State(_)) => {}
+                Some(DaemonMessage::Closing { reason: got }) if got == reason => break,
+                other => panic!("not the end: {other:?}"),
+            }
+        }
+        self.assert_end();
+    }
+
     pub fn assert_end(&mut self) {
         // The system says "reset" when the daemon left something unread.
         match self.reader.read::<DaemonMessage>() {

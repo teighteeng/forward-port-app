@@ -3,6 +3,8 @@
 
 mod cli;
 mod client;
+#[cfg(target_os = "linux")]
+mod crash;
 mod daemon;
 #[cfg(target_os = "linux")]
 mod exposes;

@@ -31,14 +31,14 @@ use crate::tunnels::{World, ask, host, is_running, program};
 /// An expose needs up to five scans, one after the other.
 pub const PATIENCE: Duration = Duration::from_secs(30);
 
-const PUBLIC: &str = "GatewayPorts yes";
+pub const PUBLIC: &str = "GatewayPorts yes";
 
 pub fn world(sshd_config: &str) -> World {
     World::with(Rig::start_with(sshd_config), |config| config)
 }
 
 /// A server whose `ss` does what the test says, see [`Tool::says`]. Until then it is the real one.
-fn world_with_tool(sshd_config: &str) -> (World, Tool) {
+pub fn world_with_tool(sshd_config: &str) -> (World, Tool) {
     let world = world(&format!(
         "{sshd_config}\nForceCommand /usr/bin/env PATH=$HOME/bin:/usr/bin:/bin /bin/sh"
     ));
@@ -46,12 +46,12 @@ fn world_with_tool(sshd_config: &str) -> (World, Tool) {
     (world, tool)
 }
 
-struct Tool {
-    folder: PathBuf,
+pub struct Tool {
+    pub folder: PathBuf,
 }
 
 impl Tool {
-    fn new(folder: PathBuf) -> Tool {
+    pub fn new(folder: PathBuf) -> Tool {
         let tool = Tool { folder };
         let bin = tool.folder.join("bin");
         fs::create_dir_all(&bin).unwrap();
@@ -66,7 +66,7 @@ impl Tool {
     }
 
     /// Shell lines. `real` is the real tool.
-    fn says(&self, script: &str) {
+    pub fn says(&self, script: &str) {
         let new = self.folder.join("says.new");
         write_private(&new, &format!("{script}\n"));
         fs::rename(new, self.folder.join("says")).unwrap();
@@ -178,7 +178,7 @@ pub fn stop(client: &mut Raw, tunnel: &Tunnel) {
 }
 
 /// The ports that the sshd of this world has open for tunnels.
-fn open_ports(world: &World) -> Vec<u16> {
+pub fn open_ports(world: &World) -> Vec<u16> {
     let ps = Command::new("ps")
         .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "args="])
         .output()
@@ -1338,12 +1338,12 @@ pub fn connect(client: &mut Raw) {
     assert!(is_done(&client.act("connect", Action::Connect { host_id })));
 }
 
-fn scan_server(client: &mut Raw) {
+pub fn scan_server(client: &mut Raw) {
     let host_id = Some(HOST.into());
     assert!(is_done(&client.act("scan", Action::Scan { host_id })));
 }
 
-fn forward_to(client: &mut Raw, server_port: u16) -> Tunnel {
+pub fn forward_to(client: &mut Raw, server_port: u16) -> Tunnel {
     for _ in 0..5 {
         let action = Action::Forward {
             host_id: HOST.into(),

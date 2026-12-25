@@ -91,14 +91,14 @@ impl World {
         panic!("every free port was taken at once");
     }
 
-    fn master(&self) -> u32 {
+    pub fn master(&self) -> u32 {
         let masters = self.home.masters();
         assert_eq!(masters.len(), 1, "{masters:?}");
         masters[0]
     }
 }
 
-fn is_port_taken(outcome: &Outcome) -> bool {
+pub fn is_port_taken(outcome: &Outcome) -> bool {
     matches!(
         outcome,
         Outcome::Failed {
@@ -697,40 +697,30 @@ fn a_shown_host_is_scanned_without_being_asked() {
     }
 }
 
-/// A master that does not react to anything holds up the end only for a moment, and a newer
-/// client gets its daemon in time.
+/// A master that does not react to anything holds up the end only for a moment.
 #[test]
 fn the_end_of_the_daemon_closes_every_connection() {
-    for handover in [false, true] {
-        let world = World::with(Rig::start(), |config| {
-            let second = config.replace("Host rig", "Host second");
-            format!("{config}\n{second}")
-        });
-        let tunnel = world.forward(program("hello"));
-        world.ok(&["scan", "second"]);
-        let masters = world.home.masters();
-        assert_eq!(masters.len(), 2);
-        signal(masters[0], "-STOP");
-        let mut other = Raw::join(&world.home);
-        let daemon = world.home.daemons()[0];
-        let started = Instant::now();
-        if handover {
-            Raw::connect(&world.home).hello(PROTOCOL, u64::MAX, true);
-            other.assert_closed(ClosingReason::Handover);
-            // Its own start waits for the lock of the old one.
-            world.ok(&["status"]);
-        } else {
-            signal(daemon, "-TERM");
-            other.assert_closed(ClosingReason::Stopping);
-        }
-        while is_running(daemon) {
-            assert!(started.elapsed() < Duration::from_secs(6));
-            thread::sleep(Duration::from_millis(20));
-        }
+    let world = World::with(Rig::start(), |config| {
+        let second = config.replace("Host rig", "Host second");
+        format!("{config}\n{second}")
+    });
+    let tunnel = world.forward(program("hello"));
+    world.ok(&["scan", "second"]);
+    let masters = world.home.masters();
+    assert_eq!(masters.len(), 2);
+    signal(masters[0], "-STOP");
+    let mut other = Raw::join(&world.home);
+    let daemon = world.home.daemons()[0];
+    let started = Instant::now();
+    signal(daemon, "-TERM");
+    other.assert_closed(ClosingReason::Stopping);
+    while is_running(daemon) {
         assert!(started.elapsed() < Duration::from_secs(6));
-        assert!(masters.iter().all(|&pid| !is_running(pid)));
-        assert_eq!(ask(tunnel.local_port), None);
+        thread::sleep(Duration::from_millis(20));
     }
+    assert!(started.elapsed() < Duration::from_secs(6));
+    assert!(masters.iter().all(|&pid| !is_running(pid)));
+    assert_eq!(ask(tunnel.local_port), None);
 }
 
 #[test]
@@ -755,23 +745,6 @@ fn a_panic_closes_the_connections() {
     let master = Master::new(&paths, HOST);
     master.begin_close();
     assert_eq!(master.start(&[], || {}), Err(Failure::Cancelled));
-}
-
-/// Until the daemon can adopt it (plan, task 10), it must at least not be in the way.
-#[test]
-fn a_master_of_a_killed_daemon_makes_room() {
-    let world = World::new();
-    let server_port = program("hello");
-    let tunnel = world.forward(server_port);
-    let old = world.master();
-    signal(world.home.daemons()[0], "-KILL");
-    wait_until("it is gone", || world.home.daemons().is_empty());
-    assert!(is_running(old));
-    let (server, local) = (server_port.to_string(), tunnel.local_port.to_string());
-    world.ok(&["forward", HOST, &server, &local]);
-    assert!(!is_running(old));
-    assert_eq!(ask(tunnel.local_port).as_deref(), Some("hello"));
-    world.master();
 }
 
 /// Connected like a program under Ctrl-Z, while the state keeps changing.

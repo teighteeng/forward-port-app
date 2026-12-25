@@ -11,6 +11,7 @@ use std::thread;
 use std::time::Instant;
 
 use super::Event;
+use super::journal::{Entry, Journal, Phase};
 use super::probe::{self, Expose, Forwarded, Here, Why};
 use crate::proto::state::{ClosedReason, ConnectFailure, Connection, Refusal, Scan, WhoCanConnect};
 use crate::proto::{ForeignText, HostId, Label, TunnelId};
@@ -109,6 +110,7 @@ pub struct Reporter {
     pub events: SyncSender<Event>,
     pub host_id: HostId,
     pub number: u64,
+    pub journal: Arc<Journal>,
 }
 
 impl Reporter {
@@ -120,6 +122,21 @@ impl Reporter {
             report,
         });
     }
+
+    /// Before ssh is asked. Without this, a port could be open and nobody would know it.
+    pub fn opens(&self, entry: Entry) -> Result<(), String> {
+        let written = self.journal.opens(self.number, entry);
+        written.map_err(cannot_write)
+    }
+
+    pub fn probes(&self, argument: Option<&str>) -> Result<(), String> {
+        let written = self.journal.probes(&self.host_id, self.number, argument);
+        written.map_err(cannot_write)
+    }
+}
+
+fn cannot_write(e: io::Error) -> String {
+    format!("cannot write session.json: {e}")
 }
 
 /// Connects, after the `earlier` connections of the host are closed. The thread ends when the
@@ -132,6 +149,27 @@ pub fn start(
     let (sender, jobs) = channel();
     thread::Builder::new().spawn(move || {
         let work = || work(&master, earlier, &jobs, &reporter);
+        if catch_unwind(AssertUnwindSafe(work)).is_err() {
+            master.close();
+            reporter.send(Report::Dropped);
+        }
+    })?;
+    Ok(sender)
+}
+
+/// Goes on with a connection of an earlier daemon and the ports that it has open. The thread is
+/// the same as the one of [`start`].
+pub fn adopt(
+    master: Arc<Master>,
+    open: Vec<(TunnelId, Opened)>,
+    reporter: Reporter,
+) -> io::Result<Sender<Job>> {
+    let (sender, jobs) = channel();
+    let on_drop = reporter.clone();
+    master.watch_adopted(move || on_drop.send(Report::Dropped))?;
+    thread::Builder::new().spawn(move || {
+        let open = open.into_iter().collect();
+        let work = || serve(&master, open, &jobs, &reporter);
         if catch_unwind(AssertUnwindSafe(work)).is_err() {
             master.close();
             reporter.send(Report::Dropped);
@@ -163,18 +201,29 @@ fn work(
     if let Err(failure) = master.start(&options, move || on_drop.send(Report::Dropped)) {
         return reporter.send(not_connected(master, way, failure));
     }
+    if let Some(pid) = master.pid() {
+        (reporter.journal).connected(&reporter.host_id, reporter.number, pid);
+    }
+    serve(master, BTreeMap::new(), jobs, reporter);
+}
+
+/// With what is `open` already.
+fn serve(
+    master: &Arc<Master>,
+    mut open: BTreeMap<TunnelId, Opened>,
+    jobs: &Receiver<Job>,
+    reporter: &Reporter,
+) {
     let response_ms = master.response_time().as_millis() as u32;
     reporter.send(Report::Connected { response_ms });
-
-    let mut open = BTreeMap::new();
     for job in jobs {
         let (report, connection_ended) = match job {
             Job::Open {
                 tunnel,
                 spec: Spec::Forward(spec),
-            } => match forward(master, &spec) {
-                Ok(()) => {
-                    open.insert(tunnel.clone(), Opened::Forward(spec));
+            } => match forward(master, &tunnel, &spec, reporter) {
+                Ok(opened) => {
+                    open.insert(tunnel.clone(), Opened::Forward(opened));
                     (Report::Opened(tunnel), false)
                 }
                 Err(refused) => {
@@ -229,7 +278,7 @@ fn work(
             },
             Job::Close { tunnel } => {
                 let closed = match open.remove(&tunnel) {
-                    Some(Opened::Forward(spec)) => cancel(master, &spec),
+                    Some(Opened::Forward(opened)) => cancel(master, &opened),
                     Some(Opened::Expose(opened)) => probe::close(master, &opened),
                     None => true,
                 };
@@ -269,8 +318,9 @@ fn not_connected(master: &Master, way: Option<Way>, failure: Failure) -> Report 
     Report::NotConnected { failure, changed }
 }
 
-enum Opened {
-    Forward(Forward),
+/// What is needed to close a port again.
+pub enum Opened {
+    Forward(OpenForward),
     Expose(probe::Opened),
 }
 
@@ -280,7 +330,17 @@ struct Refused {
     connection_ended: bool,
 }
 
-fn forward(master: &Master, spec: &Forward) -> Result<(), Refused> {
+pub struct OpenForward {
+    pub argument: String,
+    pub local_port: u16,
+}
+
+fn forward(
+    master: &Master,
+    tunnel: &TunnelId,
+    spec: &Forward,
+    reporter: &Reporter,
+) -> Result<OpenForward, Refused> {
     let refused = |reason, ssh_text: &str| Refused {
         reason,
         ssh_text: ForeignText::new(ssh_text),
@@ -290,9 +350,25 @@ fn forward(master: &Master, spec: &Forward) -> Result<(), Refused> {
     if let Some(reason) = scan::local::refusal(spec.local_port) {
         return Err(refused(reason, ""));
     }
-    let result = master.control(&["-O", "forward", "-L", &spec.argument()]);
+    let argument = spec.argument();
+    let written = reporter.opens(Entry {
+        id: tunnel.clone(),
+        host_id: reporter.host_id.clone(),
+        phase: Phase::Opening,
+        was_open: false,
+        local_port: spec.local_port,
+        server_port: spec.server_port,
+        argument: argument.clone(),
+        address: spec.address,
+        expose: None,
+    });
+    written.map_err(|text| refused(Refusal::Other, &text))?;
+    let result = master.control(&["-O", "forward", "-L", &argument]);
     match result {
-        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) if output.status.success() => Ok(OpenForward {
+            argument,
+            local_port: spec.local_port,
+        }),
         // And after, because another program can be faster.
         Ok(output) if is_refusal(&output) => Err(match scan::local::refusal(spec.local_port) {
             Some(reason) => refused(reason, ""),
@@ -333,10 +409,10 @@ pub fn why_unknown(result: Result<Output, RunError>) -> String {
 
 /// Whether the port is closed for certain. ssh can fail here and still exit with 0 (tested), so
 /// anything it says counts as a failure, and the port itself is tried too.
-fn cancel(master: &Master, spec: &Forward) -> bool {
-    match master.control(&["-O", "cancel", "-L", &spec.argument()]) {
+fn cancel(master: &Master, open: &OpenForward) -> bool {
+    match master.control(&["-O", "cancel", "-L", &open.argument]) {
         Ok(output) => {
-            output.status.success() && text(&output).trim().is_empty() && !is_held(spec.local_port)
+            output.status.success() && text(&output).trim().is_empty() && !is_held(open.local_port)
         }
         Err(_) => false,
     }

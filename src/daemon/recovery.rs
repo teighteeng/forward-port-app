@@ -1,0 +1,321 @@
+//! The start after a crash: goes on with the connections that are in the journal and still
+//! answer, ends every other ssh of an earlier daemon, and brings back what is lost.
+//!
+//! The rule is the same everywhere: when nobody knows whether a port is open, its whole connection
+//! goes. So a connection stays only if the journal says of all its ports that they are open, and
+//! not that one was about to open or to close.
+//!
+//! All this happens before the daemon handles its first event, so no client ever sees a state
+//! without a port that is open. A client waits 5 seconds for its welcome, which is enough: the
+//! only thing that takes time is a connection that hangs, and that gets 3.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use super::expose::Watch;
+use super::hosts::{Link, Run};
+use super::journal::{self, Entry, Found, Phase, Session};
+use super::link::{self, Forward, OpenForward, Opened, Reporter, Spec};
+use super::probe::{self, Forwarded};
+use super::{Daemon, claim, log};
+use crate::paths::Paths;
+use crate::proto::action::OpenTo;
+use crate::proto::state::{
+    Answering, ClosedReason, Connection, Direction, DropCause, Tunnel, TunnelStatus, WhoCanConnect,
+};
+use crate::proto::{HostId, TunnelId};
+use crate::scan::local::is_held;
+use crate::ssh::master::Master;
+use crate::ssh::processes::{self, Folder};
+use crate::ssh::{self, run::run};
+
+/// For a master without a process that we can see.
+const EXIT_LIMIT: Duration = Duration::from_secs(1);
+
+/// Ends all that is there, unless another daemon runs. For when no daemon can be started again.
+pub fn close_everything(paths: &Paths) {
+    let Some(_lock) = claim::lock_if_free(paths) else {
+        return;
+    };
+    end_all_but(paths, &[]);
+    // What it says made the daemon crash, for all we know.
+    journal::delete(paths);
+}
+
+/// Also takes their sockets away.
+fn end_all_but(paths: &Paths, kept: &[Arc<Master>]) {
+    let pids: Vec<_> = kept.iter().filter_map(|master| master.pid()).collect();
+    if !Folder::new(&paths.state_dir).end_others(&pids) {
+        log("cannot tell whether every ssh of an earlier daemon has ended");
+    }
+    let Ok(files) = fs::read_dir(paths.sockets()) else {
+        return;
+    };
+    for file in files.flatten() {
+        let is_kept = |master: &Arc<Master>| file.file_name() == master.socket_name();
+        if kept.iter().any(is_kept) {
+            continue;
+        }
+        let socket = file.path();
+        if UnixStream::connect(&socket).is_ok() {
+            // Its process is not in the list, or there was no list.
+            let mut command = ssh::control(&socket);
+            command.args(["-O", "exit"]).args(ssh::ANY_HOST);
+            let _ = run(command, b"", EXIT_LIMIT);
+        }
+        let _ = fs::remove_file(&socket);
+    }
+}
+
+/// The connections to go on with.
+fn find_masters(paths: &Paths, session: &Session) -> Vec<(HostId, Arc<Master>)> {
+    let Some(rows) = processes::list() else {
+        return vec![];
+    };
+    let tunnels_of = |host: &HostId| -> Vec<&Entry> {
+        let tunnels = session.tunnels.iter();
+        tunnels.filter(|entry| entry.host_id == *host).collect()
+    };
+    let adopt = |connection: &journal::Connection| {
+        let host = &connection.host_id;
+        let tunnels = tunnels_of(host);
+        let is_known = |entry: &&Entry| matches!(entry.phase, Phase::Open | Phase::Waiting);
+        if connection.probe.is_some() || !tunnels.iter().all(is_known) {
+            return None;
+        }
+        let master = Master::adopt(paths, &host.0, connection.pid, &rows)?;
+        let is_there = |entry: &&Entry| {
+            entry.phase != Phase::Open || entry.expose.is_some() || is_held(entry.local_port)
+        };
+        (tunnels.iter().all(is_there)).then(|| (host.clone(), master))
+    };
+    thread::scope(|scope| {
+        let connections = session.connections.iter();
+        let tries: Vec<_> = connections
+            .map(|connection| scope.spawn(|| adopt(connection)))
+            .collect();
+        let found = tries.into_iter().filter_map(|it| it.join().ok().flatten());
+        found.collect()
+    })
+}
+
+impl Daemon {
+    pub fn recover(&mut self, found: Found) {
+        let boot = journal::this_boot();
+        let session = match found {
+            Found::Session(session) => session,
+            Found::Nothing => Session::default(),
+            Found::NeedsNewerBuild => {
+                log(
+                    "session.json is from a newer build: left alone. Every connection from before \
+                     is closed, and what opens now is not written down",
+                );
+                Session::default()
+            }
+            Found::Damaged => {
+                log("session.json cannot be read: every connection from before is closed");
+                Session::default()
+            }
+        };
+        let masters = find_masters(&self.paths, &session);
+        let kept: Vec<_> = masters.iter().map(|(_, master)| master.clone()).collect();
+        end_all_but(&self.paths, &kept);
+
+        // After a restart of the system, the user starts again too.
+        let is_same_boot = boot.is_some() && session.boot == boot;
+        let is_adopted = |host: &HostId| masters.iter().any(|(it, _)| it == host);
+        let mut tunnels = session.tunnels;
+        tunnels.retain_mut(|entry| {
+            if is_adopted(&entry.host_id) && entry.phase == Phase::Open {
+                return true;
+            }
+            // It is not open, and it comes back if the user has not stopped it.
+            let is_wanted = is_same_boot && entry.was_open && entry.phase != Phase::Closing;
+            entry.phase = Phase::Waiting;
+            is_wanted
+        });
+        self.read_hosts();
+        let mut open: BTreeMap<HostId, Vec<(TunnelId, Opened)>> = BTreeMap::new();
+        tunnels.retain(|entry| {
+            let (is_kept, opened) = self.restore(entry);
+            if let Some(opened) = opened {
+                let of_host = open.entry(entry.host_id.clone()).or_default();
+                of_host.push((entry.id.clone(), opened));
+            }
+            is_kept
+        });
+
+        let mut waiting: Vec<_> = (tunnels.iter())
+            .map(|entry| entry.host_id.clone())
+            .filter(|host| !is_adopted(host))
+            .collect();
+        waiting.dedup();
+        let mut connections = Vec::new();
+        let mut numbers = Vec::new();
+        for (host_id, master) in &masters {
+            self.last_number += 1;
+            numbers.push(self.last_number);
+            connections.push(journal::Connection {
+                host_id: host_id.clone(),
+                pid: master.pid().unwrap_or(0),
+                probe: None,
+                number: self.last_number,
+            });
+        }
+        self.journal.begin(Session {
+            boot,
+            connections,
+            tunnels,
+        });
+        if !masters.is_empty() {
+            log(&format!("going on with {} connections", masters.len()));
+        }
+        for ((host_id, master), number) in masters.into_iter().zip(numbers) {
+            let open = open.remove(&host_id).unwrap_or_default();
+            if !self.adopt(&host_id, master, number, open) {
+                waiting.push(host_id);
+            }
+        }
+        for host_id in waiting {
+            if !self.links.contains_key(&host_id) {
+                log("connecting again for the tunnels from before");
+                let connection = Connection::Reconnecting {
+                    attempt: 1,
+                    cause: DropCause::ConnectionLost,
+                };
+                self.start_link(&host_id, connection, vec![], None);
+            }
+        }
+    }
+
+    /// Whether there was a thread for it.
+    fn adopt(
+        &mut self,
+        host_id: &HostId,
+        master: Arc<Master>,
+        number: u64,
+        open: Vec<(TunnelId, Opened)>,
+    ) -> bool {
+        self.ensure_host(host_id);
+        let reporter = Reporter {
+            events: self.events.clone(),
+            host_id: host_id.clone(),
+            number,
+            journal: self.journal.clone(),
+        };
+        let ids: Vec<_> = open.iter().map(|(id, _)| id.clone()).collect();
+        match link::adopt(master.clone(), open, reporter) {
+            Ok(jobs) => {
+                self.masters.add(master.clone());
+                self.links
+                    .insert(host_id.clone(), Link::new(number, master, jobs));
+                // Until its thread has measured the way.
+                self.host(host_id).connection = Connection::Connecting;
+                true
+            }
+            Err(e) => {
+                log(&format!("cannot go on with a connection: {e}"));
+                master.give_up();
+                for id in ids {
+                    if let Some(run) = self.runs.get_mut(&id) {
+                        run.sent = false;
+                    }
+                    self.shut_tunnel(&id, TunnelStatus::Reconnecting);
+                }
+                false
+            }
+        }
+    }
+
+    /// Back into the list. Whether the journal has to keep it, and what closes its port if that
+    /// is open.
+    fn restore(&mut self, entry: &Entry) -> (bool, Option<Opened>) {
+        self.ensure_host(&entry.host_id);
+        let is_open = entry.phase == Phase::Open;
+        let forwarded = Forwarded::new(entry.argument.clone());
+        let mut opened = None;
+        let mut status = match is_open {
+            true => TunnelStatus::Open,
+            false => TunnelStatus::Reconnecting,
+        };
+        let (direction, program) = match &entry.expose {
+            None => (Direction::Forward, None),
+            Some(expose) => {
+                let direction = Direction::Expose {
+                    asked_for: expose.open_to,
+                    who_can_connect: match is_open {
+                        true => WhoCanConnect::NotConfirmed,
+                        false => WhoCanConnect::Nobody,
+                    },
+                };
+                (direction, expose.behind.clone().and_then(|it| it.program))
+            }
+        };
+        let tunnel = Tunnel {
+            id: entry.id.clone(),
+            host_id: entry.host_id.clone(),
+            direction,
+            local_port: entry.local_port,
+            server_port: entry.server_port,
+            status: status.clone(),
+            answering: Answering::NotChecked,
+            program,
+            program_before: None,
+            saved: false,
+            auto_reconnect: self.state.settings.auto_reconnect,
+            start_at_login: false,
+            needs_look: false,
+        };
+        let run = match &entry.expose {
+            None => {
+                opened = is_open.then(|| {
+                    Opened::Forward(OpenForward {
+                        argument: entry.argument.clone(),
+                        local_port: entry.local_port,
+                    })
+                });
+                let spec = Forward {
+                    local_port: entry.local_port,
+                    address: entry.address,
+                    server_port: entry.server_port,
+                };
+                Some(Run::restored(Spec::Forward(spec), None, is_open))
+            }
+            Some(expose) => {
+                let (spec, mut watch) = Self::plan_expose(&tunnel, expose.open_to);
+                watch.behind.clone_from(&expose.behind);
+                let has_no_name = (expose.behind.as_ref()).is_some_and(|it| it.program.is_none());
+                if is_open {
+                    let stopped = watch.stopped.clone();
+                    let (ours, port) = (expose.ours.clone(), entry.server_port);
+                    opened = Some(Opened::Expose(probe::Opened::adopted(
+                        forwarded.clone(),
+                        port,
+                        ours,
+                    )));
+                    watch = Watch::adopted(expose.clone(), entry.address, forwarded);
+                    watch.stopped = stopped;
+                }
+                if !is_open && has_no_name && expose.open_to == OpenTo::Anyone {
+                    // It can be another program by now, and nobody could tell.
+                    status = TunnelStatus::Closed {
+                        reason: ClosedReason::ProgramChanged,
+                    };
+                    None
+                } else {
+                    Some(Run::restored(spec, Some(watch), is_open))
+                }
+            }
+        };
+        self.state.tunnels.push(Tunnel { status, ..tunnel });
+        let runs = run.is_some();
+        if let Some(run) = run {
+            self.runs.insert(entry.id.clone(), run);
+        }
+        (runs, opened)
+    }
+}

@@ -74,9 +74,13 @@ impl Claim {
     /// Whether clients still find this daemon. Not when someone deleted the socket or the
     /// whole folder; then a new daemon has to start, and two must not run.
     pub fn holds(&self) -> bool {
+        self.owns_socket() && self.holds_lock()
+    }
+
+    /// Else the folder can belong to another daemon by now.
+    pub fn holds_lock(&self) -> bool {
         let lock_id = self.lock.metadata().map(|m| (m.dev(), m.ino()));
-        self.owns_socket()
-            && matches!((lock_id, file_id(&self.lock_path)), (Ok(ours), Ok(there)) if ours == there)
+        matches!((lock_id, file_id(&self.lock_path)), (Ok(ours), Ok(there)) if ours == there)
     }
 
     /// From now on clients find no daemon. The lock stays until the process ends.
@@ -93,6 +97,12 @@ impl Claim {
 
 fn file_id(path: &PathBuf) -> io::Result<(u64, u64)> {
     fs::symlink_metadata(path).map(|m| (m.dev(), m.ino()))
+}
+
+/// `None` when a daemon runs. As long as the file is open, none starts.
+pub fn lock_if_free(paths: &Paths) -> Option<File> {
+    let lock = OpenOptions::new().write(true).open(paths.lock()).ok()?;
+    lock.try_lock().is_ok().then_some(lock)
 }
 
 /// However the daemon ends, a panic included.

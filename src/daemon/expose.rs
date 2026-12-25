@@ -12,6 +12,7 @@ use std::thread;
 use std::time::Instant;
 
 use super::hosts::{Probe, Run, done, failed, reply_all, shut};
+use super::journal::Exposed;
 use super::link::{Job, Spec};
 use super::probe::{Behind, Expose, Forwarded, Here};
 use super::{Asker, Daemon, log};
@@ -43,6 +44,9 @@ pub struct Watch {
     was_gone: bool,
     /// The last scan had no name for a program that had one.
     is_unsure: bool,
+    /// It comes from an earlier daemon and no scan of the server has ended since. Until then,
+    /// nobody knows whether a change of the program is a reason to close it.
+    is_adopted: bool,
     /// Why it is being closed, when nobody has asked for that.
     pub closing: Option<ClosedReason>,
 }
@@ -51,6 +55,21 @@ impl Watch {
     fn new(behind: Option<Behind>) -> Self {
         Self {
             behind,
+            ..Self::default()
+        }
+    }
+
+    /// Of a port that an earlier daemon has opened.
+    pub fn adopted(expose: Exposed, address: Option<IpAddr>, forwarded: Arc<Forwarded>) -> Self {
+        Self {
+            since: Some(Instant::now()),
+            forwarded: Some(forwarded),
+            ours: expose.ours,
+            address,
+            // Nobody has looked meanwhile. Without a name, it can be another program now.
+            was_gone: (expose.behind.as_ref()).is_some_and(|behind| behind.program.is_none()),
+            behind: expose.behind,
+            is_adopted: true,
             ..Self::default()
         }
     }
@@ -321,8 +340,15 @@ impl Daemon {
     // Scans
 
     /// What a scan of the server says about who can connect. It takes our own ports out of it,
-    /// and leaves other programs that have the same port on another address.
-    pub fn look_at_exposed(&mut self, id: &HostId, scan: &mut Scan, started: Option<Instant>) {
+    /// and leaves other programs that have the same port on another address. Whether it was the
+    /// first one for an adopted port, so that this machine is worth a look now.
+    pub fn look_at_exposed(
+        &mut self,
+        id: &HostId,
+        scan: &mut Scan,
+        started: Option<Instant>,
+    ) -> bool {
+        let mut is_first = false;
         // Without addresses, the whole port.
         let mut ours: BTreeMap<u16, Vec<Label>> = BTreeMap::new();
         let probe = self.links.get(id).and_then(|link| link.probe.as_ref());
@@ -337,6 +363,7 @@ impl Daemon {
             }
             // The last scan counts and no earlier one, also when it could not tell.
             if tunnel.status == TunnelStatus::Open && watch.counts(started) {
+                is_first |= std::mem::take(&mut watch.is_adopted);
                 watch.find_ours(scan, tunnel.server_port);
                 set_who(tunnel, who_still_can(scan, tunnel.server_port, &watch.ours));
             }
@@ -353,6 +380,7 @@ impl Daemon {
                 !ours.is_empty() && !row.addresses.is_empty()
             });
         }
+        is_first
     }
 
     /// What a scan of this machine says about the programs behind the open exposes. Whether it is
@@ -364,7 +392,7 @@ impl Daemon {
             let Some(watch) = watch_of(&mut self.runs, &tunnel.id) else {
                 continue;
             };
-            if tunnel.status != TunnelStatus::Open || !watch.counts(started) {
+            if tunnel.status != TunnelStatus::Open || !watch.counts(started) || watch.is_adopted {
                 continue;
             }
             let before = watch.behind.as_ref();
@@ -398,8 +426,11 @@ impl Daemon {
                 to_close.push((tunnel.host_id.clone(), tunnel.id.clone()));
             }
         }
-        for (host_id, tunnel) in to_close {
+        if !to_close.is_empty() {
             log("another program has a port that is open to anyone: closing it");
+            self.write_journal();
+        }
+        for (host_id, tunnel) in to_close {
             if let Some(link) = self.links.get(&host_id) {
                 if let Some(watch) = watch_of(&mut self.runs, &tunnel) {
                     watch.cancel_at_once(&link.master);

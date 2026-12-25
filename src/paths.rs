@@ -81,6 +81,16 @@ impl Paths {
         self.state_dir.join("hosts.json")
     }
 
+    /// What is open right now, for the next daemon after a crash, see [`crate::daemon`].
+    pub fn session_file(&self) -> PathBuf {
+        self.state_dir.join("session.json")
+    }
+
+    /// One control socket for each host.
+    pub fn sockets(&self) -> PathBuf {
+        self.state_dir.join("s")
+    }
+
     pub fn daemon_log(&self) -> PathBuf {
         self.state_dir.join("log/daemon.log")
     }
@@ -88,6 +98,16 @@ impl Paths {
 
 /// In one step, so that nobody ever reads half of it and a crash leaves the old one.
 pub fn replace_file(file: &Path, text: &[u8]) -> io::Result<()> {
+    replace(file, text, true)
+}
+
+/// The same without waiting for the disk: the new one is there after a crash of this program, but
+/// maybe not after one of the system.
+pub fn replace_file_fast(file: &Path, text: &[u8]) -> io::Result<()> {
+    replace(file, text, false)
+}
+
+fn replace(file: &Path, text: &[u8], safely: bool) -> io::Result<()> {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let number = COUNT.fetch_add(1, Ordering::Relaxed);
     let new = file.with_extension(format!("{}.{number}", std::process::id()));
@@ -99,7 +119,10 @@ pub fn replace_file(file: &Path, text: &[u8]) -> io::Result<()> {
         .open(&new)
         .and_then(|mut new| {
             new.write_all(text)?;
-            new.sync_all()
+            match safely {
+                true => new.sync_all(),
+                false => Ok(()),
+            }
         })
         .and_then(|()| fs::rename(&new, file));
     if written.is_err() {

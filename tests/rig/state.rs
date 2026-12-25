@@ -58,10 +58,37 @@ impl StateDir {
         super::fwd(&self.paths(), args)
     }
 
-    /// The process numbers of the daemons in this folder.
+    /// The process numbers of the daemons in this folder, without their parents.
     pub fn daemons(&self) -> Vec<u32> {
+        self.with_role(" worker")
+    }
+
+    /// Of the processes that start a daemon again when it crashes.
+    pub fn parents(&self) -> Vec<u32> {
+        self.with_role(" daemon")
+    }
+
+    fn with_role(&self, role: &str) -> Vec<u32> {
         let wanted = format!("--state-dir {} ", self.paths().state_dir.display());
-        Self::processes(|line| line.contains(&wanted) && line.ends_with(" daemon"))
+        Self::processes(|line| line.contains(&wanted) && line.ends_with(role))
+    }
+
+    /// Nobody starts the daemon again after this.
+    pub fn kill_daemon_and_parent(&self) {
+        let signal = |signal: &str, pids: &[u32]| {
+            let pids = pids.iter().map(u32::to_string);
+            let status = Command::new("kill").arg(signal).args(pids).status();
+            assert!(status.expect("run kill").success());
+        };
+        let (parents, daemons) = (self.parents(), self.daemons());
+        assert_eq!((parents.len(), daemons.len()), (1, 1));
+        // Else the parent, or the daemon without it, could start another one in between.
+        signal("-STOP", &parents);
+        signal("-KILL", &daemons);
+        signal("-KILL", &parents);
+        while !self.daemons().is_empty() || !self.parents().is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     /// The process numbers of the terminal screens that use this folder.
