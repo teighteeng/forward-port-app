@@ -44,6 +44,25 @@ final class ScreenTests: XCTestCase {
         return try tunnels("h1", state)[2].notice
     }
 
+    func testAClosedPortSaysAnotherProgramOnlyWhenOneIsKnown() throws {
+        func closed(_ program: String?, _ before: String?) throws -> String? {
+            try notice {
+                $0.status = .closed(.programChanged)
+                $0.program = program
+                $0.programBefore = before
+                $0.localPort = 5173
+            }
+        }
+        let rest = "was open to anyone, so Forward Port closed it until you choose."
+        XCTAssertEqual(
+            try closed("vite", "node"),
+            "vite now uses port 5173 on this Mac, in place of node. Port 3000 \(rest)")
+        XCTAssertEqual(
+            try closed(nil, nil),
+            "Forward Port cannot see whether port 5173 on this Mac still belongs to the same "
+                + "program. Port 3000 \(rest)")
+    }
+
     // MARK: what holds on every screen
 
     /// Every tunnel that is or may be open to anyone says so in all three places, whatever

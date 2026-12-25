@@ -268,6 +268,11 @@ struct TunnelWords {
         case .openedToAnyone:
             return "You asked for server only, but \(host) opened port \(port) to anyone for a "
                 + "moment. Forward Port closed it at once."
+        case .programChanged where tunnel.program == nil && tunnel.programBefore == nil:
+            // After a crash or an update: nobody knows that another program has the port.
+            return "Forward Port cannot see whether port \(tunnel.localPort) on this Mac still "
+                + "belongs to the same program. Port \(port) was open to anyone, so Forward Port "
+                + "closed it until you choose."
         case .programChanged:
             let program = tunnel.program ?? "Another program"
             let before = tunnel.programBefore.map { ", in place of \($0)" } ?? ""
