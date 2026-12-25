@@ -438,4 +438,16 @@ fn later_fields_are_optional() {
         HostsFileProblem::NeedsNewerBuild
     );
     assert_eq!(problem("\"of_the_future\""), HostsFileProblem::Damaged);
+
+    let scan = |more: &str| {
+        let text =
+            format!(r#"{{"type":"done","scanned_at":1,"ports":[],"ports_left_out":0{more}}}"#);
+        (serde_json::from_str::<Scan>(&text).unwrap(), text)
+    };
+    let (all, text) = scan("");
+    assert_eq!(all, Scan::done(1, vec![]));
+    assert_eq!(serde_json::to_string(&all).unwrap(), text);
+    let (some, text) = scan(r#","may_miss_ports":true"#);
+    assert_ne!(some, all);
+    assert_eq!(serde_json::to_string(&some).unwrap(), text);
 }

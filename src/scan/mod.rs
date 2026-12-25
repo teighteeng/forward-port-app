@@ -1,6 +1,22 @@
 //! Which ports listen, on the server and on this machine.
+//!
+//! What each tool can show ([`script`] says which one is asked):
+//!
+//! | | every port | programs | open connections |
+//! |---|---|---|---|
+//! | `ss` | yes | those of the user | yes |
+//! | `netstat` on Linux | yes | those of the user | yes |
+//! | `netstat` on macOS and the BSDs | yes | none; `lsof` adds those of the user | yes |
+//! | `lsof` alone | those of the user | those of the user | those of the user |
+//!
+//! What a tool cannot show is "cannot tell" and never "not there": see
+//! `may_miss_ports` in [`Scan`], and the `None` of [`is_port_unused`].
 
 pub mod local;
+mod lsof;
+mod netstat;
+mod rows;
+mod script;
 mod ss;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -8,55 +24,60 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::proto::Label;
 use crate::proto::state::{ListeningPort, Scan, WhoCanConnect};
-use crate::proto::{ForeignText, Label};
 use crate::ssh::master::Master;
 use crate::ssh::run::{Output, RunError, run};
+use rows::{Left, Row};
+use script::{Part, Question, Tool};
 
 /// The login shell can need seconds before it runs anything.
 const SCAN_LIMIT: Duration = Duration::from_secs(10);
 
-/// Goes to the shell as input, so that no login shell has to understand its quotes. The marks
-/// tell our lines from what the login shell writes, and show that nothing is cut off.
-fn script(command: &str) -> String {
-    format!(
-        "\
-echo fwd-scan-begin
-PATH=\"$PATH:/usr/sbin:/sbin\"
-LC_ALL=C
-export PATH LC_ALL
-command -v ss >/dev/null 2>&1 || {{ echo fwd-scan-no-tool; exit; }}
-{command} && echo fwd-scan-end
-"
+/// Through the connection. Can take as long as the time limit.
+pub fn server(master: &Master) -> Scan {
+    read(on_server(master, Question::Listening))
+}
+
+fn on_server(master: &Master, question: Question) -> Result<Output, RunError> {
+    master.on_server(
+        "exec /bin/sh",
+        script::text(question).as_bytes(),
+        SCAN_LIMIT,
     )
 }
 
-const LISTENING: &str = "ss -ltnp";
-
-/// Through the connection. Can take as long as the time limit.
-pub fn server(master: &Master) -> Scan {
-    read(on_server(master, LISTENING))
-}
-
-fn on_server(master: &Master, command: &str) -> Result<Output, RunError> {
-    master.on_server("exec /bin/sh", script(command).as_bytes(), SCAN_LIMIT)
-}
-
 /// Whether nothing of a port is left on the server: it does not listen, and no connection to it
-/// is open. `None` when that cannot be told. For `ours`, see [`ss::left_of_port`].
+/// is open. `None` when that cannot be told. For `ours`, see [`rows::left_of_port`].
 pub fn is_port_unused(master: &Master, port: u16, ours: &[Label]) -> Option<bool> {
     // A connection that is just ending can need a moment.
     const TRIES: usize = 4;
     for attempt in 1.. {
-        let command = format!("ss -tan 'sport = :{port}'");
-        let lines = complete_lines(on_server(master, &command)).ok()?;
-        match ss::left_of_port(lines.iter().map(String::as_str), ours) {
-            ss::Left::Nothing => return Some(true),
-            ss::Left::Ending if attempt < TRIES => thread::sleep(Duration::from_millis(300)),
+        let answer = script::answer(on_server(master, Question::Connections(port)));
+        match left_of_port(&answer.ok()?, port, ours)? {
+            Left::Nothing => return Some(true),
+            Left::Ending if attempt < TRIES => thread::sleep(Duration::from_millis(300)),
             _ => return Some(false),
         }
     }
     None
+}
+
+/// `None` when the tool cannot tell.
+fn left_of_port(answer: &[Part], port: u16, ours: &[Label]) -> Option<Left> {
+    let part = answer.first()?;
+    let rows: Vec<Row> = match part.tool {
+        Tool::Ss => rows_of(part, ss::row),
+        Tool::LinuxNetstat => rows_of(part, netstat::linux_row),
+        Tool::BsdNetstat => rows_of(part, netstat::bsd_row),
+        // The server's end of our ports belongs to sshd, which it may not show.
+        Tool::Lsof => return None,
+    };
+    // It has those of every port, so at least our own connection has to be there.
+    if part.tool != Tool::Ss && rows.is_empty() {
+        return None;
+    }
+    Some(rows::left_of_port(&rows, port, ours))
 }
 
 /// Whether the login is root. `None` when the server does not say.
@@ -72,51 +93,52 @@ pub fn is_root(master: &Master) -> Option<bool> {
 pub fn this_machine() -> Scan {
     read(run(
         Command::new("/bin/sh"),
-        script(LISTENING).as_bytes(),
+        script::text(Question::Listening).as_bytes(),
         SCAN_LIMIT,
     ))
 }
 
 fn read(result: Result<Output, RunError>) -> Scan {
-    match complete_lines(result) {
-        Ok(lines) => {
+    match script::answer(result) {
+        Ok(answer) => {
             let now = SystemTime::now().duration_since(UNIX_EPOCH);
-            let ports = ss::parse(lines.iter().map(String::as_str));
-            Scan::done(now.map_or(0, |time| time.as_secs()), ports)
+            listening(&answer, now.map_or(0, |time| time.as_secs()))
         }
         Err(scan) => scan,
     }
 }
 
-/// What the command in the script printed, or why there is nothing.
-fn complete_lines(result: Result<Output, RunError>) -> Result<Vec<String>, Scan> {
-    let output = match result {
-        Ok(output) => output,
-        Err(RunError::CannotRun(e)) => return Err(failed(&e.to_string())),
-        Err(RunError::TimedOut | RunError::TooMuchOutput) => return Err(failed("")),
-    };
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let mut lines = stdout.lines().skip_while(|line| *line != "fwd-scan-begin");
-    if lines.next().is_none() {
-        // 255 is ssh itself: the connection failed, not the shell.
-        return Err(match output.status.code() {
-            Some(255) | None => failed(&stderr),
-            _ => Scan::NoShell,
-        });
+fn listening(answer: &[Part], now: u64) -> Scan {
+    let mut rows = Vec::new();
+    // A machine where nothing listens at all is rarer than a tool that is not allowed to look.
+    let mut is_blind = false;
+    for part in answer {
+        match part.tool {
+            Tool::Ss => rows = rows_of(part, ss::row),
+            Tool::LinuxNetstat => {
+                rows = rows_of(part, netstat::linux_row);
+                rows::widen(&mut rows, &[]);
+            }
+            Tool::BsdNetstat => rows = rows_of(part, netstat::bsd_row),
+            Tool::Lsof => {
+                let named = lsof::rows(part.lines.iter().map(String::as_str));
+                // It only adds names, so it does not make up for a netstat that sees nothing.
+                is_blind = rows::ports(&rows).0.is_empty();
+                lsof::name(&mut rows, named);
+            }
+        }
     }
-    let lines: Vec<&str> = lines.collect();
-    match lines.split_last() {
-        Some((&"fwd-scan-no-tool", _)) => Err(Scan::NoTool),
-        Some((&"fwd-scan-end", lines)) => Ok(lines.iter().map(|line| line.to_string()).collect()),
-        _ => Err(failed(&stderr)),
+    let (ports, is_readable) = rows::ports(&rows);
+    is_blind |= ports.is_empty();
+    let mut scan = Scan::done(now, ports);
+    if let Scan::Done { may_miss_ports, .. } = &mut scan {
+        *may_miss_ports = is_blind || !is_readable;
     }
+    scan
 }
 
-fn failed(text: &str) -> Scan {
-    Scan::Failed {
-        ssh_text: ForeignText::new(text),
-    }
+fn rows_of(part: &Part, row: fn(&str) -> Option<Row>) -> Vec<Row> {
+    part.lines.iter().filter_map(|line| row(line)).collect()
 }
 
 /// The program that a connection from the machine itself to this port reaches, and the address
@@ -159,9 +181,14 @@ pub fn listens_on(scan: &Scan, port: u16, address: IpAddr) -> Option<&ListeningP
     })
 }
 
-/// Whether the scan has every row of this port. Rows that did not fit are cut off at the end.
+/// Whether the scan has every row of this port, so that a missing one is not there. Rows that did
+/// not fit are cut off at the end.
 pub fn is_complete_for(scan: &Scan, port: u16) -> bool {
     match scan {
+        Scan::Done {
+            may_miss_ports: true,
+            ..
+        } => false,
         Scan::Done {
             ports_left_out: 0, ..
         } => true,
@@ -221,6 +248,7 @@ pub fn who_still_can(now: &Scan, port: u16, ours: &[Label]) -> WhoCanConnect {
 
 #[cfg(test)]
 mod tests {
+    use super::script::failed;
     use super::*;
 
     fn sh(script: &str) -> Scan {
@@ -228,12 +256,13 @@ mod tests {
         read(run(Command::new("/bin/sh"), script.as_bytes(), limit))
     }
 
+    const SS: &str = "echo fwd-scan-tool ss";
     const ROW: &str = "echo 'LISTEN 0 5 127.0.0.1:80 0.0.0.0:*'";
 
     #[test]
     fn only_a_complete_scan_counts() {
         let scan = sh(&format!(
-            "echo Welcome; echo fwd-scan-begin; {ROW}; echo fwd-scan-end"
+            "echo Welcome; echo fwd-scan-begin; {SS}; {ROW}; echo fwd-scan-end"
         ));
         let Scan::Done { ports, .. } = scan else {
             panic!("{scan:?}");
@@ -243,6 +272,8 @@ mod tests {
             ("echo fwd-scan-begin; echo fwd-scan-no-tool", Scan::NoTool),
             ("echo This account is not available.; exit 1", Scan::NoShell),
             ("echo closed >&2; exit 255", failed("closed")),
+            // Nobody says how to read it.
+            ("echo fwd-scan-begin; echo x; echo fwd-scan-end", failed("")),
             (
                 "echo fwd-scan-begin; echo no memory >&2",
                 failed("no memory"),
@@ -250,7 +281,7 @@ mod tests {
         ] {
             assert_eq!(sh(script), expected);
         }
-        let cut_off = sh(&format!("echo fwd-scan-begin; {ROW}"));
+        let cut_off = sh(&format!("echo fwd-scan-begin; {SS}; {ROW}"));
         assert_eq!(cut_off, failed(""));
     }
 
@@ -310,7 +341,8 @@ mod tests {
                     false => format!("LISTEN 0 5 {address}:{port} 0.0.0.0:*"),
                 });
             let lines: Vec<_> = lines.collect();
-            Scan::done(0, ss::parse(lines.iter().map(String::as_str)))
+            let rows: Vec<_> = lines.iter().filter_map(|line| ss::row(line)).collect();
+            Scan::done(0, rows::ports(&rows).0)
         };
         let nothing = scan(&[]);
         for (addresses, expected) in [
@@ -354,5 +386,186 @@ mod tests {
         assert_eq!(opened_since(&nothing, &cut, 3000).len(), 1);
         assert!(opened_since(&nothing, &cut, 3001).is_empty());
         assert!(opened_since(&cut, &now, 3001).is_empty());
+    }
+
+    fn part(tool: Tool, lines: &[&str]) -> Part {
+        let lines = lines.iter().map(|line| line.to_string()).collect();
+        Part { tool, lines }
+    }
+
+    #[test]
+    fn what_a_tool_cannot_show_is_not_missing() {
+        let bsd = "tcp4 0 0 127.0.0.1.80 *.* LISTEN";
+        let linux = "tcp 0 0 127.0.0.1:80 0.0.0.0:* LISTEN -";
+        let mine = ["p1", "cmine", "f1", "tIPv4", "n127.0.0.1:80"];
+        let other = ["p1", "cmine", "f1", "tIPv4", "n127.0.0.1:81"];
+        let row = "LISTEN 0 5 127.0.0.1:80 0.0.0.0:*";
+        for (answer, may_miss) in [
+            (vec![part(Tool::Ss, &[row])], false),
+            (vec![part(Tool::Ss, &[row, "LISTEN 0 5 what"])], true),
+            (vec![part(Tool::Ss, &["State Recv-Q"])], true),
+            (vec![part(Tool::LinuxNetstat, &[linux])], false),
+            (vec![part(Tool::LinuxNetstat, &[])], true),
+            (vec![part(Tool::BsdNetstat, &[bsd])], false),
+            (vec![part(Tool::BsdNetstat, &[])], true),
+            (vec![part(Tool::Lsof, &mine)], true),
+            (vec![part(Tool::Lsof, &[])], true),
+            (
+                vec![part(Tool::BsdNetstat, &[bsd]), part(Tool::Lsof, &mine)],
+                false,
+            ),
+            // No program of the user listens.
+            (
+                vec![part(Tool::BsdNetstat, &[bsd]), part(Tool::Lsof, &[])],
+                false,
+            ),
+            // It started after the first one had looked.
+            (
+                vec![part(Tool::BsdNetstat, &[bsd]), part(Tool::Lsof, &other)],
+                false,
+            ),
+            // The first one is blind.
+            (
+                vec![part(Tool::BsdNetstat, &[]), part(Tool::Lsof, &mine)],
+                true,
+            ),
+        ] {
+            let scan = listening(&answer, 0);
+            assert_eq!(is_complete_for(&scan, 80), !may_miss, "{answer:?}");
+            assert_eq!(is_complete_for(&scan, 9), !may_miss, "{answer:?}");
+            let blind = Scan::done(0, vec![]);
+            let expected = match may_miss {
+                true => WhoCanConnect::NotConfirmed,
+                false => WhoCanConnect::ServerOnly,
+            };
+            assert_eq!(who_can_connect(&blind, &scan, 80), expected);
+        }
+    }
+
+    #[test]
+    fn only_a_tool_that_sees_connections_says_that_none_is_left() {
+        let bsd = "tcp4 0 0 127.0.0.1.80 127.0.0.1.9 ESTABLISHED";
+        let linux = "tcp 0 0 127.0.0.1:80 127.0.0.1:9 ESTABLISHED";
+        for (tool, lines, of_80, of_81) in [
+            (
+                Tool::BsdNetstat,
+                &[bsd][..],
+                Some(Left::Open),
+                Some(Left::Nothing),
+            ),
+            (
+                Tool::LinuxNetstat,
+                &[linux],
+                Some(Left::Open),
+                Some(Left::Nothing),
+            ),
+            (Tool::BsdNetstat, &["Active Internet"], None, None),
+            (Tool::LinuxNetstat, &[], None, None),
+            (Tool::Lsof, &[], None, None),
+            // Only asked for the one port, so nothing is an answer.
+            (
+                Tool::Ss,
+                &["State Recv-Q"],
+                Some(Left::Nothing),
+                Some(Left::Nothing),
+            ),
+        ] {
+            let answer = [part(tool, lines)];
+            assert_eq!(left_of_port(&answer, 80, &[]), of_80, "{tool:?}");
+            assert_eq!(left_of_port(&answer, 81, &[]), of_81, "{tool:?}");
+        }
+        assert_eq!(left_of_port(&[], 80, &[]), None);
+    }
+
+    /// The real script, with made-up tools.
+    #[test]
+    fn the_first_tool_that_is_there_answers() {
+        // (system, tools with what they do, the parts of the answer)
+        type Case<'a> = (
+            &'a str,
+            &'a [(&'a str, &'a str)],
+            Result<&'a [(Tool, &'a [&'a str])], Scan>,
+        );
+        let args = "echo \"$*\"";
+        let ss = ("ss", args);
+        let netstat = ("netstat", args);
+        let lsof = ("lsof", "echo lsof");
+        const FIELDS: &str = "lsof";
+        // It does not know the option for long addresses, and says so in the wrong place.
+        let old = (
+            "netstat",
+            "case $* in *W* | *l\\ * | *v*) echo usage; exit 1;; esac; echo \"$*\"",
+        );
+        let broken = |name| (name, "echo half; echo no >&2; exit 2");
+        let cases: &[Case] = &[
+            ("Linux", &[ss, netstat, lsof], Ok(&[(Tool::Ss, &["-ltnp"])])),
+            (
+                "Linux",
+                &[netstat, lsof],
+                Ok(&[(Tool::LinuxNetstat, &["-ltnpW"])]),
+            ),
+            ("Linux", &[old], Ok(&[(Tool::LinuxNetstat, &["-ltnp"])])),
+            ("Linux", &[lsof], Ok(&[(Tool::Lsof, &[FIELDS])])),
+            ("Linux", &[], Err(Scan::NoTool)),
+            // Another tool would not show the same.
+            ("Linux", &[broken("ss"), netstat, lsof], Err(failed("no"))),
+            (
+                "Linux",
+                &[broken("netstat"), lsof],
+                Err(failed("no\nno\nno")),
+            ),
+            ("Linux", &[broken("lsof")], Err(failed("no"))),
+            // Nothing to show.
+            ("Linux", &[("lsof", "exit 1")], Ok(&[(Tool::Lsof, &[])])),
+            (
+                "Darwin",
+                &[ss, netstat, lsof],
+                Ok(&[
+                    (Tool::BsdNetstat, &["-anl -p tcp"]),
+                    (Tool::Lsof, &[FIELDS]),
+                ]),
+            ),
+            (
+                "Darwin",
+                &[netstat],
+                Ok(&[(Tool::BsdNetstat, &["-anl -p tcp"])]),
+            ),
+            (
+                "Darwin",
+                &[netstat, broken("lsof")],
+                Ok(&[
+                    (Tool::BsdNetstat, &["-anl -p tcp"]),
+                    (Tool::Lsof, &["half"]),
+                ]),
+            ),
+            ("Darwin", &[broken("netstat"), lsof], Err(failed("no\nno"))),
+            ("Darwin", &[lsof], Ok(&[(Tool::Lsof, &[FIELDS])])),
+            ("Darwin", &[], Err(Scan::NoTool)),
+            ("FreeBSD", &[netstat], Ok(&[(Tool::BsdNetstat, &["-anW"])])),
+            ("FreeBSD", &[old], Ok(&[(Tool::BsdNetstat, &["-an"])])),
+            ("OpenBSD", &[netstat], Ok(&[(Tool::BsdNetstat, &["-anv"])])),
+            // Nobody knows its form.
+            ("SunOS", &[netstat], Err(Scan::NoTool)),
+        ];
+        for (system, tools, expected) in cases {
+            // Functions, because `command -v` finds them and no folder is needed. An `exit` in
+            // one would end the script.
+            let mut script = format!("PATH=/nowhere; uname() {{ echo {system}; }}\n");
+            for (name, body) in *tools {
+                script += &format!("{name}() ( {body}\n)\n");
+            }
+            // The folders that it adds can have real tools.
+            let text = script::text(Question::Listening);
+            script += &text.replace("PATH=\"$PATH:/usr/sbin:/sbin\"\n", "");
+            let limit = Duration::from_secs(10);
+            let answer = script::answer(run(Command::new("/bin/sh"), script.as_bytes(), limit));
+            let expected = (expected.as_ref().map_err(Scan::clone)).map(|parts| {
+                parts
+                    .iter()
+                    .map(|(tool, lines)| part(*tool, lines))
+                    .collect()
+            });
+            assert_eq!(answer, expected, "{system} {tools:?}");
+        }
     }
 }

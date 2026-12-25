@@ -50,6 +50,7 @@ has no twin.
 | `state-unknown-programs` | Programs the login cannot see |
 | `state-no-shell` | Host with no shell |
 | `state-no-scan-tool` | Host with no scan tool; No scan tool: forward a port by number; No scan tool: exposing always asks first |
+| `state-scan-may-miss-ports` | Not drawn: the server has only `lsof`, which shows only the programs of the user |
 | `state-host-added` | Not drawn: a host added by hand, which can be removed |
 | `state-expose-checking` | Expose: checking first, nothing open yet |
 | `state-expose-confirming` | Not drawn: the port is open and its first scan runs, so "Nothing is open yet" is wrong |

@@ -504,6 +504,14 @@ pub fn scan(host: &Host, scan_every_seconds: u32) -> Option<Message> {
     let name = label(&host.name);
     let by_number = "You can still forward a port if you know its number.";
     Some(match &host.scan {
+        Scan::Done {
+            ports,
+            may_miss_ports: true,
+            ..
+        } if ports.is_empty() => message(
+            "No ports found",
+            format!("The scan of {name} may not see every port. {by_number}"),
+        ),
         Scan::Done { ports, .. } if ports.is_empty() => message(
             "No ports found",
             format!(

@@ -13,5 +13,7 @@ mod proto;
 #[path = "../rig/mod.rs"]
 mod rig;
 mod rig_login;
+#[cfg(target_os = "linux")]
+mod scan_tools;
 mod tui;
 mod tunnels;
