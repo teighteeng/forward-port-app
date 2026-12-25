@@ -27,9 +27,8 @@ or names no host. The app writes `hosts.json` in its state folder, `~/.local/sta
 
 ## What does not work yet
 
-- **Exposing a port from the app:** it cannot list this Mac's ports yet, so "This Mac's Ports"
-  says that a tool is missing. `fwd expose` in Terminal exists, but has never run on a Mac and
-  is not part of this check.
+- **This Mac's ports:** the app lists them with the Mac's own tools, which has never run on a
+  Mac. The list still shows system services too. Exposing a port is not part of this check.
 - **Logins with a question** (a password, a passphrase, a code, or a server that ssh does not
   know yet): the app can ask now, in a window of its own, but this has never run on a Mac. In
   the first check, click Cancel if such a window opens, and do not type a real password.
