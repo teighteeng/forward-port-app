@@ -45,19 +45,19 @@ check_target() {
 }
 check_target
 
-# bin/fwd builds when it must. Its answer looks like: fwd 0.1.0 (build 1766650000)
-answer="$("$ROOT/bin/fwd" --version)" || die "bin/fwd did not build"
+# cli/fwd builds when it must. Its answer looks like: fwd 0.1.0 (build 1766650000)
+answer="$("$ROOT/cli/fwd" --version)" || die "cli/fwd did not build"
 name="${answer%% *}"
 version="$(printf '%s\n' "$answer" | sed -n 's/^[^ ]* \([0-9.]*\) (build \([0-9]*\))$/\1/p')"
 build="$(printf '%s\n' "$answer" | sed -n 's/^[^ ]* \([0-9.]*\) (build \([0-9]*\))$/\2/p')"
 [ -n "$version" ] && [ "${build:-0}" -gt 0 ] || die "cannot read a build number from: $answer"
-program="$ROOT/target/$(uname -s)-$(uname -m)/release/$name"
-[ -x "$program" ] || die "bin/fwd built nothing at target/$(uname -s)-$(uname -m)/release/$name"
+program="$ROOT/cli/target/$(uname -s)-$(uname -m)/release/$name"
+[ -x "$program" ] || die "cli/fwd built nothing at cli/target/$(uname -s)-$(uname -m)/release/$name"
 
 say "building the app..."
 swift_build() {
-  swift build -c release --package-path "$ROOT/macos" --scratch-path "$ROOT/target/swift-macos" \
-    --product ForwardPort "$@"
+  swift build -c release --package-path "$ROOT/macos" \
+    --scratch-path "$ROOT/macos/target/swift-macos" --product ForwardPort "$@"
 }
 swift_build >&2 || die "the app did not build"
 swift_out="$(swift_build --show-bin-path)" || die "cannot find the built app"
@@ -80,7 +80,7 @@ new="$STAGE/Forward Port.app"
   mkdir -p "$new/Contents/MacOS" "$new/Contents/Helpers" "$new/Contents/Resources/SampleData" &&
     cp "$swift_out/ForwardPort" "$new/Contents/MacOS/ForwardPort" &&
     cp "$program" "$new/Contents/Helpers/$name" &&
-    cp "$ROOT"/tests/fixtures/*.json "$new/Contents/Resources/SampleData/" &&
+    cp "$ROOT"/fixtures/*.json "$new/Contents/Resources/SampleData/" &&
     /usr/bin/plutil -convert xml1 -o "$new/Contents/Info.plist" "$ROOT/macos/Info.plist" &&
     /usr/bin/plutil -replace CFBundleShortVersionString -string "$version" "$new/Contents/Info.plist" &&
     /usr/bin/plutil -replace CFBundleVersion -string "$build" "$new/Contents/Info.plist" &&

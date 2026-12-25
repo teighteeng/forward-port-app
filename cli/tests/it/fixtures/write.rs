@@ -1,4 +1,4 @@
-//! `cargo run --example write-fixtures`: the only thing that writes `tests/fixtures/`.
+//! `cargo run --example write-fixtures`: the only thing that writes `fixtures/`.
 //! `cargo test` compares.
 
 #[path = "mod.rs"]

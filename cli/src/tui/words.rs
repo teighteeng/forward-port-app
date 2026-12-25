@@ -133,7 +133,7 @@ impl Down {
                     ),
                     (true, false) => format!(
                         "The background program is older than this {NAME}. Only a build made by \
-                         bin/{NAME} can replace it. {open}"
+                         cli/{NAME} can replace it. {open}"
                     ),
                 },
             ),

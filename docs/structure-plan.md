@@ -6,20 +6,20 @@
 
 ```
 forward-port-app/
-  bin/                  commands only
+  cli/                  the Rust program, with the background process that the Mac app uses
     fwd                 builds for this machine when sources changed, then runs
-    fwd-install-app     Mac only: builds the menu bar app, signs it, copies it to ~/Applications
-  src/                  the Rust program
-    main.rs             picks the role: TUI, command, daemon or askpass helper
-    cli/                commands and their --json output
-    daemon/             list of tunnels, reconnects, start and exit, crash recovery
-    ssh/                ssh command lines, config reader, login prompts
-    scan/               which ports listen, on the server and on this machine
-    proto/              messages between the daemon and its clients
-    tui/                terminal screens, one file per screen
-  tests/                Rust tests, most of them against a throwaway sshd
-    rig/                starts and stops that sshd, with its own keys and config
-    fixtures/           one JSON message per state, made from the Rust types; Rust and Swift tests read them
+    src/
+      main.rs           picks the role: TUI, command, daemon or askpass helper
+      cli/              commands and their --json output
+      daemon/           list of tunnels, reconnects, start and exit, crash recovery
+      ssh/              ssh command lines, config reader, login prompts
+      scan/             which ports listen, on the server and on this machine
+      proto/            messages between the daemon and its clients
+      tui/              terminal screens, one file per screen
+    tests/              Rust tests, most of them against a throwaway sshd
+      rig/              starts and stops that sshd, with its own keys and config
+    Cargo.toml  Cargo.lock
+    target/             build output for Rust, per machine, never synced
   macos/                the menu bar app (Swift package, no Xcode project file)
     Package.swift       adds the app target only on macOS
     Sources/
@@ -33,14 +33,16 @@ forward-port-app/
         Popover/        host list, host detail, Tunnels screen
         Windows/        login prompts, warnings, settings
     Tests/              tests for ForwardPortCore
+    fwd-install-app     Mac only: builds the menu bar app, signs it, copies it to ~/Applications
     mac-check.sh        the checks the owner runs on the Mac
+    target/             build output for Swift, per machine, never synced
+  fixtures/             one JSON message per state, made from the Rust types; Rust and Swift tests read them
   docs/                 design and this plan
     mac-check/          checklist for the owner, and the saved results (.txt)
-  target/               build output for Rust and Swift, per machine, never synced
-  Cargo.toml  Cargo.lock  README.md  CLAUDE.md  .gitignore
+  README.md  CLAUDE.md  .gitignore
 ```
 
-This is the skill's "one tool" layout plus `macos/`. It is not split into `services/` because the Swift app is a second face of the same tool. The skill keeps tests in `src/`; here the tests that run the whole program sit in a top-level `tests/`, because Cargo expects them there and Swift reads the same fixtures. Unit tests stay in `src/`. There is no `data/` (nothing is shared between machines) and no `.env.example` (no settings come from the environment).
+This is the skill's "one tool" layout, moved into `cli/`, plus `macos/` and `fixtures/`. It is not split into `services/` because the Swift app is a second face of the same tool. The skill keeps tests in `src/`; here the tests that run the whole program sit in `cli/tests/`, because Cargo expects them there. The fixtures are at the top, because Swift reads them too. Unit tests stay in `cli/src/`. There is no `data/` (nothing is shared between machines) and no `.env.example` (no settings come from the environment).
 
 ## 1. Questions for the owner
 
@@ -83,7 +85,7 @@ Use AppKit's `NSStatusItem` and `NSPopover` (the menu bar icon and its popover) 
 - **A restarted worker finds the lock taken** (a client was faster): it exits, and its parent too.
 - **Only the parent dies:** the worker sees their shared pipe close, starts a fresh `fwd daemon` and hands over to it, as in an update. The new worker waits for the lock.
 
-**Program path.** Both processes read their own path once at start and keep it. After a rebuild, Linux reports the path of a running program as `.../fwd (deleted)` (tested), which would break the restart and the login prompts. The askpass path given to ssh is always the built binary, never `bin/fwd`, which may start a build. A new askpass helper may then talk to an older daemon, so that one message never changes shape.
+**Program path.** Both processes read their own path once at start and keep it. After a rebuild, Linux reports the path of a running program as `.../fwd (deleted)` (tested), which would break the restart and the login prompts. The askpass path given to ssh is always the built binary, never `cli/fwd`, which may start a build. A new askpass helper may then talk to an older daemon, so that one message never changes shape.
 
 **Exit.** A host with no tunnels is disconnected 5 minutes after the last client stopped showing it. The daemon exits after 60 seconds with no client, no open connection and no tunnel the user still wants. A tunnel that "needs login" counts as wanted.
 
@@ -97,7 +99,7 @@ Use AppKit's `NSStatusItem` and `NSPopover` (the menu bar icon and its popover) 
 
 **Start at login** is a setting of the Mac app only; the TUI does not offer it. Linux has no start at login in version 1.
 
-**Update.** Every client says its protocol number and build number first. The build number is the time of the build, in seconds, put into the binary by `bin/fwd` when the sources changed; the later one is newer. A plain `cargo build` gets 0, so it never replaces a running daemon.
+**Update.** Every client says its protocol number and build number first. The build number is the time of the build, in seconds, put into the binary by `cli/fwd` when the sources changed; the later one is newer. A plain `cargo build` gets 0, so it never replaces a running daemon.
 
 | Client compared with daemon | What happens |
 |---|---|
@@ -259,7 +261,7 @@ The warning before opening a port to anyone, and the `!` mark, are never dropped
 
 ## 7. Build and distribution: for the owner only, built on the MacBook
 
-`fwd-install-app` builds Rust and Swift from the same sources, puts the Rust binary inside the app and signs it. Swift output goes to `target/` with `--scratch-path`. The fixtures go into the app for the demo mode.
+`fwd-install-app` builds Rust and Swift from the same sources, puts the Rust binary inside the app and signs it. Swift output goes to `macos/target/` with `--scratch-path`. The fixtures go into the app for the demo mode.
 
 **Drive.** `--scratch-path` covers only that script. Opening the package in Xcode or a plain `swift test` still creates `macos/.build` and `macos/.swiftpm`, and the Drive filter drops neither (checked). Both go in `.gitignore`. Adding them to the shared Drive filter is question 3; until then, delete them before a sync.
 
@@ -328,11 +330,11 @@ The orchestrator merges `feat/mac-app` into `main` after each Mac task whose tes
 
 | Owner | Files |
 |---|---|
-| Rust tab | `src/`, `tests/`, `Cargo.*`, `bin/fwd` |
-| Mac tab | `macos/`, `bin/fwd-install-app`; M1 also `docs/mac-check/` |
+| Rust tab | `cli/`, `fixtures/` |
+| Mac tab | `macos/`; M1 also `docs/mac-check/` |
 | Orchestrator | `docs/`, `README.md`, `CLAUDE.md`, `.gitignore` (task 1 creates the last three) |
 
-- **Protocol:** only the Rust track changes `src/proto/` and `tests/fixtures/`. The Mac tab asks the orchestrator. A new optional field is fine; anything else raises the protocol number.
+- **Protocol:** only the Rust track changes `cli/src/proto/` and `fixtures/`. The Mac tab asks the orchestrator. A new optional field is fine; anything else raises the protocol number.
 - **Git:** commit only in your own folder and branch. No merge except the two above, no rebase, no stash, no branch switching, no sync commands.
 - **Report** what was built, what was tested and what was not.
 - **Rust code only for macOS** cannot be compiled here either. Keep it small and in one file.
@@ -342,12 +344,12 @@ The orchestrator merges `feat/mac-app` into `main` after each Mac task whose tes
 - Minimum macOS 15, Apple frameworks only, no other packages. Check each SwiftUI or AppKit call against Apple's documentation, and prefer older, stable calls.
 - Put as much as possible in `ForwardPortCore`. Its client uses plain Unix sockets, because Apple's Network framework does not exist on Linux.
 - Every report says "app target not compiled".
-- The owner starts the app through `bin/fwd-install-app`, not straight from Xcode.
-- Run these from the worktree's top folder. The whole repo is mounted, because the tests read `tests/fixtures/` (both commands tested on a small sample package):
+- The owner starts the app through `macos/fwd-install-app`, not straight from Xcode.
+- Run these from the worktree's top folder. The whole repo is mounted, because the tests read `fixtures/` (both commands tested on a small sample package):
 
 ```
 docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/repo -w /repo/macos \
-  swift:6.0-jammy swift test --scratch-path /repo/target/swift-linux
+  swift:6.0-jammy swift test --scratch-path /repo/macos/target/swift-linux
 
 docker run --rm --network none -v "$PWD":/repo -w /repo/macos \
   swift:6.0-jammy sh -c 'find Sources/ForwardPort -name "*.swift" -exec swiftc -frontend -parse {} +'
@@ -414,6 +416,8 @@ Linux results are from OpenSSH 10.2 against a throwaway server, 2026-12-25. Appl
 | Detecting a stopped program behind a tunnel | Use the scan (nothing listens on the port). My test of ssh's own log for this was inconclusive |
 
 ## 11. Notes from reviews, for later tasks
+
+Paths in notes from before the layout change of 2026-12-26 are the old ones, also in the task table (section 8) and the task 1 brief (section 9): `src/`, `tests/` and `bin/fwd` are now in `cli/`, `tests/fixtures/` is `fixtures/`, `bin/fwd-install-app` is in `macos/`.
 
 - **Own state folder per tab.** From task 3 on, every tab runs the program with its own `--state-dir`. Otherwise tabs and the owner's own use share `~/.local/state/fwd`, and the newer build takes over the daemon.
 - **Task 4:** rig sessions run the owner's real login shell, so zsh reads the owner's `~/.zshenv`; it can slow or change scan tests. The scan and `-O` calls need `-F /dev/null` always, so give them their own function next to `ssh::command()`.

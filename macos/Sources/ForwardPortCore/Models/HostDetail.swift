@@ -814,7 +814,7 @@ extension Choice {
 }
 
 extension HostTarget {
-    /// The hosts that `jumpHost` goes through, as `jump_names` in `src/ssh/settings.rs`.
+    /// The hosts that `jumpHost` goes through, as `jump_names` in `cli/src/ssh/settings.rs`.
     fileprivate var jumpNames: [String] {
         (jumpHost ?? "").split(separator: ",").map { jump in
             var host = Substring(jump)

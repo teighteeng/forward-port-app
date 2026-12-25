@@ -30,7 +30,7 @@ const _: fn() = || {
     goes_to_a_thread::<client::Writer>();
 };
 
-/// What the daemon sends in this file of `tests/fixtures/`.
+/// What the daemon sends in this file of `fixtures/`.
 pub fn message(name: &str) -> DaemonMessage {
     let path = crate::fixtures::dir().join(format!("{name}.json"));
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{name}: {e}"));

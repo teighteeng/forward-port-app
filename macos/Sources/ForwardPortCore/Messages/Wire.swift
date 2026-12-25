@@ -1,7 +1,7 @@
 import Foundation
 
-/// The messages of `src/proto/` in Swift. The rules for change are at the top of its `mod.rs`;
-/// `tests/fixtures/` holds an example of every message, and the tests read them all.
+/// The messages of `cli/src/proto/` in Swift. The rules for change are at the top of its `mod.rs`;
+/// `fixtures/` holds an example of every message, and the tests read them all.
 public enum Wire {
     /// Raised by the Rust side for every change that an older reader cannot take.
     public static let protocolNumber = 1

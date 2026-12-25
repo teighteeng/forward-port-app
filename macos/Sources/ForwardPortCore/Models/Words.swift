@@ -4,7 +4,7 @@ extension Link {
     /// In place of every list for as long as there is no state to show.
     public var message: Message {
         let again = [Choice("Try Again", .tryAgain, isDefault: true)]
-        let install = "Run bin/fwd-install-app"
+        let install = "Run macos/fwd-install-app"
         switch self {
         case .starting, .connected:
             return Message("Starting", "Forward Port is starting its background program.")
@@ -176,7 +176,7 @@ extension HostsFileProblem {
         return switch self {
         case .needsNewerBuild:
             "Your list of added hosts is from a newer version of Forward Port, \(what) It is "
-                + "safe. Run bin/fwd-install-app to update this app."
+                + "safe. Run macos/fwd-install-app to update this app."
         case .damaged:
             "The file hosts.json in the state folder of Forward Port cannot be read, so the hosts "
                 + "you added are not listed and hidden hosts show again. It is left as it is."

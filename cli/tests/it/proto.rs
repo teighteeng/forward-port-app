@@ -366,7 +366,7 @@ fn tunnels_make_sense() {
 #[test]
 fn every_design_screen_has_a_fixture_or_a_reason() {
     let design = |file| {
-        let path = fixtures::dir().join("../../docs/design-src").join(file);
+        let path = fixtures::dir().join("../docs/design-src").join(file);
         fs::read_to_string(path).unwrap()
     };
     let tui = design("tui.txt");
