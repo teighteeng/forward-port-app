@@ -169,6 +169,8 @@ impl Program {
                 self.screen.take_again()?;
                 self.size = self.screen.size()?;
                 self.shown = None;
+                // The next event can be a key already, which means nothing without a screen.
+                self.draw()?;
                 vec![]
             }
             // What a shell reports for a program that a signal has ended.
