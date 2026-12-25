@@ -80,6 +80,8 @@ struct Process {
     ready: bool,
     /// Somebody asked for the end.
     closing: bool,
+    /// It has ended without being asked. What it started may still have to go.
+    died: bool,
     /// Since when the time for the login counts. None while a question is open.
     counts_since: Option<Instant>,
 }
@@ -115,6 +117,7 @@ impl Master {
                 phase: Phase::NotStarted,
                 ready: false,
                 closing: false,
+                died: false,
                 counts_since: None,
             }),
             changed: Condvar::new(),
@@ -270,6 +273,12 @@ impl Master {
     /// belong to another process yet.
     fn watch(&self, pid: u32, on_drop: impl FnOnce()) {
         wait_without_reaping(pid);
+        {
+            // Before the rest is killed: the end of a helper makes the daemon close the login,
+            // which must not count as the reason then.
+            let mut process = self.lock();
+            process.died = !process.closing;
+        }
         // The ssh for a jump host can still be there, with a question open.
         self.end_group();
         self.reap();
@@ -320,12 +329,12 @@ impl Master {
     pub fn begin_close(&self) {
         let mut process = self.lock();
         match process.phase {
-            // Why it ended counts, not that it would have been closed.
             Phase::Ended => return,
             Phase::NotStarted => process.phase = Phase::Ended,
             Phase::Preparing | Phase::Running(_) => {}
         }
-        process.closing = true;
+        // Why it ended counts, not that it would have been closed.
+        process.closing |= !process.died;
         self.changed.notify_all();
         drop(process);
         self.end_group();

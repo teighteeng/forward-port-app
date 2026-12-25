@@ -127,7 +127,7 @@ impl Daemon {
             log("ssh asked to confirm something that is not needed for the login: no");
             return helper.say_no();
         }
-        let process = asked.processes.first().copied().unwrap_or(0);
+        let process = asked.asker.pids.first().copied().unwrap_or(0);
         let Some(link) = self.links.get_mut(&id) else {
             return;
         };
@@ -145,7 +145,7 @@ impl Daemon {
             self.host(&id).touch_key = Some(question::key_to_touch(&asked.text));
             return;
         }
-        let place = asked.processes.iter().position(|&pid| Some(pid) == first);
+        let place = asked.asker.place_below(first);
         let leg = place.and_then(|place| login.way.legs.get(place));
         let question = question::sort(&asked.text, leg, &login.way);
         let named = leg.or(login.way.legs.first());
@@ -157,6 +157,7 @@ impl Daemon {
             host_id: id.clone(),
             login_host: named.map_or_else(|| id.0.as_str().into(), |leg| leg.label()),
             login_user: named.map_or("", |leg| &leg.settings.user).into(),
+            from_proxy_command: leg.is_none().then_some(true),
             wrong_answer: !matches!(question, Question::NewHostKey { .. })
                 && login.answered.contains(&(process, asked.text.clone())),
             question,

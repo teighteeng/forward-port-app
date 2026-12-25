@@ -7,6 +7,9 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf, absolute};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+/// The file name of [`Paths::login_ssh_config`]. It also tells our own ssh programs from others.
+pub const LOGIN_SSH_CONFIG: &str = "ssh_config_login";
+
 #[derive(Debug, Clone)]
 pub struct Paths {
     /// `None` leaves the choice to ssh, which then reads the user's own config.
@@ -70,7 +73,7 @@ impl Paths {
 
     /// The same for a login that can ask the user something.
     pub fn login_ssh_config(&self) -> PathBuf {
-        self.state_dir.join("ssh_config_login")
+        self.state_dir.join(LOGIN_SSH_CONFIG)
     }
 
     /// The hosts added by hand and the hidden ones, see [`crate::ssh::added`].

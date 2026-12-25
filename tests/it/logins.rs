@@ -1,25 +1,33 @@
 //! Logins that ask something: through the real daemon, helper and ssh, against a throwaway sshd.
 //! Its log counts the wrong passwords. It runs without root, so it accepts no password at all.
 
+#[cfg(target_os = "linux")]
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
+#[cfg(target_os = "linux")]
+use std::process::{Child, Stdio};
 use std::thread;
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
 use app::askpass::{SOCKET, TOKEN};
+#[cfg(target_os = "linux")]
+use app::proto::ForeignText;
 use app::proto::action::Action;
 use app::proto::prompt::Question;
 use app::proto::reply::Error;
 use app::proto::state::*;
-use app::proto::{
-    Answer, ClientKind, ClientMessage, DaemonMessage, ForeignText, Outcome, Prompt, Secret,
-};
+use app::proto::{Answer, ClientKind, ClientMessage, DaemonMessage, Outcome, Prompt, Secret};
 
 use crate::client::{Raw, is_done, signal, wait_until};
-use crate::rig::{HOST, Rig, StateDir, free_port, locked_key, user, write_private};
+use crate::rig::{
+    HOST, Rig, StateDir, free_port, locked_key, user, write_private, write_ssh_config,
+};
+#[cfg(target_os = "linux")]
+use crate::tunnels::config_port;
 use crate::tunnels::{World, host};
 
 /// What the user types. No file may ever hold it.
@@ -63,6 +71,7 @@ fn connect(name: &str) -> Action {
 }
 
 /// Until the daemon has so many. A client only sees the first one that is open.
+#[cfg(target_os = "linux")]
 fn wait_for_questions(world: &World, count: usize) {
     wait_until("the question is there", || {
         let log = fs::read_to_string(world.home.paths().daemon_log()).unwrap_or_default();
@@ -158,6 +167,7 @@ fn a_wrong_password_is_asked_again_and_then_refused() {
     let mut client = screen(&world.home, ClientKind::Tui);
     let first = ask(&mut client, HOST);
     assert_eq!(first.question, Question::Password);
+    assert_eq!(first.from_proxy_command, None);
     assert!(!first.wrong_answer);
     assert_eq!(first.login_host.as_str(), HOST);
     assert_eq!(first.login_user.as_str(), user());
@@ -633,11 +643,106 @@ fn a_touch_is_a_notice_and_other_programs_get_no_trust() {
     let theirs = prompt(&mut client);
     let server_text = ForeignText::new(&words);
     assert_eq!(theirs.question, Question::ServerSays { server_text });
+    assert_eq!(theirs.from_proxy_command, Some(true));
     assert!(!theirs.wrong_answer);
     type_in(&mut client, &theirs, "for the stranger");
     assert!(prompt(&mut client).wrong_answer);
     let output = stranger.wait_with_output().unwrap();
     assert_eq!(output.stdout, b"for the stranger\n");
+}
+
+/// Nothing was asked yet, so only the touch would keep ssh waiting for a user who is gone.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_client_that_leaves_before_a_touch_ends_the_login() {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let world = World::with(Rig::start(), |config| {
+        let own = format!("Port {}", config_port(&config));
+        let config = config.replace("  ConnectTimeout 5\n", "");
+        config.replace(&own, &format!("Port {port}"))
+    });
+    let mut client = screen(&world.home, ClientKind::Tui);
+    let mut other = screen(&world.home, ClientKind::MenuBar);
+    client.start("a1", connect(HOST));
+    wait_until("ssh runs", || world.home.masters().len() == 1);
+    let text = "Confirm user presence for key ED25519-SK SHA256:abc";
+    let touch = helper(&login_environment(&world), text, "none");
+    other.wait_for_state(|state| host(state, HOST).touch_key.is_some());
+    drop(client);
+    let state = other.wait_for_state(|state| host(state, HOST).touch_key.is_none());
+    assert_eq!(host(&state, HOST).connection, Connection::NotConnected);
+    wait_until("every ssh is gone", || login_processes(&world).is_empty());
+    let output = touch.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}
+
+/// It has the helper too, but nobody knows which server gets the answer. So its questions never
+/// look like the ones of the host, also when they have the same words.
+#[test]
+fn an_ssh_in_a_proxy_command_does_not_ask_for_the_host() {
+    let rig = Rig::start_with("Match all\n  PasswordAuthentication yes");
+    let key = rig.dir.join("locked");
+    locked_key(&key, TYPED);
+    trusting(&rig, &key);
+    let proxy_config = rig.dir.join("proxy_config");
+    let world = World::with(rig, |config| {
+        let config = config.replace("BatchMode yes", "BatchMode no");
+        let with = |name: &str, from: &str, to: &str| {
+            assert!(config.contains(from));
+            let config = config.replace("Host rig", &format!("Host {name}"));
+            config.replace(from, to)
+        };
+        let gates = [
+            with("password", "/client_key", "/host_key"),
+            with("passphrase", "/client_key", "/locked"),
+            with("host_key", "/known_hosts", "/new_known_hosts")
+                .replace("StrictHostKeyChecking yes", "StrictHostKeyChecking ask"),
+        ];
+        write_ssh_config(&proxy_config, &gates.join("\n"));
+        let file = proxy_config.display();
+        let command = format!("\n  ProxyCommand ssh -F {file} -W %h:%p ");
+        ["password", "passphrase", "host_key"]
+            .map(|gate| with("rig", "Host rig", &format!("Host by_{gate}{command}{gate}")))
+            .join("\n")
+            .replace("/client_key", "/locked")
+    });
+    let mut client = screen(&world.home, ClientKind::MenuBar);
+    let password = format!("{}@127.0.0.1's password: ", user());
+    let passphrase = format!("Enter passphrase for key '{}': ", key.display());
+    for (name, words) in [
+        ("by_password", password.as_str()),
+        (
+            "by_host_key",
+            "Are you sure you want to continue connecting",
+        ),
+        ("by_passphrase", &passphrase),
+    ] {
+        let question = ask(&mut client, name);
+        assert_eq!(question.from_proxy_command, Some(true), "{name}");
+        assert_eq!(question.login_host.as_str(), name);
+        let Question::ServerSays { server_text } = &question.question else {
+            panic!("{question:?}");
+        };
+        let shown = format!("{server_text:?}");
+        assert!(shown.contains(words.trim_end()), "{shown}");
+        if name == "by_passphrase" {
+            type_in(&mut client, &question, TYPED);
+            continue;
+        }
+        answer(&mut client, &question, Answer::Cancel);
+        assert_eq!(error(client.wait_for("a1")), CANCELLED);
+        assert_killed_in_silence(&world);
+    }
+    // The same words again, now from the ssh for the host.
+    let own = prompt(&mut client);
+    assert_eq!(own.from_proxy_command, None);
+    let key_file = key.to_str().unwrap().into();
+    assert_eq!(own.question, Question::KeyPassphrase { key_file });
+    assert!(!own.wrong_answer);
+    type_in(&mut client, &own, TYPED);
+    assert!(is_done(&client.wait_for("a1")));
 }
 
 /// The user's own time limit for a connection counts, but not the time for an answer.
@@ -720,6 +825,7 @@ fn a_question_has_two_minutes() {
 }
 
 /// Every file below a folder that has this text.
+#[cfg(target_os = "linux")]
 fn files_with(folder: &Path, text: &str) -> Vec<String> {
     let mut found = vec![];
     for entry in fs::read_dir(folder).unwrap().flatten() {

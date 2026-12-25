@@ -314,7 +314,7 @@ fn a_failed_connection_says_why() {
     assert_eq!(output.status.code(), Some(1));
 }
 
-fn config_port(config: &str) -> &str {
+pub fn config_port(config: &str) -> &str {
     let line = config
         .lines()
         .find_map(|line| line.trim().strip_prefix("Port "));

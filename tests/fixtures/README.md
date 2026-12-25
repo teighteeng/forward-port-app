@@ -71,6 +71,7 @@ has no twin.
 | `prompt-server-imitates` | A server that imitates the passphrase question |
 | `prompt-new-host-key` | First connection, confirm host key |
 | `prompt-jump-host-password` | Not drawn: ssh's own password question, asked for the jump host of maple-db |
+| `prompt-proxy-command` | Not drawn: an ssh in the ProxyCommand of the host asks, for a server that nobody knows |
 | `reply-would-open-to-anyone` | Asked for server only, the server would open it to anyone |
 | `reply-cannot-tell` | The scan cannot tell who could connect |
 | `reply-cannot-tell-no-scan` | No scan tool: exposing always asks first |

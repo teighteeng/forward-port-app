@@ -7,6 +7,7 @@ use std::os::unix::net::UnixStream;
 use std::process::Command;
 use std::time::Duration;
 
+use crate::paths::LOGIN_SSH_CONFIG;
 use crate::proto::Secret;
 use crate::proto::askpass::AskpassReply;
 use crate::proto::frame::to_line;
@@ -18,8 +19,26 @@ pub struct Asked {
     pub text: String,
     /// `SSH_ASKPASS_PROMPT`.
     pub kind: String,
+    pub asker: Processes,
+}
+
+/// Empty when the helper is already gone.
+#[derive(Debug, Default, PartialEq)]
+pub struct Processes {
     /// The ssh that asks, then the process that started that one, and so on.
-    pub processes: Vec<u32>,
+    pub pids: Vec<u32>,
+    /// Whether the ssh that asks has our config, which ssh also gives to the ssh of a jump host.
+    /// One that the user wrote in a command does not have it.
+    pub has_our_config: bool,
+}
+
+impl Processes {
+    /// How deep the ssh that asks is below `first`, the one that the daemon started. None when it
+    /// is not one of the login's own.
+    pub fn place_below(&self, first: Option<u32>) -> Option<usize> {
+        let place = self.pids.iter().position(|&pid| Some(pid) == first);
+        place.filter(|_| self.has_our_config)
+    }
 }
 
 /// Waits for its answer. Without one, ssh would send an empty password: kill the ssh first, then
@@ -57,37 +76,40 @@ impl Drop for Helper {
     }
 }
 
-/// The parent of the helper at the other end, its parent, and so on. Empty when the helper is
-/// already gone.
-pub fn processes_behind(stream: &UnixStream) -> Vec<u32> {
+/// The parent of the helper at the other end, its parent, and so on.
+pub fn processes_behind(stream: &UnixStream) -> Processes {
     let mut command = Command::new("ps");
-    command.args(["-A", "-o", "pid=", "-o", "ppid="]);
+    command.args(["-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "args="]);
     let Some(helper) = peer(stream) else {
-        return vec![];
+        return Processes::default();
     };
     let Ok(output) = run(command, b"", Duration::from_secs(5)) else {
-        return vec![];
+        return Processes::default();
     };
     parents(helper, &String::from_utf8_lossy(&output.stdout))
 }
 
-fn parents(of: u32, ps: &str) -> Vec<u32> {
-    let parent = |pid: u32| {
+fn parents(of: u32, ps: &str) -> Processes {
+    let row = |pid: u32| {
         ps.lines().find_map(|line| {
-            let mut numbers = line.split_whitespace().map(str::parse);
-            match (numbers.next()?, numbers.next()?) {
-                (Ok(number), Ok(parent)) if number == pid => Some(parent),
-                _ => None,
-            }
+            let (number, rest) = line.trim_start().split_once(' ')?;
+            let (parent, args) = rest.trim_start().split_once(' ')?;
+            (number.parse() == Ok(pid)).then_some((parent.parse().ok()?, args))
         })
     };
-    let mut found = Vec::new();
+    let mut pids: Vec<u32> = Vec::new();
     let mut last = of;
-    while let Some(next) = parent(last).filter(|&next| next > 1 && !found.contains(&next)) {
-        found.push(next);
+    while let Some((next, _)) = row(last).filter(|(next, _)| *next > 1 && !pids.contains(next)) {
+        pids.push(next);
         last = next;
     }
-    found
+    // Only the name: ps can write another character for one of the folder.
+    let ours = format!("/{LOGIN_SSH_CONFIG}");
+    let asks = pids.first().and_then(|&pid| row(pid));
+    Processes {
+        has_our_config: asks.is_some_and(|(_, args)| args.contains(&ours)),
+        pids,
+    }
 }
 
 /// The process at the other end.
@@ -126,12 +148,23 @@ mod tests {
 
     #[test]
     fn the_parents_come_from_ps() {
-        let ps = "    1     0\n   10     1\n   11    10\n   12    11\n   13    12\n  bad line\n";
-        assert_eq!(parents(13, ps), [12, 11, 10]);
-        assert!(parents(10, ps).is_empty());
-        assert!(parents(99, ps).is_empty());
+        let ps = "    1     0 init\n   10     1 fwd daemon\n\
+                  \x20  11    10 ssh -F /x/ssh_config_login rig\n\
+                  \x20  12    11 ssh -F /x/ssh_config_login -W [b]:22 a\n\
+                  \x20  13    12 fwd text\n   14    11 ssh a\n   15    14 fwd text\n  bad line\n";
+        let own = parents(13, ps);
+        assert_eq!(own.pids, [12, 11, 10]);
+        assert_eq!(own.place_below(Some(11)), Some(1));
+        assert_eq!(own.place_below(Some(99)), None);
+        assert_eq!(own.place_below(None), None);
+        // As deep as the one for a jump host, but from a command of the user.
+        let other = parents(15, ps);
+        assert_eq!(other.pids, [14, 11, 10]);
+        assert_eq!(other.place_below(Some(11)), None);
+        assert_eq!(parents(10, ps), Processes::default());
+        assert_eq!(parents(99, ps), Processes::default());
         // Never without end.
-        assert_eq!(parents(5, "5 6\n6 5\n"), [6, 5]);
+        assert_eq!(parents(5, "5 6 a\n6 5 b\n").pids, [6, 5]);
     }
 
     #[test]
@@ -140,6 +173,6 @@ mod tests {
         assert_eq!(peer(&ours), Some(std::process::id()));
         // SAFETY: takes nothing and cannot fail.
         let parent = unsafe { libc::getppid() } as u32;
-        assert_eq!(processes_behind(&ours).first(), Some(&parent));
+        assert_eq!(processes_behind(&ours).pids.first(), Some(&parent));
     }
 }
