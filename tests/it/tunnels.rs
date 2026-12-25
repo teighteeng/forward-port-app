@@ -324,10 +324,13 @@ pub fn config_port(config: &str) -> &str {
 /// Each of these would break the master or open something on its own.
 #[test]
 fn the_users_config_cannot_change_what_the_master_does() {
-    let port = free_port();
-    let world = World::with(Rig::start(), |config| {
+    let rig = Rig::start();
+    // A file and not a port: another test could listen on that.
+    let opened = rig.dir.join("opened");
+    let socket = opened.display();
+    let world = World::with(rig, |config| {
         format!(
-            "{config}  LocalForward 127.0.0.1:{port} 127.0.0.1:1
+            "{config}  LocalForward {socket} 127.0.0.1:1
   ControlMaster auto
   ControlPath none
   ControlPersist yes
@@ -341,7 +344,7 @@ fn the_users_config_cannot_change_what_the_master_does() {
     });
     let tunnel = world.forward(program("hello"));
     assert_eq!(ask(tunnel.local_port).as_deref(), Some("hello"));
-    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    assert!(!opened.exists());
     // Another address of this machine: the forward listens on 127.0.0.1 only.
     assert!(TcpStream::connect(("127.0.0.2", tunnel.local_port)).is_err());
     let master = world.master();
