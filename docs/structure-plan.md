@@ -455,3 +455,6 @@ Linux results are from OpenSSH 10.2 against a throwaway server, 2026-12-25. Appl
   3. `@State` macro, "External macro implementation not found": the build is not using the full Xcode.
   4. Actor or overload errors in `Binding(get:set:)` closures: `TunnelViews.swift`, `SettingsView.swift`, `PartViews.swift`.
   5. `DialogWindow(contentViewController:)` in `WindowsController.swift`: the subclass should inherit it; no compiler has shown it.
+- **Task 8:** `remove_host` also removes the saved tunnels of that host.
+- **Task 13 (and the Mac):** when the user's config has a host with the name of an added one, the added one wins and the host page says "Your SSH config also has a host web. This one is used here." When `ssh -G` fails, put ssh's sentence into a warning instead of only "settings not read". Check the visible or opened host for reachability first. Later, as an optional field: "Uses a ProxyCommand", because the shown address may not be where the connection goes.
+- **Mac M4c step B** (shows_list, the hosts file banner, Remove Host reasons) stays out of main until the owner's Mac result is there, so "nothing connects before a click" stays true in the check.
