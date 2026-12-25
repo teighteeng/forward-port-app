@@ -25,6 +25,16 @@ pub struct World {
     pub rig: Rig,
 }
 
+/// Next to the reason of a failed test.
+impl Drop for World {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            let log = fs::read_to_string(self.home.paths().daemon_log());
+            eprintln!("the daemon said:\n{}", log.unwrap_or_default());
+        }
+    }
+}
+
 impl World {
     pub fn new() -> World {
         Self::with(Rig::start(), |config| config)
@@ -434,7 +444,8 @@ fn a_lost_connection_stops_its_tunnels_and_they_can_start_again() {
     let start = Action::Start {
         tunnel_id: tunnel.id.clone(),
     };
-    assert!(is_done(&client.act("a1", start)));
+    let started = client.act("a1", start);
+    assert!(is_done(&started), "{started:?}");
     let state = client.state.take().unwrap();
     assert_eq!(state.tunnels[0].status, TunnelStatus::Open);
     assert_eq!(state.tunnels[0].id, tunnel.id);
