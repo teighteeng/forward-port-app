@@ -8,7 +8,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::Event;
 use super::journal::{Entry, Journal, Phase};
@@ -21,6 +21,10 @@ use crate::ssh::master::{Failure, Master};
 use crate::ssh::run::{Output, RunError};
 use crate::ssh::way::Way;
 use crate::ssh::{changed, environment};
+
+/// How often ssh is asked again when it refuses a forward.
+const REFUSED_TRIES: usize = 3;
+const REFUSED_PAUSE: Duration = Duration::from_millis(100);
 
 /// Every job gets one answer, unless the connection ends first.
 pub enum Job {
@@ -363,7 +367,17 @@ fn forward(
         expose: None,
     });
     written.map_err(|text| refused(Refusal::Other, &text))?;
-    let result = master.control(&["-O", "forward", "-L", &argument]);
+    let ask = || master.control(&["-O", "forward", "-L", &argument]);
+    let mut result = ask();
+    // For a moment, ssh can find our own look at the port there: a program that another thread
+    // started just then has a copy of that socket until its exec closes it.
+    for _ in 0..REFUSED_TRIES {
+        if !result.as_ref().is_ok_and(is_refusal) {
+            break;
+        }
+        thread::sleep(REFUSED_PAUSE);
+        result = ask();
+    }
     match result {
         Ok(output) if output.status.success() => Ok(OpenForward {
             argument,

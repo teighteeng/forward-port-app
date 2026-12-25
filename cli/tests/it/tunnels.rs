@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::{BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::{Command, Output, Stdio};
 use std::thread;
@@ -17,7 +18,7 @@ use app::proto::{
 use app::ssh::master::{Failure, Master, Masters};
 
 use crate::client::{Raw, is_done, signal, wait_until};
-use crate::rig::{HOST, Rig, StateDir, free_port};
+use crate::rig::{HOST, Rig, StateDir, free_port, write_private};
 
 /// The daemon goes first, then its server.
 pub struct World {
@@ -153,6 +154,54 @@ pub fn ask(port: u16) -> Option<String> {
     let mut text = String::new();
     stream.read_to_string(&mut text).ok()?;
     Some(text)
+}
+
+/// Starts the daemon with this script as its `ssh`.
+pub fn start_with_ssh(world: &World, script: &str) {
+    let bin = world.rig.dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    write_private(&bin.join("ssh"), script);
+    fs::set_permissions(bin.join("ssh"), fs::Permissions::from_mode(0o700)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let started = world.home.fwd(&["status"]).env("PATH", path).status();
+    assert!(started.unwrap().success());
+}
+
+/// For a moment after our own look at the port, ssh can find it taken.
+#[test]
+fn ssh_is_asked_again_when_it_refuses_a_free_port() {
+    let world = World::new();
+    let tries = world.rig.dir.join("tries");
+    let script = |refusals: usize| {
+        format!(
+            "#!/bin/sh\ncase \" $* \" in\n*\" -O forward -L \"*)\n echo >>{0}\n \
+             if [ $(wc -l <{0}) -le {refusals} ]; then\n \
+             echo 'mux_client_forward: forwarding request failed: Port forwarding failed' >&2\n \
+             exit 255\n fi ;;\nesac\nexec /usr/bin/ssh \"$@\"\n",
+            tries.display()
+        )
+    };
+    start_with_ssh(&world, &script(3));
+    let tunnel = world.forward(program("hello"));
+    assert_eq!(ask(tunnel.local_port).as_deref(), Some("hello"));
+    assert_eq!(fs::read_to_string(&tries).unwrap().len(), 4);
+
+    // It does not go on for ever.
+    fs::remove_file(&tries).unwrap();
+    write_private(&world.rig.dir.join("bin/ssh"), &script(99));
+    let mut client = Raw::join(&world.home);
+    let action = Action::Forward {
+        host_id: HOST.into(),
+        server_port: program("hello"),
+        local_port: free_port(),
+    };
+    let Outcome::Failed { error, ssh_text } = client.act("a", action) else {
+        panic!("it is open")
+    };
+    let (reason, tunnel_id) = (Refusal::Other, None);
+    assert_eq!(error, Error::Refused { reason, tunnel_id });
+    assert!(format!("{ssh_text:?}").contains("Port forwarding failed"));
+    assert_eq!(fs::read_to_string(&tries).unwrap().len(), 4);
 }
 
 #[test]
