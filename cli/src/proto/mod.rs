@@ -1,5 +1,5 @@
 //! Messages between the daemon and its clients: the contract that the Rust side and the
-//! Swift app both build on. `tests/fixtures/` holds an example of every message.
+//! Swift app both build on. `fixtures/` holds an example of every message.
 //!
 //! One JSON object per line over a private Unix socket (see [`frame`]):
 //!

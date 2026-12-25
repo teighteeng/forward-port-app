@@ -3,11 +3,11 @@ import XCTest
 
 @testable import ForwardPortCore
 
-/// The message fixtures that the Rust side writes, see `tests/fixtures/README.md`.
+/// The message fixtures that the Rust side writes, see `fixtures/README.md`.
 enum Fixtures {
     static let folder = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
-        .appendingPathComponent("../../../tests/fixtures", isDirectory: true).standardizedFileURL
+        .appendingPathComponent("../../../fixtures", isDirectory: true).standardizedFileURL
 
     /// "Now" in all of them.
     static let now = 1_798_200_000

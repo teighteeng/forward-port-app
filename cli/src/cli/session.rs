@@ -209,7 +209,7 @@ fn update_needed(daemon_is_older: bool) -> String {
     } else {
         (
             format!("the running daemon is older than this {NAME}"),
-            format!("Only a build made by bin/{NAME} can replace it."),
+            format!("Only a build made by cli/{NAME} can replace it."),
         )
     };
     format!("Update needed: {older}. {what_to_do}")

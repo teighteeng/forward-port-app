@@ -1,4 +1,4 @@
-//! What `tests/fixtures/` holds. Shared by the test that compares and the command that writes.
+//! What `fixtures/` holds. Shared by the test that compares and the command that writes.
 
 mod flows;
 mod messages;
@@ -105,7 +105,7 @@ pub fn all() -> Vec<Fixture> {
 }
 
 pub fn dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures")
 }
 
 /// File name and content of everything in the folder.
@@ -125,8 +125,9 @@ fn readme(all: &[Fixture]) -> String {
     let mut text = format!(
         "# Message fixtures
 
-Written by `cargo run --example write-fixtures` from the Rust types in `src/proto/` and the
-data in `tests/it/fixtures/`. Do not edit them by hand: `cargo test` fails on any difference.
+Written by `cargo run --example write-fixtures`, run in `cli/`, from the Rust types in
+`cli/src/proto/` and the data in `cli/tests/it/fixtures/`. Do not edit them by hand: `cargo test`
+fails on any difference.
 
 - Every file is one JSON object with a \"type\". `state-*`, `reply-*`, `welcome-*` and
   `prompt-*` are lines the daemon sends (on the wire without the spaces).

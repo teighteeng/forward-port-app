@@ -6,8 +6,8 @@ import XCTest
 final class HostsTests: XCTestCase {
     private static let newer =
         "Your list of added hosts is from a newer version of Forward Port, so added hosts are not "
-        + "listed and hidden hosts show again. It is safe. Run bin/fwd-install-app to update this "
-        + "app."
+        + "listed and hidden hosts show again. It is safe. Run macos/fwd-install-app to update "
+        + "this app."
     private static let fixture = "state-added-hosts-need-newer-build"
 
     func testSaysThatTheAddedHostsCannotBeUsed() throws {

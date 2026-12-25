@@ -3,8 +3,7 @@
 # A checksum decides, not file times: Drive sync keeps file times, so a changed source
 # can arrive older than the binary, and cargo would skip it too.
 set -uo pipefail
-HERE="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)"
-CRATE="$(dirname -- "$HERE")"
+CRATE="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)"
 NAME="$(sed -n 's/^name = "\([^"]*\)".*/\1/p' "$CRATE/Cargo.toml" | head -n 1)"
 TARGET="$CRATE/target/$(uname -s)-$(uname -m)"
 BIN="$TARGET/release/$NAME"

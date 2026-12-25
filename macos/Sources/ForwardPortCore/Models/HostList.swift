@@ -117,7 +117,8 @@ public struct HostList: Equatable, Sendable {
             case .savedTunnelsNeedNewerBuild:
                 Banner(
                     "Your saved tunnels are from a newer version of Forward Port, so they are "
-                        + "not listed. They are safe. Run bin/fwd-install-app to update this app.")
+                        + "not listed. They are safe. Run macos/fwd-install-app to update this "
+                        + "app.")
             }
         }
         if let problem = state.hostsFileProblem { banners.append(Banner(problem.sentence)) }

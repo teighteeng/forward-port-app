@@ -1,5 +1,5 @@
 [package]
-name = "fwd" # the command name; renaming: this line and the file name of bin/fwd
+name = "fwd" # the command name; renaming: this line and the file name of cli/fwd
 version = "0.1.0"
 edition = "2024"
 description = "Forward and expose ports over SSH"
@@ -9,7 +9,7 @@ publish = false
 [lib]
 name = "app"
 
-# Writes tests/fixtures/: cargo run --example write-fixtures
+# Writes ../fixtures/: cargo run --example write-fixtures
 [[example]]
 name = "write-fixtures"
 path = "tests/it/fixtures/write.rs"

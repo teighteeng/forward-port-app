@@ -1,4 +1,4 @@
-/// What the app asks the daemon to do. `src/proto/action.rs` says what each one means.
+/// What the app asks the daemon to do. `cli/src/proto/action.rs` says what each one means.
 public enum DaemonAction: Equatable, Sendable, Encodable {
     case connect(HostId)
     case disconnect(HostId)

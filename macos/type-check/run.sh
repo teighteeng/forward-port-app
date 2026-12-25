@@ -6,12 +6,12 @@
 # A call that is new in the app needs its signature added here, copied from Apple's page.
 set -uo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-[ "$(uname -s)" = Linux ] || { printf 'type-check: on a Mac use bin/fwd-install-app\n' >&2; exit 1; }
-mkdir -p "$ROOT/target/type-check" || exit 1
+[ "$(uname -s)" = Linux ] || { printf 'type-check: on a Mac use macos/fwd-install-app\n' >&2; exit 1; }
+mkdir -p "$ROOT/macos/target/type-check" || exit 1
 docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$ROOT:/repo" \
   -w /repo/macos swift:6.0-jammy bash -c '
 set -euo pipefail
-out=/repo/target/type-check
+out=/repo/macos/target/type-check
 flags=(-I "$out" -module-cache-path "$out/cache")
 module() { # name, files
   local name="$1"

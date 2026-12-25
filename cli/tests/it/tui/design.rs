@@ -264,7 +264,7 @@ const CASES: &[Case] = &[
 ];
 
 fn design() -> BTreeMap<String, Vec<String>> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/design-src/tui.txt");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/design-src/tui.txt");
     let text = std::fs::read_to_string(path).unwrap();
     let screens = text.split("## ").skip(1);
     screens

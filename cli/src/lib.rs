@@ -13,7 +13,7 @@ pub mod tui;
 /// The command name, from Cargo.toml.
 pub const NAME: &str = env!("CARGO_PKG_NAME");
 
-/// Seconds since 1970 when `bin/` built this binary; 0 for a plain `cargo build`.
+/// Seconds since 1970 when `cli/fwd` built this binary; 0 for a plain `cargo build`.
 /// It is read here, in the library, so that a new number recompiles the library.
 pub fn build_number() -> u64 {
     option_env!("APP_BUILD")
