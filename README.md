@@ -3,7 +3,7 @@
 `fwd` forwards and exposes ports over SSH: a terminal screen, commands and a macOS menu
 bar app on one shared background process. For the owner only, local git only.
 
-**State:** project setup only. No tunnels yet. The plan is in
+**State:** project setup and the message format between the daemon and its screens. No tunnels yet. The plan is in
 [docs/structure-plan.md](docs/structure-plan.md).
 
 ## Run
