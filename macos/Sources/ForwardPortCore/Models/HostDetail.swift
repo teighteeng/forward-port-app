@@ -95,20 +95,25 @@ public struct HostDetail: Equatable, Sendable {
         public var filter = ""
         public var showsSystemPorts = false
         public var form: PortForm? {
-            didSet { typed = form?.field?.value ?? "" }
+            didSet {
+                typed = form?.field?.value ?? ""
+                formProblem = nil
+            }
         }
+        // A text field may write the same text again when Return ends the editing. That must not
+        // take away the message that Return has just brought.
         /// In the field of `form`.
         public var typed = "" {
-            didSet { formProblem = nil }
+            didSet { if typed != oldValue { formProblem = nil } }
         }
         /// Below that field, after a try with something that is no port number.
         public internal(set) var formProblem: String?
         /// In the two fields of `ByNumber`.
         public var serverPort = "" {
-            didSet { numberProblem = nil }
+            didSet { if serverPort != oldValue { numberProblem = nil } }
         }
         public var localPort = "" {
-            didSet { numberProblem = nil }
+            didSet { if localPort != oldValue { numberProblem = nil } }
         }
         public internal(set) var numberProblem: String?
         public var accepted: Set<ProgramChange> = []
@@ -255,7 +260,9 @@ public struct HostDetail: Equatable, Sendable {
         _ host: RemoteHost, _ tunnels: [Tunnel], clientId: ClientId?
     ) -> Message? {
         let name = host.name
-        let tryAgain = Choice("Try Again", .send(.connect(host.id)), isDefault: true)
+        func tryAgain(isDefault: Bool) -> Choice {
+            Choice("Try Again", .send(.connect(host.id)), isDefault: isDefault)
+        }
         let hide = Choice("Hide Host", .send(.hideHost(host.id, hidden: true)))
         switch host.connection {
         case .notConnected:
@@ -278,13 +285,14 @@ public struct HostDetail: Equatable, Sendable {
                 "Logging in from \(client.place)",
                 "Finish the login there. If \(closing) closes, the login is cancelled.")
         case .failed(let reason, let text):
-            return failed(reason, host, sshText: text, [hide, tryAgain])
+            return failed(reason, host, sshText: text,
+                [hide, tryAgain(isDefault: reason != .hostKeyChanged)])
         case .hostKeyChanged:
             return Message(
                 "The host key of \(name) changed",
                 // Until M4 brings the window with the details.
                 "Forward Port did not connect. This version cannot show what changed yet.",
-                [Choice("Try Again", .send(.connect(host.id)))])
+                [tryAgain(isDefault: false)])
         case .connected where host.scan == .noShell:
             return Message(
                 "\(name) has no shell",
@@ -457,6 +465,7 @@ public struct HostDetail: Equatable, Sendable {
             // The filter also looks at the hidden ones.
             let hidden =
                 input.side == .server || filtered ? 0 : ports.filter { $0.isHidden(tunnels) }.count
+            let samePort = Dictionary(grouping: ports, by: \.port)
             var copies: [PortRow.ID: Int] = [:]
             let rows = ports.compactMap { port -> PortRow? in
                 guard
@@ -468,7 +477,7 @@ public struct HostDetail: Equatable, Sendable {
                     port: port.port, addresses: port.addresses, program: port.program, copy: 0)
                 let copy = copies[plain, default: 0]
                 copies[plain] = copy + 1
-                let twins = ports.filter { $0.port == port.port }
+                let twins = samePort[port.port] ?? []
                 return PortRow(port, copy: copy, twins: twins, host, tunnels, input)
             }
             guard !rows.isEmpty || hidden > 0 else {

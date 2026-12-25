@@ -43,10 +43,13 @@ struct TunnelListView: View {
     }
 
     private var scope: some View {
-        Picker(
+        // Apple's `Binding` takes closures that belong to no actor, and those cannot call the
+        // model's own method.
+        let perform: (Command) -> Void = model.perform
+        return Picker(
             TunnelList.scopeLabel,
             selection: Binding(
-                get: { list.scope.host }, set: { model.perform(.showTunnels($0)) })
+                get: { list.scope.host }, set: { perform(.showTunnels($0)) })
         ) {
             ForEach(list.scopes) { scope in
                 Text(scope.title).tag(scope.host)

@@ -7,26 +7,28 @@ struct PopoverView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(spacing: 0) {
+        // Made once for all of this, because it looks at every port and tunnel.
+        let host = model.popover.hostDetail
+        return VStack(spacing: 0) {
             if model.popover.sample != nil { sampleBanner }
             if let notice = model.popover.notice {
                 NoticeView(notice: notice, perform: model.perform)
                 Divider()
             }
-            screen.frame(maxWidth: .infinity, maxHeight: .infinity)
+            screen(host).frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             MacCheckView(model: model)
             Divider()
-            footer
+            footer(host)
         }
         .frame(width: Self.size.width, height: Self.size.height)
     }
 
     @ViewBuilder
-    private var screen: some View {
+    private func screen(_ host: HostDetail?) -> some View {
         if let message = model.popover.message {
             MessageView(message: message, perform: model.perform)
-        } else if let host = model.popover.hostDetail {
+        } else if let host {
             HostDetailView(model: model, host: host)
         } else if let list = model.popover.tunnelList {
             TunnelListView(model: model, list: list)
@@ -35,9 +37,9 @@ struct PopoverView: View {
         }
     }
 
-    private var footer: some View {
+    private func footer(_ host: HostDetail?) -> some View {
         HStack(spacing: 12) {
-            if let host = model.popover.hostDetail, let scanned = host.scanned {
+            if let host, let scanned = host.scanned {
                 ScanAgeView(model: model, scanned: scanned)
                 Spacer(minLength: 0)
                 IconButton(symbol: "arrow.clockwise", label: HostDetail.scanLabel) {

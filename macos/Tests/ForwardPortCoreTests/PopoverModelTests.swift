@@ -177,6 +177,8 @@ final class PopoverModelTests: XCTestCase {
             XCTAssertEqual(model.confirmForm(), [])
             XCTAssertNotNil(model.page.form, "stays for another try")
             XCTAssertEqual(model.page.formProblem, PortForm.wrongPort)
+            model.page.typed = "none"
+            XCTAssertEqual(model.page.formProblem, PortForm.wrongPort, "the same text again")
             model.page.typed = free
             XCTAssertNil(model.page.formProblem)
             XCTAssertEqual(
@@ -252,6 +254,9 @@ final class PopoverModelTests: XCTestCase {
         model.page.serverPort = "5432"
         XCTAssertEqual(model.forwardByNumber(), [])
         XCTAssertEqual(model.page.numberProblem, PortForm.wrongPort)
+        model.page.serverPort = "5432"
+        model.page.localPort = ""
+        XCTAssertEqual(model.page.numberProblem, PortForm.wrongPort, "the same text again")
         model.page.localPort = "15432"
         XCTAssertNil(model.page.numberProblem)
         let action = DaemonAction.forward("h5", serverPort: 5432, localPort: 15432)

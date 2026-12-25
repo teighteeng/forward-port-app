@@ -176,10 +176,19 @@ look() {
     ask "Does the window say why?"
   fi
   ask "Click the gear at the bottom right, then Sample Data, then Main. Is there a yellow \"Sample data\" line and a list of hosts?"
+  printf '\nThe window closes when you come back here. Click the icon: it opens where you left it.\n'
+  ask "Click the first host, atlas-staging. Do you see its tunnels, and a list of ports below them?"
+  ask "Click \"This Mac's Ports\". Does the list of ports change?"
+  printf '\nThe next question is the most important one.\n'
+  ask "In that list, click the small arrow beside Expose at port 4000, then \"Open to Anyone...\". A question opens under the port. Press Return. Does the question close WITHOUT the line \"This is sample data, so nothing was sent.\"? (If that line shows, answer n.)"
+  ask "Click the same arrow, then \"Choose Server Port...\". Type abc in the field and press Return. Does \"Type a port number from 1 to 65535.\" show under the field, and stay there?"
+  ask "Click Cancel, then the arrow at the top left. In the list of hosts, click Tunnels. Do you see a list of tunnels?"
+  ask "Click the arrow at the top left. Is the list of hosts back?"
+  ask "On all these screens, was all text complete, with nothing cut off or on top of other text? (Long names may end in dots.)"
   ask "Click Leave Sample Data. Is the yellow line gone?"
   ask "At the bottom, click Active, then Problem, then Idle. Does the menu bar icon change each time?"
   ask "Is every icon easy to see, and all text easy to read?"
-  ask "Click the icon again. Does the window close?"
+  ask "Open the window, then click the icon again. Does the window close?"
   ask "Open it once more, then click on the desktop. Does the window close?"
 }
 

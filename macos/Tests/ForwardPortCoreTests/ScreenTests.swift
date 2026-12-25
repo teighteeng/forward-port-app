@@ -293,6 +293,16 @@ final class ScreenTests: XCTestCase {
         let byNumber = closed.changing("h1") { $0.scan = .noTool }
         XCTAssertEqual(defaults(try host("h1", byNumber)), ["Keep Closed"])
         XCTAssertEqual(defaults(try host("h1", byNumber) { $0.serverPort = "5" }), ["Forward"])
+        // Going on after a changed host key is never one key away.
+        let changed = try Fixtures.state("state-host-key-changed")
+        XCTAssertEqual(defaults(try host("h1", changed)), [])
+        for (reason, expected) in [
+            (ConnectFailure.hostKeyChanged, []), (.unreachable, ["Try Again"]),
+        ] {
+            let failed = changed.changing("h1") { $0.connection = .failed(reason, sshText: []) }
+            XCTAssertEqual(defaults(try host("h1", failed)), expected)
+        }
+
         let alone = try Fixtures.state("state-no-scan-tool")
         XCTAssertEqual(defaults(try host("h5", alone)), ["Forward"])
     }
