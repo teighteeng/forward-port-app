@@ -36,6 +36,10 @@ public struct HostDetail: Equatable, Sendable {
         public let program: String
         public let programIsKnown: Bool
         public let detail: String
+        /// The tooltip of `detail`: always the addresses.
+        public let detailHelp: String
+        /// `detail` says why the port cannot be had: no button and no menu.
+        public let isNotReached: Bool
         /// The tunnel this port already has, in place of the button.
         public let tunnel: StatusLine?
         public let main: Choice?
@@ -631,7 +635,9 @@ extension HostDetail.PortRow {
         program = port.program ?? "Unknown"
         programIsKnown = port.program != nil
         let usually = port.usually.map { ", \(port.port) is usually \($0)" } ?? ""
-        detail = port.addresses.joined(separator: ", ") + usually
+        let addresses = port.addresses.joined(separator: ", ") + usually
+        // Found in all twins: the reached one can be a hidden system port.
+        let reached = twins.first { $0.notReached != true }
 
         // With two programs on one port, the tunnel's own program tells which row it is. When
         // it does not, every one of them shows it.
@@ -650,11 +656,23 @@ extension HostDetail.PortRow {
         let worst = own.first(where: \.mayBeOpenToAnyone)?.portLine
         tunnel = worst ?? line
 
+        isNotReached = tunnel == nil && port.notReached == true
+        detailHelp = addresses
+        if !isNotReached {
+            detail = addresses
+        } else if let reached {
+            let other = reached.program ?? "an unknown program"
+            detail = "ssh reaches \(other) on port \(port.port), not this one"
+        } else {
+            // Our own tunnel is what is left out of the list.
+            detail = "Port \(port.port) leads to one of your tunnels, not to this program"
+        }
+
         let place: PortForm.Place =
             isServer ? .serverPort(host.id, port.port) : .localPort(host.id, port.port)
-        form = input.form?.place == place && copy == 0 && twins.first == port ? input.form : nil
+        form = input.form?.place == place && copy == 0 && reached == port ? input.form : nil
 
-        guard tunnel == nil else {
+        guard tunnel == nil, !isNotReached else {
             (main, menuLabel, menu) = (nil, "", [])
             return
         }
