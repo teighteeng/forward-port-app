@@ -435,3 +435,6 @@ Linux results are from OpenSSH 10.2 against a throwaway server, 2026-12-25. Appl
   - A test checks that Swift's protocol number equals the one in the fixtures' `hello`.
 - **Mac app target:** Swift language mode 5 for the app target, 6 for ForwardPortCore, because nobody can compile the app target on Linux and strict concurrency errors are the most likely first-build failures.
 - **Local Network check on the Mac** needs a real `fwd` that connects, so it waits until task 4 is merged.
+- **Task 8 (expose):** when the user allows "anyone" on a tunnel that was asked for as server only (`allow_anyone`), the daemon sets `asked_for` to anyone. The app decides the wording and the default button of a later refusal from `asked_for` alone.
+- **Merge order:** Rust task 7 (login prompts) is not merged into main before Mac M4, because the app cannot show a login question until then and a login would hang. Rust task 4 is not merged into main before the owner's first Mac try, because that check assumes a daemon that reads no hosts.
+- **Known, left as is:** a second `handing_over` after the app's own start says "daemon is older", which is wrong if an old terminal client started its daemon in the gap. Try Again solves it.
