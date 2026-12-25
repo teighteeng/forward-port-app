@@ -4,7 +4,7 @@
 //!
 //! [`probe`]: super::probe
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -21,8 +21,8 @@ use crate::proto::state::{
     Answering, ClosedReason, Direction, PortUser, Refusal, Scan, Tunnel, TunnelStatus,
     WhoCanConnect,
 };
-use crate::proto::{ForeignText, HostId, Outcome, TunnelId};
-use crate::scan::who_can_connect;
+use crate::proto::{ForeignText, HostId, Label, Outcome, TunnelId};
+use crate::scan::{addresses, who_still_can};
 use crate::ssh::master::Master;
 
 /// What the daemon remembers of an expose while it runs.
@@ -34,6 +34,8 @@ pub struct Watch {
     since: Option<Instant>,
     /// The port on this connection, once it is open.
     pub forwarded: Option<Arc<Forwarded>>,
+    /// Where the port listens on the server. Empty until a scan has shown it.
+    pub ours: Vec<Label>,
     /// Where it leads, see [`Here`].
     address: Option<IpAddr>,
     /// The program that the user exposed. Missing until one is there.
@@ -245,7 +247,14 @@ impl Daemon {
         }
     }
 
-    pub fn exposed(&mut self, id: &TunnelId, now: WhoCanConnect, here: Here, since: Instant) {
+    pub fn exposed(
+        &mut self,
+        id: &TunnelId,
+        now: WhoCanConnect,
+        here: Here,
+        ours: Vec<Label>,
+        since: Instant,
+    ) {
         let Some(run) = self.runs.get_mut(id) else {
             return;
         };
@@ -253,6 +262,7 @@ impl Daemon {
         let Some(watch) = &mut run.watch else { return };
         watch.since = Some(since);
         watch.address = here.address;
+        watch.ours = ours;
         watch.is_unsure = false;
         if watch.behind.is_none() {
             watch.behind.clone_from(&here.behind);
@@ -303,12 +313,14 @@ impl Daemon {
 
     // Scans
 
-    /// What a scan of the server says about who can connect. It takes our own ports out of it.
+    /// What a scan of the server says about who can connect. It takes our own ports out of it,
+    /// and leaves other programs that have the same port on another address.
     pub fn look_at_exposed(&mut self, id: &HostId, scan: &mut Scan, started: Option<Instant>) {
-        let mut ours: BTreeSet<u16> = BTreeSet::new();
+        // Without addresses, the whole port.
+        let mut ours: BTreeMap<u16, Vec<Label>> = BTreeMap::new();
         let probe = self.links.get(id).and_then(|link| link.probe.as_ref());
         let probe = probe.filter(|probe| probe.closed.is_none() || started < probe.closed);
-        ours.extend(probe.map(|probe| probe.server_port));
+        ours.extend(probe.map(|probe| (probe.server_port, vec![])));
         for tunnel in &mut self.state.tunnels {
             let Some(watch) = watch_of(&mut self.runs, &tunnel.id) else {
                 continue;
@@ -318,14 +330,24 @@ impl Daemon {
             }
             // The last scan counts and no earlier one, also when it could not tell.
             if tunnel.status == TunnelStatus::Open && watch.counts(started) {
-                set_who(tunnel, who_can_connect(None, scan, tunnel.server_port));
+                if watch.ours.is_empty() {
+                    // The scan after opening showed nothing, so this one has to tell.
+                    watch.ours = addresses(scan, tunnel.server_port);
+                }
+                set_who(tunnel, who_still_can(scan, tunnel.server_port, &watch.ours));
             }
             if who(tunnel) != Some(WhoCanConnect::Nobody) {
-                ours.insert(tunnel.server_port);
+                ours.insert(tunnel.server_port, watch.ours.clone());
             }
         }
         if let Scan::Done { ports, .. } = scan {
-            ports.retain(|row| !ours.contains(&row.port));
+            ports.retain_mut(|row| {
+                let Some(ours) = ours.get(&row.port) else {
+                    return true;
+                };
+                row.addresses.retain(|address| !ours.contains(address));
+                !ours.is_empty() && !row.addresses.is_empty()
+            });
         }
     }
 

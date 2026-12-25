@@ -494,9 +494,46 @@ fn a_scan_that_cannot_tell_is_never_server_only() {
         assert_eq!(look(unclear), WhoCanConnect::NotConfirmed, "{unclear}");
         assert_eq!(look(real), WhoCanConnect::ServerOnly);
     }
-    // One of the two addresses is enough.
-    let public = format!("{real} | sed 's/\\[::1\\]:{port} /[::]:{port} /'");
-    assert_eq!(look(&public), WhoCanConnect::Anyone);
+}
+
+/// The server never changes where our port listens, so a new address is another program. Here it
+/// has one of the machine itself, which the tool shows as a public one.
+#[test]
+fn another_program_with_the_same_port_is_not_our_port() {
+    let (world, tool) = world_with_tool("");
+    let mut client = client(&world);
+    let tunnel = open(&mut client, program("hello"), OpenTo::ServerOnly);
+    let port = tunnel.server_port;
+    let other = TcpListener::bind(("127.0.0.2", port)).unwrap();
+    let _connection = TcpStream::connect(("127.0.0.2", port)).unwrap();
+    let real = format!("real \"$@\" | sed 's/127.0.0.2:{port} /192.0.2.7:{port} /'");
+    let look = |client: &mut Raw, script: &str| {
+        tool.says(script);
+        let host_id = Some(HOST.into());
+        assert!(is_done(&client.act("scan", Action::Scan { host_id })));
+        let state = client.state.clone().unwrap();
+        let Scan::Done { ports, .. } = &host(&state, HOST).scan else {
+            panic!("{state:?}");
+        };
+        let mut rows = ports.iter().filter(|row| row.port == port);
+        let row = rows.next().expect("the other program is in the list");
+        assert_eq!(row.addresses, ["192.0.2.7".into()]);
+        assert!(row.program.is_some() && rows.next().is_none());
+        who(get(&state, &tunnel.id))
+    };
+    assert_eq!(look(&mut client, &real), WhoCanConnect::ServerOnly);
+    // Only the other one is left, or one of our two addresses is not.
+    for ours in ["\\(127.0.0.1\\|\\[::1\\]\\)", "\\[::1\\]"] {
+        let gone = format!("{real} | grep -v ' {ours}:{port} '");
+        assert_eq!(look(&mut client, &gone), WhoCanConnect::NotConfirmed);
+        assert_eq!(look(&mut client, &real), WhoCanConnect::ServerOnly);
+    }
+    // And a stop looks only at ours.
+    let master = world.home.masters();
+    stop(&mut client, &tunnel);
+    assert_eq!(world.home.masters(), master);
+    assert_eq!(ask(port), None);
+    drop(other);
 }
 
 /// It saw the server before the port was open, and arrives later.
@@ -1084,7 +1121,13 @@ real \"$@\""
     assert_eq!(open_ports(&world).len(), 1);
     signal(world.home.masters()[0], "-KILL");
     let error = failure(client.wait_for("a"));
-    assert!(matches!(error, Error::NotConnected { .. }), "{error:?}");
+    // The thread that opens the port can notice it before the one that watches the connection.
+    let other = Error::Refused {
+        reason: Refusal::Other,
+        tunnel_id: None,
+    };
+    let is_right = matches!(error, Error::NotConnected { .. }) || error == other;
+    assert!(is_right, "{error:?}");
     // The next connection is made at once, and nothing of the old one opens there.
     tool.says("real \"$@\"");
     let host_id = HOST.into();

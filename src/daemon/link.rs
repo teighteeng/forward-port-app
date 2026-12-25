@@ -12,7 +12,7 @@ use std::time::Instant;
 use super::Event;
 use super::probe::{self, Expose, Forwarded, Here, Why};
 use crate::proto::state::{ClosedReason, ConnectFailure, Connection, Refusal, Scan, WhoCanConnect};
-use crate::proto::{ForeignText, HostId, TunnelId};
+use crate::proto::{ForeignText, HostId, Label, TunnelId};
 use crate::scan;
 use crate::scan::local::is_held;
 use crate::ssh::master::{Failure, Master};
@@ -72,6 +72,8 @@ pub enum Report {
         tunnel: TunnelId,
         who: WhoCanConnect,
         here: Here,
+        /// See [`probe::Open::ours`].
+        ours: Vec<Label>,
         /// Scans that started before this moment say nothing about the port.
         since: Instant,
     },
@@ -199,6 +201,7 @@ fn work(
                         tunnel,
                         who: it.who,
                         here: it.here,
+                        ours: it.ours,
                         since: it.since,
                     };
                     (report, false)
