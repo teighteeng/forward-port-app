@@ -203,7 +203,10 @@ fn a_host_is_checked_once_a_minute_and_only_while_the_list_shows() {
     assert_eq!(other_count.load(Ordering::Relaxed), 0);
     assert!(is_done(&client.act("b2", show("one"))));
     client.wait_for_state(|state| get(state, "one").reach == Reach::Reachable);
-    assert_eq!(other_count.load(Ordering::Relaxed), 1);
+    // The system accepts the connection before the thread that counts gets to see it.
+    wait_until("it was checked", || {
+        other_count.load(Ordering::Relaxed) == 1
+    });
 }
 
 /// `ssh -G` runs these commands, so it is only called for a host that the user picks.

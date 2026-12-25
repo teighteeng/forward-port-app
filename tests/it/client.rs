@@ -131,10 +131,13 @@ impl Raw {
 
     /// Reads on until a state is as wanted.
     pub fn wait_for_state(&mut self, wanted: impl Fn(&State) -> bool) -> State {
+        // States can come for ever, so the time limit for one read is not enough.
+        let deadline = Instant::now() + SOON * 8;
         loop {
             if let Some(state) = self.state.as_ref().filter(|state| wanted(state)) {
                 return state.clone();
             }
+            assert!(Instant::now() < deadline, "never: {:?}", self.state);
             match self.read() {
                 Some(DaemonMessage::State(state)) => self.state = Some(state),
                 other => panic!("not a state: {other:?}"),
