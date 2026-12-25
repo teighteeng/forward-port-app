@@ -21,7 +21,17 @@ use crate::tunnels::{World, ask, program};
 /// A client with a screen. Starts the daemon.
 fn screen(home: &StateDir) -> Raw {
     assert!(home.fwd(&["status"]).output().unwrap().status.success());
-    Raw::join_as(home, ClientKind::Tui)
+    let mut client = Raw::join_as(home, ClientKind::Tui);
+    assert!(is_done(&client.act("list", list(Some(true)))));
+    client
+}
+
+/// No host, and what it says about the list.
+fn list(shows_list: Option<bool>) -> Action {
+    Action::ShowHost {
+        host_id: None,
+        shows_list,
+    }
 }
 
 fn find<'a>(state: &'a State, name: &str) -> Option<&'a Host> {
@@ -39,7 +49,7 @@ fn names(state: &State) -> Vec<&str> {
 fn show(name: &str) -> Action {
     Action::ShowHost {
         host_id: Some(name.into()),
-        shows_list: None,
+        shows_list: Some(true),
     }
 }
 
@@ -163,6 +173,15 @@ fn a_host_is_checked_once_a_minute_and_only_while_the_list_shows() {
     let home = StateDir::with_config(&format!("Host one\n  Port {port}\n"));
     assert!(home.fwd(&["status"]).output().unwrap().status.success());
     let mut client = Raw::join_as(&home, ClientKind::MenuBar);
+    // A client that says nothing about its list does not show it.
+    client.wait_for_state(|state| get(state, "one").target.is_some());
+    thread::sleep(Duration::from_millis(2500));
+    assert!(is_done(&client.act("l1", list(None))));
+    assert!(is_done(&client.act("l2", Action::Scan { host_id: None })));
+    thread::sleep(Duration::from_millis(2500));
+    assert_eq!(count.load(Ordering::Relaxed), 0);
+
+    assert!(is_done(&client.act("l3", list(Some(true)))));
     client.wait_for_state(|state| get(state, "one").reach == Reach::Reachable);
     for n in 0..5 {
         client.act(&format!("a{n}"), Action::Scan { host_id: None });
@@ -171,11 +190,7 @@ fn a_host_is_checked_once_a_minute_and_only_while_the_list_shows() {
     assert_eq!(count.load(Ordering::Relaxed), 1);
 
     // Another address is another question, but nobody looks at the list now.
-    let hide_list = Action::ShowHost {
-        host_id: None,
-        shows_list: Some(false),
-    };
-    assert!(is_done(&client.act("b1", hide_list)));
+    assert!(is_done(&client.act("b1", list(Some(false)))));
     let (other_port, other_count) = counter();
     write_ssh_config(
         &config_of(&home),

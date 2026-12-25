@@ -294,7 +294,7 @@ impl Daemon {
                         outbox,
                         kind: hello.client,
                         shows: None,
-                        shows_list: true,
+                        shows_list: false,
                     };
                     self.clients.insert(id, client);
                     self.scan_what_is_due();
@@ -363,7 +363,7 @@ impl Daemon {
             Action::ShowHost {
                 host_id,
                 shows_list,
-            } => self.show(host_id, shows_list.unwrap_or(true), &asker.0),
+            } => self.show(host_id, shows_list.unwrap_or(false), &asker.0),
             Action::AddHost {
                 name,
                 address,

@@ -111,6 +111,10 @@ impl Reader<'_> {
     fn lines(&mut self, text: &str, depth: usize, outer: &[Vec<String>]) {
         let mut scopes = outer.to_vec();
         for line in text.lines() {
+            // ssh stops at a NUL, and drops these at the end: also a form feed, which is no
+            // space for it anywhere else.
+            let line = line.split('\0').next().unwrap_or_default();
+            let line = line.trim_end_matches(|c| is_space(c) || c == '\u{c}');
             let Some((keyword, rest)) = keyword(line) else {
                 continue;
             };
@@ -540,6 +544,21 @@ Match host maple
         ] {
             files.write(".ssh/ssh.conf", line);
             assert_eq!(files.read().runs_commands, expected, "{line}");
+        }
+        // What ssh drops from the end of an `Include` line must not hide the file.
+        files.write(".ssh/ssh.conf", "Host found\nMatch exec true");
+        for end in [
+            "\u{c}",
+            " \u{c}\t\u{c}\r",
+            "\0",
+            "\0 more",
+            "\u{c}\0x",
+            "\u{c}\r\n",
+        ] {
+            files.write("config", &format!("Include ssh.conf{end}\nHost next"));
+            let config = files.read();
+            assert!(config.runs_commands, "{end:?}");
+            assert_eq!(config.names, ["found", "next"], "{end:?}");
         }
         files.write("config", "Include ~somebody/config");
         assert!(files.read().runs_commands);

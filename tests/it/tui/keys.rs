@@ -13,7 +13,7 @@ use super::{Screen, fixture};
 fn show(id: &str) -> Effect {
     Effect::Send(Action::ShowHost {
         host_id: Some(HostId::from(id)),
-        shows_list: None,
+        shows_list: Some(true),
     })
 }
 

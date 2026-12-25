@@ -10,7 +10,7 @@ use app::tui::words::Down;
 fn show(id: &str) -> Effect {
     Effect::Send(Action::ShowHost {
         host_id: Some(HostId::from(id)),
-        shows_list: None,
+        shows_list: Some(true),
     })
 }
 
@@ -119,7 +119,7 @@ fn a_host_that_leaves_the_list_closes() {
         screen.take_effects(),
         [Effect::Send(Action::ShowHost {
             host_id: None,
-            shows_list: None
+            shows_list: Some(true)
         })]
     );
     assert!(screen.app.opened.is_none() && screen.app.dialog.is_none());

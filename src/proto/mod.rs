@@ -37,6 +37,8 @@
 //! - **`nobody` means that nobody can reach the program on this machine.** It says nothing
 //!   about the server's port: after a drop, the server may hold it for a while.
 //! - **A host with a running tunnel is scanned** even when no client shows it.
+//! - **Which hosts can be reached is only checked while a client says `shows_list: true`** in
+//!   `show_host`. Else a closed window would mean a connection to every host, all day.
 //! - **An expose that has just opened is `checking` with `not_confirmed`:** the port is open
 //!   and its first scan is running. When no scan can tell within about 10 seconds, the daemon
 //!   closes a port that was asked for as `server_only`, with the reason `cannot_tell`.
