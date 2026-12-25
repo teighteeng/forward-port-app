@@ -95,6 +95,29 @@ fn file_id(path: &PathBuf) -> io::Result<(u64, u64)> {
     fs::symlink_metadata(path).map(|m| (m.dev(), m.ino()))
 }
 
+/// However the daemon ends, a panic included.
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.remove_socket();
+    }
+}
+
+/// Lets go of every file the caller had open, which would stay open for as long as the daemon
+/// runs: a lock of a script, for example. Only for the very start, when no file is ours yet.
+pub fn close_inherited_files() {
+    let open: Vec<i32> = match fs::read_dir("/dev/fd") {
+        Ok(entries) => (entries.flatten())
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .collect(),
+        Err(_) => (3..1024).collect(),
+    };
+    for number in open.into_iter().filter(|&number| number > 2) {
+        // SAFETY: nothing in this process has opened a file that is still in use. One of the
+        // numbers was the listing itself; closing it again only fails.
+        unsafe { libc::close(number) };
+    }
+}
+
 /// Closing the terminal must not end the daemon. This fails for a process that leads its own
 /// group, which is one that a shell started by hand; then it stays in the terminal.
 pub fn leave_terminal() {

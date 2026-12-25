@@ -225,6 +225,24 @@ fn write_private(path: &Path, text: &str) {
         .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
 }
 
+/// The program with this config and state folder.
+pub fn fwd(paths: &Paths, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
+    command
+        .arg("--ssh-config")
+        .arg(
+            paths
+                .ssh_config
+                .as_ref()
+                .expect("a test has its own config"),
+        )
+        .arg("--state-dir")
+        .arg(&paths.state_dir)
+        .args(args)
+        .stdin(Stdio::null());
+    command
+}
+
 pub fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())

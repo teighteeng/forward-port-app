@@ -8,13 +8,15 @@ mod connection;
 mod outbox;
 
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM, SIGXFSZ};
 use signal_hook::iterator::Signals;
 
 use crate::NAME;
@@ -31,6 +33,9 @@ use outbox::{LAST_WORDS, Outbox};
 
 /// How often the daemon makes sure that clients can still find it.
 const CHECK_EVERY: Duration = Duration::from_secs(2);
+
+/// How long the daemon stays with no client and nothing open.
+const IDLE_LIMIT: Duration = Duration::from_secs(60);
 
 enum Event {
     Hello {
@@ -51,6 +56,7 @@ enum Event {
 
 /// `fwd daemon`. Ends when it is told to, or at once when another daemon already runs.
 pub fn run(paths: &Paths) -> ExitCode {
+    claim::close_inherited_files();
     claim::leave_terminal();
     let started = paths
         .make_state_dir()
@@ -85,6 +91,9 @@ pub fn run(paths: &Paths) -> ExitCode {
 fn watch_signals(events: SyncSender<Event>) -> Result<(), String> {
     let mut signals = Signals::new([SIGTERM, SIGINT, SIGHUP])
         .map_err(|e| format!("cannot catch signals: {e}"))?;
+    // Writing past a file size limit then fails instead of ending the daemon.
+    signal_hook::flag::register(SIGXFSZ, Arc::new(AtomicBool::new(false)))
+        .map_err(|e| format!("cannot catch signals: {e}"))?;
     thread::spawn(move || {
         for signal in signals.forever() {
             let _ = events.send(Event::Signal(signal));
@@ -93,10 +102,12 @@ fn watch_signals(events: SyncSender<Event>) -> Result<(), String> {
     Ok(())
 }
 
-/// To `log/daemon.log`. Never what a client sent: it can hold a typed answer.
+/// To `log/daemon.log`. Never what a client sent: it can hold a typed answer. A log that cannot
+/// be written, for example on a full disk, is no reason to end.
 fn log(text: &str) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    eprintln!("{} {text}", now.map_or(0, |time| time.as_secs()));
+    let line = format!("{} {text}\n", now.map_or(0, |time| time.as_secs()));
+    let _ = std::io::stderr().write_all(line.as_bytes());
 }
 
 /// The rules of the update: see "Update" in the plan, section 2.
@@ -135,6 +146,7 @@ impl Daemon {
     /// Until there is a reason to end.
     fn handle_events(&mut self, claim: &Claim, events: &Receiver<Event>) -> ClosingReason {
         let mut checked = Instant::now();
+        let mut in_use = Instant::now();
         loop {
             match events.recv_timeout(CHECK_EVERY) {
                 Ok(event) => {
@@ -145,6 +157,12 @@ impl Daemon {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return ClosingReason::Stopping,
             }
+            if !self.is_idle() {
+                in_use = Instant::now();
+            } else if in_use.elapsed() >= IDLE_LIMIT {
+                log("no client and nothing open");
+                return ClosingReason::Stopping;
+            }
             if checked.elapsed() >= CHECK_EVERY {
                 checked = Instant::now();
                 if !claim.holds() {
@@ -153,6 +171,10 @@ impl Daemon {
                 }
             }
         }
+    }
+
+    fn is_idle(&self) -> bool {
+        self.clients.is_empty()
     }
 
     fn handle(&mut self, claim: &Claim, event: Event) -> Option<ClosingReason> {
