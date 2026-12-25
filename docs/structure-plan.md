@@ -446,3 +446,6 @@ Linux results are from OpenSSH 10.2 against a throwaway server, 2026-12-25. Appl
 - **Task 6 uses Opus at medium effort**, not Sonnet: it writes typed text into an ssh config, reads files that can run commands, and probes servers. The Mac app sends Add Host fields as typed (a key file arrives as `~/.ssh/x` with the `~`), so the daemon validates every field.
 - **Task 12:** the Mac settings offer scan times of 5, 10, 30 and 60 seconds; accept these.
 - **Merge order, changed:** feat/rust is no longer held back for the owner's Mac try. From then on the app on the Mac lists the owner's real hosts; nothing connects before a click, with keys only.
+- **Task 11:** `check_connections` can come before the network is back; a failed test then means "try again", not "dropped". Until the idle disconnect exists, a connected host stays connected after Quit, also without a tunnel, so `fwd` does not end by itself.
+- **Task 12:** accept every whole number of seconds from 5 to 3600 as the scan time and answer anything else with `invalid_value` for `scan_every_seconds`. The start of saved tunnels at login must work when the app starts the daemon before the network is up: try again for a while, without a question.
+- **Local scan on macOS** uses `lsof`; today the scan only knows `ss`, so "This Mac's Ports" says it cannot scan (task 12, scan fallbacks).

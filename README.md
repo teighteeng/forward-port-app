@@ -3,7 +3,7 @@
 `fwd` forwards and exposes ports over SSH: a terminal screen, commands and a macOS menu
 bar app on one shared background process. For the owner only, local git only.
 
-**State:** the background daemon starts, takes connections and answers `fwd status`. It does not run ssh yet, so there are no tunnels. The Mac app is on branch `feat/mac-app` and has never been compiled. The plan is in
+**State:** `fwd` opens a terminal screen (80x24) that lists the hosts of your SSH config, connects with a key after you press enter, scans the server's ports, and opens and stops forwards. Not yet: sending a port to the server (expose), logins that ask a question, adding hosts, settings, saved tunnels, narrow terminals. The Mac menu bar app has every screen but has never been compiled; try it with `macos/mac-check.sh --quick` (see [docs/mac-check/README.md](docs/mac-check/README.md)). The plan is in
 [docs/structure-plan.md](docs/structure-plan.md).
 
 ## Run
