@@ -449,3 +449,9 @@ Linux results are from OpenSSH 10.2 against a throwaway server, 2026-12-25. Appl
 - **Task 11:** `check_connections` can come before the network is back; a failed test then means "try again", not "dropped". Until the idle disconnect exists, a connected host stays connected after Quit, also without a tunnel, so `fwd` does not end by itself.
 - **Task 12:** accept every whole number of seconds from 5 to 3600 as the scan time and answer anything else with `invalid_value` for `scan_every_seconds`. The start of saved tunnels at login must work when the app starts the daemon before the network is up: try again for a while, without a question.
 - **Local scan on macOS** uses `lsof`; today the scan only knows `ss`, so "This Mac's Ports" says it cannot scan (task 12, scan fallbacks).
+- **M5, where the first Mac build is most likely to fail** (from the read-through; details in `macos/type-check/apple-calls.md`):
+  1. Windows open tiny or cut off: `WindowsController.swift` near lines 46 and 59. Not a build error. Try `content.sizeThatFits(in:)` for the first size.
+  2. "Unable to type-check in reasonable time" in a long view: `gearMenu` in `PopoverView.swift`, the heading in `HostDetailView.swift`. Split the view.
+  3. `@State` macro, "External macro implementation not found": the build is not using the full Xcode.
+  4. Actor or overload errors in `Binding(get:set:)` closures: `TunnelViews.swift`, `SettingsView.swift`, `PartViews.swift`.
+  5. `DialogWindow(contentViewController:)` in `WindowsController.swift`: the subclass should inherit it; no compiler has shown it.
