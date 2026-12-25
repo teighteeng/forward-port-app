@@ -26,7 +26,7 @@ use crate::rig::{HOST, Rig, StateDir, free_port, write_private};
 use crate::tunnels::{World, ask, config_port, is_port_taken, is_running, program};
 
 /// Another test can take a free port before ssh does, then it is another one.
-fn forward_from_any_port(client: &mut Raw, host: &str, server_port: u16) -> u16 {
+pub fn forward_from_any_port(client: &mut Raw, host: &str, server_port: u16) -> u16 {
     for _ in 0..5 {
         let local_port = free_port();
         let action = Action::Forward {
@@ -83,7 +83,7 @@ fn shown(state: &State) -> (BTreeSet<u16>, BTreeSet<u16>) {
 }
 
 /// The server closes the ports of a connection a moment after its end.
-fn assert_as_shown(world: &World) {
+pub fn assert_as_shown(world: &World) {
     let mut last = None;
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
@@ -135,12 +135,12 @@ fn crash(world: &World, killed: Killed) -> Raw {
     client(world)
 }
 
-fn is_connected(state: &State) -> bool {
+pub fn is_connected(state: &State) -> bool {
     let host = state.hosts.iter().find(|host| host.id == HOST.into());
     host.is_some_and(|host| matches!(host.connection, Connection::Connected { .. }))
 }
 
-fn journal(world: &World) -> Value {
+pub fn journal(world: &World) -> Value {
     let text = fs::read(world.home.paths().session_file()).unwrap();
     serde_json::from_slice(&text).unwrap()
 }
@@ -240,27 +240,26 @@ fn start_with_a_late_list(stopped: bool) {
     }
     assert!(!is_running(master));
     assert_as_shown(&world);
-    // A connection of this daemon was not touched.
-    assert!(is_done(&client(&world).act(
-        "connect",
-        Action::Connect {
-            host_id: HOST.into()
-        }
-    )));
+    // It comes back when the port is free again, with the same answer about who can connect.
+    let mut client = client(&world);
+    let state = client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Open);
+    assert_eq!(state.tunnels[0].server_port, tunnel.server_port);
+    assert_eq!(who(&state.tunnels[0]), WhoCanConnect::Anyone);
     assert_as_shown(&world);
 }
 
 /// Its end is noticed, although it is not a child of this daemon.
 #[test]
-fn an_adopted_connection_that_drops_is_shown() {
+fn an_adopted_connection_that_drops_comes_back() {
     let world = World::new();
     let tunnel = world.forward(program("hello"));
     let mut client = crash(&world, Killed::ParentToo);
     client.wait_for_state(is_connected);
     signal(world.master(), "-KILL");
     let state = client.wait_for_state(|state| !is_connected(state));
-    assert_eq!(state.tunnels[0].status, TunnelStatus::Stopped);
+    assert_eq!(state.tunnels[0].status, TunnelStatus::Reconnecting);
     assert_eq!(state.tunnels[0].id, tunnel.id);
+    client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Open);
     assert_as_shown(&world);
 }
 

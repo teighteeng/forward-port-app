@@ -177,6 +177,18 @@ pub fn stop(client: &mut Raw, tunnel: &Tunnel) {
     assert!(state.tunnels.iter().all(|other| other.id != tunnel.id));
 }
 
+/// The process that has this port open.
+pub fn process_with_port(port: u16) -> u32 {
+    let filter = format!("sport = :{port}");
+    let ss = Command::new("ss")
+        .args(["-ltnpH", &filter])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&ss.stdout).into_owned();
+    let pid = text.split("pid=").nth(1).expect("the port is open");
+    pid.split(',').next().unwrap().parse().unwrap()
+}
+
 /// The ports that the sshd of this world has open for tunnels.
 pub fn open_ports(world: &World) -> Vec<u16> {
     let ps = Command::new("ps")
@@ -1005,17 +1017,11 @@ fn another_program_closes_a_port_that_is_open_to_anyone() {
 
     // While the connection is gone, nobody looks. So it is checked before the port opens again.
     signal(world.home.masters()[0], "-KILL");
-    client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Stopped);
+    client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Reconnecting);
     drop(second);
     let _third = Program::start(&world, "third", port);
-    let tunnel_id = tunnel.id.clone();
-    let outcome = client.act("b", Action::Start { tunnel_id });
-    let expected = Error::Closed {
-        reason: ClosedReason::ProgramChanged,
-        tunnel_id: Some(tunnel.id.clone()),
-    };
-    assert_eq!(failure(outcome), expected);
-    let closed = client.state.as_ref().unwrap().tunnels[0].clone();
+    let state = client.wait_for_state(|state| state.tunnels[0].status == changed);
+    let closed = &state.tunnels[0];
     assert_eq!(closed.program, named("third"));
     assert_eq!(closed.program_before, named("second"));
     assert!(open_ports(&world).is_empty());
@@ -1089,7 +1095,7 @@ fn a_program_without_a_name_counts_as_another_one_when_it_comes_back() {
 }
 
 /// Its key has a passphrase, so ssh asks once.
-fn world_that_asks() -> World {
+pub fn world_that_asks() -> World {
     let rig = Rig::start();
     let key = rig.dir.join("locked");
     locked_key(&key, "secret");
@@ -1098,7 +1104,7 @@ fn world_that_asks() -> World {
     World::with(rig, |config| config.replace("/client_key", "/locked"))
 }
 
-fn prompt(client: &mut Raw) -> Prompt {
+pub fn prompt(client: &mut Raw) -> Prompt {
     loop {
         match client.read() {
             Some(DaemonMessage::State(state)) => client.state = Some(state),

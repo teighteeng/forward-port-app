@@ -36,8 +36,9 @@ pub struct Expose {
     pub open_to: OpenTo,
     /// The program that the user exposed. Missing when they do it now.
     pub behind: Option<Behind>,
-    /// It was open before.
-    pub again: bool,
+    /// It was open before, and somebody waits for it: gives the server a moment to let go of the
+    /// port. When nobody waits, the daemon tries again later, and other tunnels do not wait.
+    pub waits_for_release: bool,
     /// Set when somebody stops it, so that it does not have to come to its end first.
     pub stopped: Arc<AtomicBool>,
 }
@@ -408,7 +409,7 @@ fn scan_when_released(master: &Master, spec: &Expose) -> Scan {
     let deadline = Instant::now() + RELEASE_LIMIT;
     loop {
         let scan = scan::server(master);
-        let is_ours = spec.again && taken(&scan, spec.server_port).is_some();
+        let is_ours = spec.waits_for_release && taken(&scan, spec.server_port).is_some();
         if !is_ours || spec.is_stopped() || Instant::now() > deadline {
             return scan;
         }

@@ -14,18 +14,18 @@ use std::fs;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::expose::Watch;
 use super::hosts::{Link, Run};
 use super::journal::{self, Entry, Found, Phase, Session};
 use super::link::{self, Forward, OpenForward, Opened, Reporter, Spec};
 use super::probe::{self, Forwarded};
-use super::{Daemon, claim, log};
+use super::{Daemon, Event, claim, log};
 use crate::paths::Paths;
 use crate::proto::action::OpenTo;
 use crate::proto::state::{
-    Answering, ClosedReason, Connection, Direction, DropCause, Tunnel, TunnelStatus, WhoCanConnect,
+    Answering, ClosedReason, Connection, Direction, Tunnel, TunnelStatus, WhoCanConnect,
 };
 use crate::proto::{HostId, TunnelId};
 use crate::scan::local::is_held;
@@ -102,18 +102,6 @@ fn pids_of(masters: &[Arc<Master>]) -> Vec<u32> {
     masters.iter().filter_map(|master| master.pid()).collect()
 }
 
-/// While the daemon does its work: what it starts meanwhile is left alone.
-fn go_on_ending(paths: &Paths, kept: Vec<u32>) {
-    let folder = Folder::new(&paths.state_dir);
-    let started = thread::Builder::new().spawn(move || {
-        until_done(|| folder.end_others(&kept));
-        log("every ssh of an earlier daemon has ended");
-    });
-    if let Err(e) = started {
-        log(&format!("cannot try again: {e}"));
-    }
-}
-
 /// The connections to go on with.
 fn find_masters(paths: &Paths, session: &Session) -> Vec<(HostId, Arc<Master>)> {
     let Some(rows) = processes::list() else {
@@ -147,6 +135,22 @@ fn find_masters(paths: &Paths, session: &Session) -> Vec<(HostId, Arc<Master>)> 
 }
 
 impl Daemon {
+    /// While the daemon does its work: what it starts meanwhile is left alone. Nothing comes back
+    /// before the end of this, or it would find its own old port taken.
+    fn go_on_ending(&mut self, kept: Vec<u32>) {
+        let folder = Folder::new(&self.paths.state_dir);
+        let events = self.events.clone();
+        let started = thread::Builder::new().spawn(move || {
+            until_done(|| folder.end_others(&kept));
+            log("every ssh of an earlier daemon has ended");
+            let _ = events.send(Event::LeftoversGone);
+        });
+        match started {
+            Ok(_) => self.leftovers_since = Some(Instant::now()),
+            Err(e) => log(&format!("cannot try again: {e}")),
+        }
+    }
+
     pub fn recover(&mut self, found: Found) {
         let boot = journal::this_boot();
         let session = match found {
@@ -164,7 +168,7 @@ impl Daemon {
         let masters = find_masters(&self.paths, &session);
         let kept: Vec<_> = masters.iter().map(|(_, master)| master.clone()).collect();
         if !end_all_but(&self.paths, &kept) {
-            go_on_ending(&self.paths, pids_of(&kept));
+            self.go_on_ending(pids_of(&kept));
         }
 
         // After a restart of the system, the user starts again too.
@@ -224,12 +228,7 @@ impl Daemon {
         }
         for host_id in waiting {
             if !self.links.contains_key(&host_id) {
-                log("connecting again for the tunnels from before");
-                let connection = Connection::Reconnecting {
-                    attempt: 1,
-                    cause: DropCause::ConnectionLost,
-                };
-                self.start_link(&host_id, connection, vec![], None);
+                self.bring_back(&host_id);
             }
         }
     }

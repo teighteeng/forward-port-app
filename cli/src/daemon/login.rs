@@ -202,7 +202,9 @@ impl Daemon {
         };
         let waits = |login: &Login| {
             self.clients.contains_key(&login.who.0)
-                && (link.askers.contains(&login.who) || self.opens_tunnel_for(&login.who))
+                && (link.askers.contains(&login.who)
+                    || link.stopper.as_ref() == Some(&login.who)
+                    || self.opens_tunnel_for(&login.who))
         };
         link.login.as_ref().is_some_and(waits)
     }
@@ -245,9 +247,7 @@ impl Daemon {
                 continue;
             }
             away.extend(gone);
-            let new = run.new;
-            self.runs.remove(&tunnel);
-            match new {
+            match run.new {
                 true => self.remove_tunnel(&tunnel),
                 false => self.shut_tunnel(&tunnel, TunnelStatus::Stopped),
             }

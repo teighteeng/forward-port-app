@@ -93,6 +93,15 @@ impl Watch {
         }
     }
 
+    /// Without a name, only that nothing had the port for a while is a sign.
+    pub fn may_be_another(&self) -> bool {
+        self.was_gone && self.has_no_name()
+    }
+
+    fn has_no_name(&self) -> bool {
+        (self.behind.as_ref()).is_some_and(|behind| behind.program.is_none())
+    }
+
     /// Whether a scan can say something about the open port.
     fn counts(&self, scan_started: Option<Instant>) -> bool {
         self.closing.is_none() && self.since.is_some_and(|since| scan_started > Some(since))
@@ -226,7 +235,7 @@ impl Daemon {
             server_port: tunnel.server_port,
             open_to,
             behind: None,
-            again: false,
+            waits_for_release: false,
             stopped: watch.stopped.clone(),
         };
         (Spec::Expose(spec), watch)
@@ -284,7 +293,7 @@ impl Daemon {
         let Some(run) = self.runs.get_mut(id) else {
             return;
         };
-        run.new = false;
+        (run.new, run.tries) = (false, 0);
         let Some(watch) = &mut run.watch else { return };
         watch.since = Some(since);
         watch.address = here.address;
@@ -389,9 +398,20 @@ impl Daemon {
         let mut is_unsure = false;
         let mut to_close = Vec::new();
         for tunnel in &mut self.state.tunnels {
-            let Some(watch) = watch_of(&mut self.runs, &tunnel.id) else {
+            let Some(run) = self.runs.get_mut(&tunnel.id) else {
                 continue;
             };
+            let Some(watch) = &mut run.watch else {
+                continue;
+            };
+            if !run.sent {
+                // It opens again when its connection is back, for the same program only.
+                let before = watch.behind.as_ref();
+                let here = Here::look(scan, tunnel.local_port, watch.address, before);
+                let is_gone = here.behind.is_none() && matches!(scan, Scan::Done { .. });
+                watch.was_gone |= is_gone && watch.has_no_name();
+                continue;
+            }
             if tunnel.status != TunnelStatus::Open || !watch.counts(started) || watch.is_adopted {
                 continue;
             }

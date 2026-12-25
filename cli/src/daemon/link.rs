@@ -65,6 +65,8 @@ pub enum Report {
         failure: Failure,
         /// What the host shows when its key is not the saved one, if ssh said it all.
         changed: Option<Connection>,
+        /// The key is not the saved one, as far as ssh knows. Trying again does not help.
+        has_other_key: bool,
     },
     /// The connection ended by itself.
     Dropped,
@@ -306,6 +308,7 @@ fn serve(
 /// What the host shows when its key is not the saved one comes from ssh's text, which a server
 /// can imitate.
 fn not_connected(master: &Master, way: Option<Way>, failure: Failure) -> Report {
+    let has_other_key = matches!(failure, Failure::Failed(ConnectFailure::HostKeyChanged, _));
     let (failure, changed) = match failure {
         Failure::Failed(ConnectFailure::HostKeyChanged, text) => {
             let way = way.unwrap_or_else(|| master.way());
@@ -319,7 +322,11 @@ fn not_connected(master: &Master, way: Option<Way>, failure: Failure) -> Report 
         }
         failure => (failure, None),
     };
-    Report::NotConnected { failure, changed }
+    Report::NotConnected {
+        failure,
+        changed,
+        has_other_key,
+    }
 }
 
 /// What is needed to close a port again.

@@ -17,6 +17,7 @@ mod login;
 mod outbox;
 pub mod parent;
 mod probe;
+mod reconnect;
 mod recovery;
 
 use std::collections::BTreeMap;
@@ -36,7 +37,7 @@ use crate::NAME;
 use crate::paths::Paths;
 use crate::proto::action::Action;
 use crate::proto::reply::Error;
-use crate::proto::state::{LoginShellProblem, Scan, Settings, Warning};
+use crate::proto::state::{DropCause, LoginShellProblem, Scan, Settings, Warning};
 use crate::proto::{
     ActionId, ClientId, ClientKind, ClientMessage, ClosingReason, DaemonMessage, ForeignText,
     Hello, HostId, Outcome, PROTOCOL, Prompt, State, Verdict, Welcome,
@@ -50,6 +51,7 @@ use helper::{Asked, Helper};
 use hosts::{Links, Runs, Scans, done, failed};
 use journal::Journal;
 use outbox::{LAST_WORDS, Outbox};
+use reconnect::Retry;
 
 /// How often the daemon makes sure that clients can still find it.
 const CHECK_EVERY: Duration = Duration::from_secs(2);
@@ -100,6 +102,8 @@ pub enum Event {
     LocalScan(Scan),
     /// About the hosts, without a connection.
     Found(Found),
+    /// Every ssh of an earlier daemon has ended for certain, after it was unclear for a while.
+    LeftoversGone,
     /// The connections that this action closes are gone.
     Disconnected {
         asker: Asker,
@@ -231,6 +235,12 @@ struct Daemon {
     masters: Masters,
     links: Links,
     runs: Runs,
+    /// Of the hosts whose connection has dropped.
+    retries: BTreeMap<HostId, Retry>,
+    /// The last time that the machine woke up or got another network.
+    last_check: Option<(Instant, DropCause)>,
+    /// Since when an ssh of an earlier daemon may still be there.
+    leftovers_since: Option<Instant>,
     journal: Arc<Journal>,
     local_scans: Scans,
     /// The last number that a connection or a tunnel got.
@@ -266,6 +276,9 @@ impl Daemon {
             masters: Masters::default(),
             links: BTreeMap::new(),
             runs: BTreeMap::new(),
+            retries: BTreeMap::new(),
+            last_check: None,
+            leftovers_since: None,
             journal: Arc::new(journal),
             local_scans: Scans::default(),
             last_number: 0,
@@ -278,7 +291,9 @@ impl Daemon {
         let mut checked = Instant::now();
         let mut in_use = Instant::now();
         loop {
-            match events.recv_timeout(CHECK_EVERY) {
+            self.try_again();
+            self.publish();
+            match events.recv_timeout(self.wait_time()) {
                 Ok(event) => {
                     if let Some(reason) = self.handle(claim, event) {
                         return reason;
@@ -306,6 +321,14 @@ impl Daemon {
                 self.publish();
             }
         }
+    }
+
+    /// Until something is due, if no event comes before that.
+    fn wait_time(&self) -> Duration {
+        let now = Instant::now();
+        let due = self.next_try_due();
+        let left = due.map_or(CHECK_EVERY, |due| due.saturating_duration_since(now));
+        left.min(CHECK_EVERY)
     }
 
     fn is_idle(&self) -> bool {
@@ -418,6 +441,7 @@ impl Daemon {
             } => self.on_report(&host_id, number, report),
             Event::LocalScan(scan) => self.scanned_this_machine(scan),
             Event::Found(found) => self.on_found(found),
+            Event::LeftoversGone => self.leftovers_since = None,
             Event::Disconnected { asker } => self.reply(asker, done()),
             Event::Signal(signal) => {
                 log(&format!("ending on signal {signal}"));

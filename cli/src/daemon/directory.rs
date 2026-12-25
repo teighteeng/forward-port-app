@@ -20,7 +20,9 @@ use super::hosts::{done, failed};
 use super::{Asker, Daemon, Event, log};
 use crate::paths::Paths;
 use crate::proto::reply::{Error, Field, ValueProblem};
-use crate::proto::state::{Connection, Host, HostSource, HostsFileProblem, Reach, Scan};
+use crate::proto::state::{
+    Connection, Host, HostSource, HostsFileProblem, Reach, Scan, Tunnel, TunnelStatus,
+};
 use crate::proto::{ClientKind, ForeignText, HostId, Label, Outcome};
 use crate::ssh::added::{AddedHost, HostsFile};
 use crate::ssh::hosts::expand_home;
@@ -61,14 +63,29 @@ pub struct Directory {
 }
 
 #[derive(Default)]
-struct Entry {
+pub struct Entry {
     settings: Option<Settings>,
     failed: Option<Instant>,
     /// When, and which address and port.
     checked: Option<(Instant, String, u16)>,
 }
 
+impl Directory {
+    pub fn entry(&self, id: &HostId) -> Option<&Entry> {
+        self.entries.get(id)
+    }
+}
+
 impl Entry {
+    pub fn settings(&self) -> Option<&Settings> {
+        self.settings.as_ref()
+    }
+
+    /// Nobody knows its settings, and that does not change soon.
+    pub fn has_failed(&self) -> bool {
+        self.failed.is_some()
+    }
+
     /// Where to check, if a check says anything about the host.
     fn address(&self) -> Option<(&str, u16)> {
         let settings = self.settings.as_ref()?;
@@ -200,14 +217,16 @@ impl Daemon {
         self.state.hosts.retain(|host| {
             listed.contains(&host.id)
                 || links.contains_key(&host.id)
+                || self.retries.contains_key(&host.id)
                 || tunnels.iter().any(|tunnel| tunnel.host_id == host.id)
         });
     }
 
-    /// Shown by a client, or connected.
+    /// Shown by a client, connected, or on its way back.
     fn picked_hosts(&self) -> BTreeSet<HostId> {
         let shown = self.clients.values().filter_map(|c| c.shows.as_ref());
-        shown.chain(self.links.keys()).cloned().collect()
+        let connected = self.links.keys().chain(self.retries.keys());
+        shown.chain(connected).cloned().collect()
     }
 
     /// Starts whatever is due: reading settings while there is a screen, and checks while one
@@ -229,11 +248,14 @@ impl Daemon {
         }
     }
 
-    fn read_settings(&mut self) {
+    /// Without a screen, only for the hosts that come back by themselves: whether two of them have
+    /// the same jump host.
+    pub fn read_settings(&mut self) {
         let directory = &self.directory;
         if directory.reads_settings {
             return;
         }
+        let has_screen = (self.clients.values()).any(|c| c.kind != ClientKind::Command);
         let picked = self.picked_hosts();
         let mut due: Vec<_> = (self.state.hosts.iter())
             .map(|host| &host.id)
@@ -242,7 +264,8 @@ impl Daemon {
                     entry.settings.is_none()
                         && entry.failed.is_none_or(|when| when.elapsed() >= NOT_BEFORE)
                 };
-                directory.listed.contains(id)
+                (has_screen || self.retries.contains_key(id))
+                    && directory.listed.contains(id)
                     && directory.entries.get(id).is_none_or(is_due)
                     && (!directory.runs_commands || picked.contains(id))
             })
@@ -481,9 +504,13 @@ impl Daemon {
             return refuse(Error::NotFound);
         };
         let is_added = host.source == HostSource::Added && self.is_listed(id);
+        // A stopped one only waits for its connection, which would need this host.
+        let is_active = |tunnel: &Tunnel| {
+            self.runs.contains_key(&tunnel.id) && tunnel.status != TunnelStatus::Stopped
+        };
         let runs = self.links.contains_key(id)
-            || (self.state.tunnels.iter())
-                .any(|tunnel| tunnel.host_id == *id && self.runs.contains_key(&tunnel.id));
+            || self.is_retrying(id)
+            || (self.state.tunnels.iter()).any(|it| it.host_id == *id && is_active(it));
         let mut file = self.directory.file.clone();
         let goes_through = |entry: &Entry| {
             let settings = entry.settings.as_ref();

@@ -40,6 +40,7 @@ pub struct Rig {
     pub port: u16,
     /// Stops sshd when its stdin closes: on drop, or when the test process dies.
     watcher: Option<Child>,
+    more_config: String,
 }
 
 impl Rig {
@@ -71,9 +72,13 @@ impl Rig {
                 dir: new_dir(),
                 port: next_port(),
                 watcher: None,
+                more_config: sshd_config.into(),
             };
             rig.make_keys();
-            match rig.start_sshd(sshd_config) {
+            // Sessions run the real login shell. With another home it does not read the files of
+            // the person who runs the tests, which can be slow or print something.
+            fs::create_dir(rig.dir.join("home")).expect("make the home folder");
+            match rig.start_sshd() {
                 Ok(()) => {
                     rig.write_client_config();
                     return rig;
@@ -112,11 +117,9 @@ impl Rig {
         .expect("copy the public key");
     }
 
-    fn start_sshd(&mut self, more_config: &str) -> Result<(), String> {
-        // Sessions run the real login shell. With another home it does not read the files of
-        // the person who runs the tests, which can be slow or print something.
-        fs::create_dir(self.dir.join("home")).expect("make the home folder");
+    fn start_sshd(&mut self) -> Result<(), String> {
         let dir = self.dir.display();
+        let more_config = &self.more_config;
         // Without penalties: after a few refused logins, sshd drops new connections unanswered.
         write_private(
             &self.dir.join("sshd_config"),
@@ -140,6 +143,7 @@ SetEnv HOME={dir}/home ZDOTDIR={dir}/home
             ),
         );
         let log = self.dir.join("sshd.log");
+        let _ = fs::rename(&log, self.dir.join("sshd.log.before"));
         let watcher = Command::new("/bin/sh")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rig/watch.sh"))
             .args([Path::new(SSHD), &self.dir.join("sshd_config"), &log])
@@ -198,6 +202,37 @@ SetEnv HOME={dir}/home ZDOTDIR={dir}/home
             &format!("[127.0.0.1]:{} {host_key}", self.port),
         );
         write_ssh_config(&self.dir.join("ssh_config"), &self.client_config());
+    }
+
+    /// sshd and every connection to it end, and the folder stays.
+    #[cfg(target_os = "linux")]
+    pub fn stop_server(&mut self) {
+        let keep = self.dir.join("keep");
+        fs::write(&keep, "").expect("keep the folder");
+        self.stop_sshd();
+        fs::remove_file(keep).expect("the folder is still there");
+    }
+
+    /// At the same port, with these lines in its config in place of the ones from before. Its log
+    /// starts again.
+    #[cfg(target_os = "linux")]
+    pub fn start_server_again(&mut self, sshd_config: &str) {
+        self.more_config = sshd_config.into();
+        self.start_sshd().expect("start sshd again");
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn new_host_key(&self) {
+        for name in ["host_key", "host_key.pub"] {
+            fs::remove_file(self.dir.join(name)).expect("remove the old host key");
+        }
+        keygen(&self.dir.join("host_key"));
+    }
+
+    /// Since sshd has started.
+    #[cfg(target_os = "linux")]
+    pub fn log(&self) -> String {
+        fs::read_to_string(self.dir.join("sshd.log")).expect("read the log of sshd")
     }
 
     fn stop_sshd(&mut self) {

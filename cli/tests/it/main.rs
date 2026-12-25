@@ -12,6 +12,8 @@ mod fixtures;
 mod hosts;
 mod logins;
 mod proto;
+#[cfg(target_os = "linux")]
+mod reconnect;
 #[path = "../rig/mod.rs"]
 mod rig;
 mod rig_login;
