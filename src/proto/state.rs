@@ -200,10 +200,14 @@ pub enum Scan {
         ports: Vec<ListeningPort>,
         /// How many more there were that did not fit in [`Scan::MAX_BYTES`].
         ports_left_out: u32,
+        /// The tool cannot see every port, so one that is missing may still be there. Left out
+        /// when it can.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        may_miss_ports: bool,
     },
     /// The login works, but the server runs no commands.
     NoShell,
-    /// No tool for it is installed.
+    /// No tool for it is installed: neither `ss` nor `netstat` nor `lsof`.
     NoTool,
     Failed {
         #[serde(default, skip_serializing_if = "ForeignText::is_empty")]
@@ -232,6 +236,7 @@ impl Scan {
             scanned_at,
             ports,
             ports_left_out: left_out as u32,
+            may_miss_ports: false,
         }
     }
 }

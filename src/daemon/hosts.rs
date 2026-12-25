@@ -537,15 +537,10 @@ impl Daemon {
                 continue;
             }
             let row = scan::reached_by(&host.scan, tunnel.server_port).map(|(row, _)| row);
-            tunnel.answering = match (&host.scan, row) {
-                (_, Some(_)) => Answering::Yes,
-                (
-                    Scan::Done {
-                        ports_left_out: 0, ..
-                    },
-                    None,
-                ) => Answering::No,
-                _ => Answering::NotChecked,
+            tunnel.answering = match row {
+                Some(_) => Answering::Yes,
+                None if scan::is_complete_for(&host.scan, tunnel.server_port) => Answering::No,
+                None => Answering::NotChecked,
             };
             if let Some(program) = row.and_then(|row| row.program.clone()) {
                 tunnel.program = Some(program);
@@ -656,8 +651,9 @@ impl Daemon {
                 tunnel,
                 who,
                 here,
+                ours,
                 since,
-            } => self.exposed(&tunnel, who, here, since),
+            } => self.exposed(&tunnel, who, here, ours, since),
             Report::KeptClosed {
                 tunnel,
                 reason,
@@ -722,6 +718,7 @@ impl Daemon {
                 let mut spec = run.spec.clone();
                 if let (Spec::Expose(spec), Some(watch)) = (&mut spec, &mut run.watch) {
                     watch.forwarded = None;
+                    watch.ours = vec![];
                     spec.behind.clone_from(&watch.behind);
                     spec.again = !run.new;
                     tunnel.status = TunnelStatus::Checking;

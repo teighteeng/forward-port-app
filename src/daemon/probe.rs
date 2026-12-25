@@ -148,14 +148,18 @@ impl Forwarded {
 pub struct Opened {
     forwarded: Arc<Forwarded>,
     server_port: u16,
-    /// Otherwise a scan without it proves nothing: some tools see no port at all.
-    was_seen: bool,
+    /// Where it listens, from the scan right after it opened.
+    ours: Vec<Label>,
+    /// Otherwise a scan without the port proves nothing: some tools see no port at all.
+    tool_sees: bool,
 }
 
 pub struct Open {
     pub opened: Opened,
     pub who: WhoCanConnect,
     pub here: Here,
+    /// Where the port listens on the server. Empty when no scan showed it.
+    pub ours: Vec<Label>,
     /// Scans that started before this moment say nothing about the port.
     pub since: Instant,
 }
@@ -252,14 +256,15 @@ pub fn open(
     reporter.send(Report::Unchecked(tunnel.clone(), forwarded.clone()));
     // Its time limit is also the one for a port that nobody has confirmed.
     let now = look();
-    let who = scan::who_can_connect(Some(&before), &now, spec.server_port);
+    let who = scan::who_can_connect(&before, &now, spec.server_port);
+    let ours = scan::opened_since(&before, &now, spec.server_port);
     let opened = Opened {
         forwarded,
         server_port: spec.server_port,
         // When it is stopped meanwhile, it can be gone before the scan. Then the probe tells
         // whether the tool sees anything.
-        was_seen: !scan::addresses(&now, spec.server_port).is_empty()
-            || (spec.is_stopped() && saw_probe),
+        tool_sees: !ours.is_empty() || (spec.is_stopped() && saw_probe),
+        ours,
     };
     let reason = match (who, spec.open_to) {
         _ if spec.is_stopped() => None,
@@ -268,6 +273,7 @@ pub fn open(
         }
         (WhoCanConnect::ServerOnly, _) | (_, OpenTo::Anyone) => {
             return Ok(Open {
+                ours: opened.ours.clone(),
                 opened,
                 who,
                 here,
@@ -294,8 +300,8 @@ pub fn open(
 /// still open survives all this.
 pub fn close(master: &Master, opened: &Opened) -> bool {
     opened.forwarded.cancel(master)
-        && opened.was_seen
-        && scan::is_port_unused(master, opened.server_port) == Some(true)
+        && opened.tool_sees
+        && scan::is_port_unused(master, opened.server_port, &opened.ours) == Some(true)
 }
 
 fn is_cancelled(master: &Master, argument: &str) -> bool {
@@ -331,7 +337,7 @@ fn try_out(
     };
     reporter.send(Report::Probe(port));
     let now = look();
-    let who = scan::who_can_connect(Some(before), &now, port);
+    let who = scan::who_can_connect(before, &now, port);
     let probe = scan::addresses(&now, port);
     // With the port that it got, ssh would leave it open (tested).
     let is_closed = is_cancelled(master, &argument)
@@ -404,7 +410,7 @@ fn why_refused(master: &Master, spec: &Expose, now: &Scan, ssh_text: &str) -> No
         None if spec.server_port < 1024 && scan::is_root(master) != Some(true) => {
             Refusal::ServerPortNeedsRoot
         }
-        None if matches!(now, Scan::Done { .. }) => Refusal::ServerSaidNo,
+        None if scan::is_complete_for(now, spec.server_port) => Refusal::ServerSaidNo,
         // Most likely taken, but nobody can see that.
         None => Refusal::Other,
     };

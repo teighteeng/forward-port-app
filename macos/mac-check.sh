@@ -161,6 +161,61 @@ machine() {
   note "$(ssh -V 2>&1)"
 }
 
+# How this Mac's own tools list its ports. Runs by itself, before the build. Only the form of
+# each line is kept: digits become 9, letters a. No name, address or port number.
+form() { # "netstat" or "lsof"
+  LC_ALL=C awk -v kind="$1" '
+    function form(word,  start) {
+      if (word ~ /^(tcp|tcp4|tcp6|tcp46|[A-Z][A-Z_]*(_[12])?|TST=[A-Z]+|IPv4|IPv6)$/) return word
+      if (match(word, /^127\.0\.0\.1[.:]/)) start = "(127.0.0.1)"
+      else if (match(word, /^\[?::1\]?[.:]/)) start = "(::1)"
+      if (start != "") word = substr(word, RLENGTH)
+      gsub(/[^ -~]/, "?", word); gsub(/[0-9]+/, "9", word); gsub(/[A-Za-z]+/, "a", word)
+      return start word
+    }
+    kind == "netstat" && /^(Active|Proto) / { print; next }
+    kind == "netstat" && /^tcp/ {
+      line = NF " words:"
+      for (i = 1; i <= NF && i <= 6; i++) if (i != 2 && i != 3) line = line " " form($i)
+      print line; next
+    }
+    kind == "netstat" { print "another line: " form($1); next }
+    /^c/ {
+      name = substr($0, 2)
+      print "c" (name ~ / / ? " space" : "") (name ~ /\\/ ? " backslash" : "") (length(name) > 15 ? " long" : "")
+      next
+    }
+    /^[tnT]/ { word = substr($0, 2); print substr($0, 1, 1) form(word); next }
+    { print substr($0, 1, 1) }' | LC_ALL=C sort | uniq -c
+}
+
+scan_tools() {
+  title "How this Mac lists its ports"
+  note "uname -s: $(uname -s)"
+  local lsof_fields='-w -nP -iTCP -sTCP:LISTEN -FpcftnT' status name TIMEFORMAT='%R s'
+  run_tool() { # name, command
+    name="$1"; shift
+    { time "$@" >"$TMP/$name.out" 2>"$TMP/$name.err"; } 2>"$TMP/$name.time"
+    status=$?
+    note "$*: exit $status, $(cat "$TMP/$name.time"), $(wc -l <"$TMP/$name.out" | tr -d ' ') lines, errors: $(head -n 1 "$TMP/$name.err" | cut -c 1-80)"
+  }
+  run_tool long netstat -anl -p tcp
+  run_tool short netstat -an -p tcp
+  run_tool pid netstat -anlv -p tcp
+  # shellcheck disable=SC2086
+  run_tool lsof lsof $lsof_fields
+  run_tool none lsof -w -nP -iTCP:1 -sTCP:LISTEN -FpcftnT
+  for name in long short; do form netstat <"$TMP/$name.out" >"$TMP/$name.form"; attach "$TMP/$name.form" "netstat, $name addresses"; done
+  form lsof <"$TMP/lsof.out" >"$TMP/lsof.form"; attach "$TMP/lsof.form" "lsof"
+  note "netstat -v: $(grep '^Proto' "$TMP/pid.out")"
+  note "netstat -v, listening rows with a program and its number: $(LC_ALL=C awk '$6 == "LISTEN" { n++; for (i = 1; i <= 6; i++) $i = ""; if ($0 ~ /[^ :]:[0-9]+ /) with++ } END { print with + 0 " of " n + 0 }' "$TMP/pid.out")"
+  LC_ALL=C awk '$6 == "LISTEN" { sub(/.*\./, "", $4); print $4 }' "$TMP/long.out" | sort -u >"$TMP/all.ports"
+  LC_ALL=C sed -n 's/^n.*://p' "$TMP/lsof.out" | sort -u >"$TMP/my.ports"
+  note "Listening ports that both show: $(comm -12 "$TMP/all.ports" "$TMP/my.ports" | wc -l | tr -d ' ')"
+  note "Only netstat (programs of others): $(comm -23 "$TMP/all.ports" "$TMP/my.ports" | wc -l | tr -d ' ')"
+  note "Only lsof (should be 0): $(comm -13 "$TMP/all.ports" "$TMP/my.ports" | wc -l | tr -d ' ')"
+}
+
 build() {
   title "Build and sign"
   printf 'Building, this can take a few minutes the first time...\n'
@@ -292,6 +347,9 @@ real_server() {
   fi
   pick "What is below \"Server Ports\"?" "A list of ports" \
     "Two fields to type a port number" "Something else"
+  pick "Click \"This Mac's Ports\". What is below it?" "A list of ports" \
+    "Two fields to type a port number" "Something else"
+  printf '\nClick \"Server Ports\" again.\n'
   if ask_plain "Click Forward beside the port of the web page. (With two fields: type its number in both, then click Forward. If this Mac uses that port already, take the free one the app offers.) Does a line with \"Listening\" show under the host's name?"; then
     ask_plain "Click the small arrow beside Stop on that line, then \"Open in Browser\". Does the server's page open in your browser?"
     ask_plain "Click the menu bar icon, then Stop. Does the line go away?"
@@ -511,6 +569,7 @@ main() {
 
   note "# Mac check ($kind), $(date '+%Y-%m-%d %H:%M')"
   machine
+  scan_tools
   build || exit 1
   if [ "$kind" = quick ]; then
     if first_look; then

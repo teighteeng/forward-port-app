@@ -223,7 +223,17 @@ fn ports(app: &App, state: &State, host: &Host, hints: &mut Vec<Hint>) {
         Connection::LoggingIn { .. } | Connection::Reconnecting { .. } => return,
     }
     match &host.scan {
-        Scan::Done { ports, .. } if ports.is_empty() => return hints.push(rescan),
+        Scan::Done {
+            ports,
+            may_miss_ports,
+            ..
+        } if ports.is_empty() => {
+            if *may_miss_ports {
+                let by_number = Command::ByNumber(id());
+                hints.push(hint("p", "forward a port by number", by_number));
+            }
+            return hints.push(rescan);
+        }
         Scan::Done { .. } => {}
         Scan::NoTool | Scan::Failed { .. } => {
             let by_number = Command::ByNumber(id());
