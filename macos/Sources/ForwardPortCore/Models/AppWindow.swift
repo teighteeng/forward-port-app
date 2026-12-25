@@ -6,6 +6,11 @@ public enum AppWindow: Hashable, Sendable {
     case login(Int)
     case keyChange
     case quit
+    case settings
+    case addHost
+
+    /// The others have a heading of their own.
+    public var showsTitleInBar: Bool { self == .settings }
 }
 
 /// A label and a value that the user compares or copies, such as a fingerprint.
@@ -24,6 +29,8 @@ extension PopoverModel {
         var windows = Set(logins.values.map { AppWindow.login($0.id) })
         if keyChange != nil { windows.insert(.keyChange) }
         if quitStep != nil { windows.insert(.quit) }
+        if settings != nil { windows.insert(.settings) }
+        if isAddingHost { windows.insert(.addHost) }
         return windows
     }
 
@@ -33,6 +40,8 @@ extension PopoverModel {
         case .login(let id): loginWindow(id)?.title
         case .keyChange: keyChangeWindow?.title
         case .quit: quitWindow?.title
+        case .settings: SettingsWindow.title
+        case .addHost: AddHostWindow.title
         }
     }
 
@@ -44,7 +53,8 @@ extension PopoverModel {
     private func hasTextField(_ window: AppWindow) -> Bool {
         switch window {
         case .login(let id): loginWindow(id)?.field != nil
-        case .keyChange, .quit: false
+        case .addHost: true
+        case .keyChange, .quit, .settings: false
         }
     }
 
@@ -54,6 +64,8 @@ extension PopoverModel {
         case .login(let id): return closeLogin(id)
         case .keyChange: keyChange = nil
         case .quit: quitStep = nil
+        case .settings: settings = nil
+        case .addHost: isAddingHost = false
         }
         return []
     }

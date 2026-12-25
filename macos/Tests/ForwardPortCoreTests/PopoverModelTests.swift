@@ -379,7 +379,7 @@ final class PopoverModelTests: XCTestCase {
             _ = model.show(state, sample: sample.title)
             XCTAssertNotNil(model.hostList)
             XCTAssertTrue(model.menuBar.label.contains("sample data"))
-            var commands: [Command] = [.tryAgain, .showTunnels(nil)]
+            var commands: [Command] = [.tryAgain, .showTunnels(nil), .openAtLogin(true)]
             for host in state.hosts {
                 XCTAssertEqual(model.perform(.showHost(host.id)), [])
                 let page = try XCTUnwrap(model.hostDetail)

@@ -24,12 +24,18 @@ mapfile -d "" core <"$out/core"
 module ForwardPortCore -swift-version 6 "${core[@]}" &
 core_build=$!
 module Combine type-check/Combine.swift
+module Network -suppress-warnings type-check/Network.swift &
+network_build=$!
+module ServiceManagement -suppress-warnings type-check/ServiceManagement.swift &
+service_build=$!
 module AppKit -suppress-warnings type-check/AppKit.swift
 module SwiftUI -suppress-warnings type-check/SwiftUI.swift
 wait "$core_build"
+wait "$network_build"
+wait "$service_build"
 # There is no Objective-C on Linux. The lines keep their numbers.
 rm -rf "$out/app" && cp -R Sources/ForwardPort "$out/app"
-find "$out/app" -name "*.swift" -exec sed -i "s/@objc //; s/#selector(/selector(/" {} +
+find "$out/app" -name "*.swift" -exec sed -i "s/@objc //; s/#selector(/selector(/g" {} +
 find "$out/app" -name "*.swift" -print0 | sort -z >"$out/files"
 mapfile -d "" app <"$out/files"
 # Language mode 5, as in Package.swift.

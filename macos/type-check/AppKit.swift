@@ -8,6 +8,12 @@
 /// still checks that the method is there.
 public struct Selector: Equatable, Sendable {}
 public func selector<Method>(_ method: Method) -> Selector { Selector() }
+extension NotificationCenter {
+    public func addObserver(
+        _ observer: Any, selector aSelector: Selector, name aName: NSNotification.Name?,
+        object anObject: Any?
+    ) {}
+}
 
 @MainActor open class NSResponder: NSObject {
     nonisolated public override init() {}
@@ -16,6 +22,9 @@ public func selector<Method>(_ method: Method) -> Selector { Selector() }
 }
 
 @MainActor open class NSApplication: NSResponder {
+    public struct ModalResponse: Equatable, Sendable {
+        public static var OK: ModalResponse { ModalResponse() }
+    }
     public class var shared: NSApplication { fatalError() }
     public weak var delegate: (any NSApplicationDelegate)?
     public var mainMenu: NSMenu?
@@ -108,12 +117,38 @@ public enum CGRectEdge { case minX, minY, maxX, maxY }
     public func makeKey() {}
     public func close() {}
     public func performClose(_ sender: Any?) {}
+    public var attachedSheet: NSWindow? { fatalError() }
+    public func endSheet(_ sheetWindow: NSWindow) {}
+}
+
+@MainActor open class NSPanel: NSWindow {}
+
+@MainActor open class NSSavePanel: NSPanel {
+    public var showsHiddenFiles: Bool { get { fatalError() } set {} }
+    public var directoryURL: URL? { get { fatalError() } set {} }
+    public var prompt: String! { get { fatalError() } set {} }
+    public var message: String! { get { fatalError() } set {} }
+    public var url: URL? { fatalError() }
+    public func beginSheetModal(
+        for window: NSWindow,
+        completionHandler handler: @escaping (NSApplication.ModalResponse) -> Void
+    ) {}
+}
+
+@MainActor open class NSOpenPanel: NSSavePanel {
+    public init() { fatalError() }
+    public var canChooseFiles: Bool { get { fatalError() } set {} }
+    public var canChooseDirectories: Bool { get { fatalError() } set {} }
+    public var allowsMultipleSelection: Bool { get { fatalError() } set {} }
+    public var resolvesAliases: Bool { get { fatalError() } set {} }
 }
 
 @MainActor public protocol NSWindowDelegate: NSObjectProtocol {
+    func windowDidBecomeKey(_ notification: Notification)
     func windowWillClose(_ notification: Notification)
 }
 extension NSWindowDelegate {
+    public func windowDidBecomeKey(_ notification: Notification) {}
     public func windowWillClose(_ notification: Notification) {}
 }
 
@@ -196,5 +231,7 @@ open class NSPasteboard: NSObject {
 
 open class NSWorkspace: NSObject {
     public class var shared: NSWorkspace { fatalError() }
+    public class var didWakeNotification: NSNotification.Name { fatalError() }
+    public var notificationCenter: NotificationCenter { fatalError() }
     @discardableResult public func open(_ url: URL) -> Bool { false }
 }

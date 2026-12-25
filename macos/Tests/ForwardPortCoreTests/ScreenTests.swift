@@ -179,6 +179,9 @@ final class ScreenTests: XCTestCase {
                     + "checked."
             ])
         XCTAssertEqual(
+            HostList(try Fixtures.state("state-local-network"), clientId: "c1").banners[0].choice,
+            Choice("Open System Settings", .openNetworkSettings))
+        XCTAssertEqual(
             try banners("state-network-changed"), ["The network changed. Reconnecting 4 tunnels."])
         XCTAssertEqual(try banners("state-reconnecting"), [])
         XCTAssertTrue(try banners("state-login-shell-failed")[0].contains("within 10 seconds"))
@@ -190,6 +193,7 @@ final class ScreenTests: XCTestCase {
     func testEmptyHostLists() throws {
         let none = HostList(try Fixtures.state("state-no-hosts"), clientId: "c1")
         XCTAssertEqual(none.message?.title, "No hosts yet")
+        XCTAssertEqual(none.message?.choices.map(\.command), [.addHost])
         XCTAssertNil(none.tunnels)
 
         var state = try Fixtures.state("state-worst")
@@ -202,7 +206,9 @@ final class ScreenTests: XCTestCase {
 
         state.tunnels = []
         for index in state.hosts.indices { state.hosts[index].hidden = true }
-        XCTAssertEqual(HostList(state, clientId: "c1").message?.title, "All hosts are hidden")
+        let hidden = HostList(state, clientId: "c1").message
+        XCTAssertEqual(hidden?.title, "All hosts are hidden")
+        XCTAssertEqual(hidden?.choices.map(\.command), [.openSettings])
     }
 
     func testAHostWhoseSettingsAreNotRead() throws {
@@ -305,26 +311,6 @@ final class ScreenTests: XCTestCase {
 
         let alone = try Fixtures.state("state-no-scan-tool")
         XCTAssertEqual(defaults(try host("h5", alone)), ["Forward"])
-    }
-
-    /// Its window comes with M4b, which takes this test away.
-    func testNoButtonForAWindowThatDoesNotExistYet() throws {
-        for (name, state) in try Fixtures.states() {
-            var hidden = state
-            hidden.tunnels = []
-            for index in hidden.hosts.indices { hidden.hosts[index].hidden = true }
-            var choices =
-                [HostList(state, clientId: "c1"), HostList(hidden, clientId: "c1")]
-                .flatMap { ($0.message?.choices ?? []) + $0.banners.compactMap(\.choice) }
-            for remote in state.hosts {
-                if case .message(let message) = try host(remote.id, state).body {
-                    choices += message.choices
-                }
-            }
-            for choice in choices {
-                XCTAssertNotEqual(choice.command, .addHost, "\(name): \(choice.title)")
-            }
-        }
     }
 
     func testRefusedTunnelsOfferAnotherPort() throws {

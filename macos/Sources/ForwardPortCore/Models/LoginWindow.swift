@@ -5,11 +5,19 @@ struct Login: Equatable, Sendable {
     var prompt: Prompt
     /// What the window shows now, never used twice.
     var question = 0
-    /// It came less than `pauseSeconds` ago.
-    var isPaused = false
+    /// Runs for `pauseSeconds` after a new question, and after the window got the keyboard.
+    var pause: Pause?
+    var isPaused: Bool { pause != nil }
     /// The answer is on its way, and no new question has come yet.
     var isAnswered = false
     var failure: LoginFailure?
+
+    struct Pause: Equatable, Sendable {
+        /// Never used twice.
+        let number: Int
+        /// The text in the field is from before the pause, so not even that may be sent.
+        let holdsText: Bool
+    }
 }
 
 struct LoginFailure: Equatable, Sendable {
@@ -18,8 +26,8 @@ struct LoginFailure: Equatable, Sendable {
     let action: DaemonAction
 }
 
-/// The question of one login, or why the login failed. What the user types is not in here and nowhere else in the
-/// model: the view holds it until it is sent.
+/// The question of one login, or why the login failed. What the user types is not in here and
+/// nowhere else in the model: the view holds it until it is sent.
 public struct LoginWindow: Equatable, Sendable {
     /// Another number means another question: whatever is in the field belongs to the old one.
     public let question: Int
@@ -44,6 +52,7 @@ public struct LoginWindow: Equatable, Sendable {
     public let choices: [Choice]
     public let isFailed: Bool
     private let isPaused: Bool
+    private let holdsText: Bool
     /// The answer is on its way: nothing can be typed or sent.
     public let isWaiting: Bool
 
@@ -69,6 +78,7 @@ public struct LoginWindow: Equatable, Sendable {
     init(_ login: Login, hostName: String, keyChanged: Bool) {
         question = login.question
         isPaused = login.isPaused
+        holdsText = login.pause?.holdsText == true
         isFailed = login.failure != nil
         if let message = login.failure?.message {
             title = message.title
@@ -156,8 +166,9 @@ public struct LoginWindow: Equatable, Sendable {
     }
 
     /// An empty answer waits for the pause: it can be the second Return of the answer before.
+    /// When the window has just got the keyboard from another one, so does every answer.
     public func canSend(isEmpty: Bool) -> Bool {
-        !isWaiting && !(isEmpty && (needsText || isPaused))
+        !isWaiting && !holdsText && !(isEmpty && (needsText || isPaused))
     }
 }
 
@@ -175,23 +186,43 @@ extension PopoverModel {
     }
 
     /// `pauseSeconds` after the effect `startPause`, with its number.
-    public mutating func pauseIsOver(_ question: Int) {
-        for (action, login) in logins where login.question == question {
-            logins[action]?.isPaused = false
+    public mutating func pauseIsOver(_ number: Int) {
+        for (action, login) in logins where login.pause?.number == number {
+            logins[action]?.pause = nil
         }
     }
 
     /// The window shows something else from now on.
-    private mutating func pause(_ action: ActionId) -> [Effect] {
+    private mutating func showsNew(_ action: ActionId) -> [Effect] {
         questionCount += 1
         logins[action]?.question = questionCount
-        logins[action]?.isPaused = true
-        return [.startPause(questionCount)]
+        return pause(action, holdsText: false)
+    }
+
+    private mutating func pause(_ action: ActionId, holdsText: Bool) -> [Effect] {
+        pauseCount += 1
+        logins[action]?.pause = Login.Pause(number: pauseCount, holdsText: holdsText)
+        return [.startPause(pauseCount)]
+    }
+
+    /// The window that had it may have closed because of a Return, and a second one can still be
+    /// on its way: it must not send what the user left in this window.
+    public mutating func windowGotKeyboard(_ window: AppWindow) -> [Effect] {
+        guard case .login(let id) = window,
+            let (action, login) = logins.first(where: { $0.value.id == id }), !login.isAnswered
+        else { return [] }
+        // A question that has just come has an empty field: what is in it then is typed since.
+        return pause(action, holdsText: login.pause.map(\.holdsText) ?? true)
+    }
+
+    /// False when `answer` would do nothing with it. The field keeps its text then.
+    public func canAnswer(_ id: Int, _ typed: Secret) -> Bool {
+        loginWindow(id)?.canSend(isEmpty: typed.reveal().isEmpty) == true
     }
 
     /// What the user typed goes on as a secret and is not kept.
     public mutating func answer(_ id: Int, _ typed: Secret) -> [Effect] {
-        guard loginWindow(id)?.canSend(isEmpty: typed.reveal().isEmpty) == true else { return [] }
+        guard canAnswer(id, typed) else { return [] }
         return answer(id, .text(typed)) { if case .newHostKey = $0 { false } else { true } }
     }
 
@@ -226,7 +257,7 @@ extension PopoverModel {
         let id = logins[prompt.actionId]?.id
         if id == nil { loginCount += 1 }
         logins[prompt.actionId] = Login(id: id ?? loginCount, prompt: prompt)
-        return pause(prompt.actionId)
+        return showsNew(prompt.actionId)
     }
 
     /// The reply to the action of a login. A window that closes by itself hands the keyboard to
@@ -245,7 +276,7 @@ extension PopoverModel {
         let message = failure(error, sshText: text, host, action)
         logins[id]?.isAnswered = false
         logins[id]?.failure = LoginFailure(message: message, action: action)
-        return pause(id)
+        return showsNew(id)
     }
 
     /// The sentence that the popover has for it, where there is one.

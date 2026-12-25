@@ -106,10 +106,20 @@ public struct Notice: Equatable, Sendable {
             return nil
         case .loginElsewhere(_, let client):
             self.init("A login to this host is already open in \(client.place).")
+        // The host is in the list, whatever the daemon could not find.
+        case .notFound where action.hides(in: state) != nil, .notPossible:
+            switch action {
+            case .changeSettings:
+                self.init("That setting cannot be changed right now, so it stays as it was.")
+            case .addHost: self.init("The host cannot be added right now.")
+            default:
+                self.init(
+                    action.hides(in: state).map {
+                        "\($0.name) cannot be \($0.hidden ? "shown" : "hidden") right now."
+                    } ?? "That is not possible right now.")
+            }
         case .notFound:
             self.init("That is no longer in the list.")
-        case .notPossible:
-            self.init("That is not possible right now.")
         case .cannotSave:
             self.init(
                 "Nothing was done, because Forward Port cannot write to its folder "
@@ -117,8 +127,12 @@ public struct Notice: Equatable, Sendable {
         case .other:
             self.init("That did not work.", sshText: sshText)
         case .invalidValue(let field, let problem):
-            self.init(Self.sentence(field, problem), field: field)
+            self.init(field, problem)
         }
+    }
+
+    init(_ field: HostField, _ problem: ValueProblem) {
+        self.init(Self.sentence(field, problem), field: field)
     }
 
     private static func sentence(_ field: HostField, _ problem: ValueProblem) -> String {
@@ -145,6 +159,12 @@ public struct Notice: Equatable, Sendable {
 }
 
 extension DaemonAction {
+    /// The host that is to be hidden or shown.
+    fileprivate func hides(in state: DaemonState) -> RemoteHost? {
+        guard case .hideHost(let host, _) = self else { return nil }
+        return state.host(host)
+    }
+
     fileprivate var ports: (host: HostId, local: UInt16, server: UInt16)? {
         switch self {
         case .forward(let host, let server, let local): (host, local, server)

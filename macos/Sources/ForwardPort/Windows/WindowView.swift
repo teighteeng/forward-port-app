@@ -42,6 +42,15 @@ struct WindowView: View {
             if let quit = model.popover.quitWindow {
                 QuitView(quit: quit, perform: model.perform)
             }
+        case .settings:
+            if let settings = model.popover.settingsWindow {
+                SettingsView(settings: settings, perform: model.perform)
+            }
+        case .addHost:
+            if let add = model.popover.addHostWindow {
+                AddHostView(
+                    window: add, input: $model.popover.newHost, perform: model.perform)
+            }
         }
     }
 }

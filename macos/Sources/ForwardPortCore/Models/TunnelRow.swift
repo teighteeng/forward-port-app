@@ -112,7 +112,7 @@ public struct TunnelRow: Equatable, Sendable, Identifiable {
 
     init(
         _ tunnel: Tunnel, in state: DaemonState, accepted: Set<ProgramChange> = [],
-        form: PortForm? = nil, returnKey: inout ReturnKey
+        form: PortForm? = nil, loginItem: LoginItem? = nil, returnKey: inout ReturnKey
     ) {
         let words = TunnelWords(tunnel, in: state, accepted: accepted)
         id = tunnel.id
@@ -137,7 +137,8 @@ public struct TunnelRow: Equatable, Sendable, Identifiable {
             tunnel.saved ? "Remove from saved" : "Save tunnel",
             .send(.changeTunnel(tunnel.id, saved: !tunnel.saved)))
         let flags = [
-            tunnel.startAtLogin ? "starts at login" : nil,
+            tunnel.startAtLogin
+                ? (loginItem ?? .on == .on ? "starts at login" : "will not start at login") : nil,
             tunnel.autoReconnect ? "reconnects" : nil,
         ].compactMap { $0 }.joined(separator: ", ")
         self.flags = flags.prefix(1).uppercased() + flags.dropFirst()

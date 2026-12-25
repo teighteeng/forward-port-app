@@ -46,6 +46,10 @@ struct PopoverView: View {
                     model.perform(host.scanAgain)
                 }
             } else {
+                if model.popover.showsAddHost {
+                    Button(HostList.addHost.title) { model.perform(HostList.addHost.command) }
+                        .buttonStyle(.borderless)
+                }
                 Spacer(minLength: 0)
             }
             gearMenu
@@ -70,14 +74,16 @@ struct PopoverView: View {
 
     private var gearMenu: some View {
         Menu {
+            Button("Settings…") { model.perform(.openSettings) }
+            Divider()
             if !model.samples.isEmpty {
                 Menu(SampleData.menuTitle) {
                     ForEach(model.samples) { sample in
                         Button(sample.title) { model.show(sample) }
                     }
                 }
-                Menu(SampleData.loginsTitle) {
-                    ForEach(model.sampleLogins) { sample in
+                Menu(SampleData.windowsTitle) {
+                    ForEach(model.sampleWindows) { sample in
                         Button(sample.title) { model.show(sample) }
                     }
                 }

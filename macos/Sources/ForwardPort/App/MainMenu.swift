@@ -4,11 +4,13 @@ import AppKit
 /// here: without it, Command-V does not paste a password.
 @MainActor
 enum MainMenu {
-    static func make(quitTarget: AnyObject, quit: Selector) -> NSMenu {
+    static func make(target: AnyObject, settings: Selector, quit: Selector) -> NSMenu {
+        let settingsItem = NSMenuItem(title: "Settings…", action: settings, keyEquivalent: ",")
+        settingsItem.target = target
         let quitItem = NSMenuItem(title: "Quit Forward Port", action: quit, keyEquivalent: "q")
-        quitItem.target = quitTarget
+        quitItem.target = target
         let menu = NSMenu()
-        add("Forward Port", [quitItem], to: menu)
+        add("Forward Port", [settingsItem, quitItem], to: menu)
         add(
             "File",
             [

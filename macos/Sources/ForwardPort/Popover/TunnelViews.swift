@@ -12,6 +12,10 @@ struct TunnelListView: View {
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if let hint = list.loginHint {
+                        BannerView(banner: hint, perform: model.perform)
+                        Divider()
+                    }
                     if let message = list.message {
                         MessageView(message: message, perform: model.perform)
                     } else {

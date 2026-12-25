@@ -2,8 +2,10 @@ import AppKit
 import ForwardPortCore
 import SwiftUI
 
-// The AppKit calls that are new in M4a were looked up on 2026-12-25 at
-// developer.apple.com/documentation/appkit: all exist in macOS 15 and none is deprecated.
+// The AppKit calls that are new in M4a and M4b were looked up on 2026-12-25 at
+// developer.apple.com/documentation/appkit: all exist in macOS 15 and none is deprecated. New in
+// M4b: `windowDidBecomeKey`, `attachedSheet`, `endSheet`, and NSOpenPanel with
+// `beginSheetModal(for:completionHandler:)`.
 
 /// Keeps the windows on screen the same as `PopoverModel.windows`.
 @MainActor
@@ -16,6 +18,7 @@ final class WindowsController: NSObject, NSWindowDelegate {
         super.init()
         model.onChange = { [weak self] in self?.update() }
         model.bringToFront = { [weak self] window in self?.bringToFront(window) }
+        model.chooseKeyFile = { [weak self] in self?.chooseKeyFile() }
     }
 
     private func update() {
@@ -31,6 +34,7 @@ final class WindowsController: NSObject, NSWindowDelegate {
             } else {
                 // Taken out first, so that `windowWillClose` knows it was not the user.
                 shown[id] = nil
+                if let sheet = window.attachedSheet { window.endSheet(sheet) }
                 window.close()
             }
         }
@@ -44,7 +48,7 @@ final class WindowsController: NSObject, NSWindowDelegate {
         window.styleMask = [.titled, .closable]
         window.title = model.popover.title(of: id) ?? ""
         // The heading in the window says it already.
-        window.titleVisibility = .hidden
+        window.titleVisibility = id.showsTitleInBar ? .visible : .hidden
         window.isReleasedWhenClosed = false
         // Nothing of a login is written to disk for the next start.
         window.isRestorable = false
@@ -58,7 +62,10 @@ final class WindowsController: NSObject, NSWindowDelegate {
         window.setFrameOrigin(
             NSPoint(x: window.frame.origin.x + step, y: window.frame.origin.y - step))
 
-        let key = shown.first { $0.value.isKeyWindow }
+        // While the user picks a file, the sheet has the keys of its window.
+        let key = shown.first {
+            $0.value.isKeyWindow || $0.value.attachedSheet?.isKeyWindow == true
+        }
         shown[id] = window
         if let key, !model.popover.givesUpKeyboard(key.key) {
             window.order(.below, relativeTo: key.value.windowNumber)
@@ -74,6 +81,34 @@ final class WindowsController: NSObject, NSWindowDelegate {
         NSApplication.shared.activate()
         window.orderFrontRegardless()
         window.makeKey()
+    }
+
+    private func chooseKeyFile() {
+        guard let window = shown[.addHost], window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        // Keys are usually in ~/.ssh, a folder that Finder hides.
+        panel.showsHiddenFiles = true
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".ssh", isDirectory: true)
+        // The user's own link, not the file behind it.
+        panel.resolvesAliases = false
+        panel.prompt = "Choose"
+        panel.message = "Forward Port keeps only the path of the key file. It never reads the file."
+        panel.beginSheetModal(for: window) { [weak self] response in
+            // Only the path. The file itself is ssh's business.
+            guard response == .OK, let path = panel.url?.path else { return }
+            self?.model.popover.keyFileChosen(path)
+        }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+            let id = shown.first(where: { $0.value === window })?.key
+        else { return }
+        model.gotKeyboard(id)
     }
 
     func windowWillClose(_ notification: Notification) {

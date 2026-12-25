@@ -80,6 +80,29 @@ final class LiveTests: XCTestCase {
             return true
         }
 
+        // What the settings, Add Host and a wake send. The daemon has to read it, and whatever it
+        // answers must have words.
+        let state = try Fixtures.state("state-main")
+        let host = NewHost(name: "", address: "", port: 22, user: "", jumpHost: "no-such-host")
+        for action in [
+            DaemonAction.changeSettings(scanEverySeconds: 30),
+            .changeSettings(autoReconnect: false), .addHost(host),
+            .hideHost("no-such-host", hidden: false), .checkConnections(.wokeUp),
+        ] {
+            let id = try XCTUnwrap(old.send(action))
+            try await next(&events, "a reply") { event in
+                guard case .reply(id, let outcome) = event else { return false }
+                var words = "done"
+                if case .failed(let error, let text) = outcome {
+                    let notice = Notice(error, sshText: text, to: action, in: state)
+                    words = notice?.text ?? "no words"
+                    XCTAssertNotNil(notice, "\(action)")
+                }
+                print("live: \(action): \(words)")
+                return true
+            }
+        }
+
         // A newer app takes over: it alone starts the next daemon, the older one waits.
         let startFile = daemon.startFile
         let newerStarts = Box(0)

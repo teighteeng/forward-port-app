@@ -17,8 +17,16 @@ public struct PopoverModel: Equatable, Sendable {
         case openInBrowser(URL)
         /// Make a new client and open it.
         case connectAgain
-        case addHost
         case openNetworkSettings
+        /// Ask macOS, then call `loginItemIs`.
+        case readLoginItem
+        /// Then call `loginItemChanged`.
+        case changeLoginItem(Bool)
+        case openLoginSettings
+        /// Let the user pick a file, then call `keyFileChosen` with its path. Never open it.
+        case chooseKeyFile
+        /// Call `checkTimeIsUp` with this number after so many seconds.
+        case startCheckTimer(Int, seconds: Double)
         /// A new window comes to the front by itself; this is for one that is open already.
         case bringToFront(AppWindow)
         /// Call `quitTimeIsUp` with this number after `quitSeconds`.
@@ -46,7 +54,7 @@ public struct PopoverModel: Equatable, Sendable {
     public private(set) var isShown = false
     /// The host the daemon was last told about.
     private var toldHost: HostId?
-    private var pending: [ActionId: DaemonAction] = [:]
+    private(set) var pending: [ActionId: DaemonAction] = [:]
 
     // The windows, see `AppWindow`.
     var logins: [ActionId: Login] = [:]
@@ -57,8 +65,17 @@ public struct PopoverModel: Equatable, Sendable {
     var keyChange: ShownKeyChange?
     var quitStep: QuitStep?
     var quitAttempt = 0
+    var pauseCount = 0
+    var settings: SettingsStep?
+    var isAddingHost = false
+    /// The fields of the Add Host window change it directly.
+    public var newHost = NewHostInput()
     /// The question that belongs to the sample.
     var samplePrompt: Prompt?
+
+    /// `nil` until macOS was asked.
+    var loginItem: LoginItem?
+    var checks = ConnectionChecks()
 
     public init() {}
 
@@ -88,8 +105,12 @@ public struct PopoverModel: Equatable, Sendable {
     public var hostDetail: HostDetail? {
         guard let state, case .host(let id) = screen else { return nil }
         return HostDetail(
-            id, in: state, clientId: clientId, input: page, hasLoginWindow: hasLogin(id))
+            id, in: state, clientId: clientId, input: page, hasLoginWindow: hasLogin(id),
+            loginItem: loginItem)
     }
+
+    /// On the list of hosts only, below it.
+    public var showsAddHost: Bool { state != nil && screen == .hosts }
 
     /// For "Scanned 8 s ago", in Unix seconds. The samples have a clock of their own.
     public func now(_ clock: Date) -> Int {
@@ -99,7 +120,8 @@ public struct PopoverModel: Equatable, Sendable {
     public var tunnelList: TunnelList? {
         guard let state, case .tunnels(let host) = screen else { return nil }
         return TunnelList(
-            state, host: host, filter: tunnelFilter, accepted: page.accepted, form: page.form)
+            state, host: host, filter: tunnelFilter, accepted: page.accepted, form: page.form,
+            loginItem: loginItem)
     }
 
     // MARK: what happens
@@ -124,7 +146,10 @@ public struct PopoverModel: Equatable, Sendable {
             if action == .stopAll { return stoppedAll(outcome) }
             if let host = keyChange?.host, action == .connect(host) { keyChange?.wasTried = true }
             updateKeyChange()
-            if case .failed(let error, let text) = outcome { failed(error, text, action) }
+            switch outcome {
+            case .done: done(action)
+            case .failed(let error, let text): failed(error, text, action)
+            }
             return effects + tellShownHost()
         }
         return tellShownHost()
@@ -136,7 +161,7 @@ public struct PopoverModel: Equatable, Sendable {
             if action == .stopAll, quitStep == .stopping {
                 quitStep = .failed(.connectionLost)
             } else {
-                notice = .connectionLost
+                tell(.connectionLost, about: action)
             }
             return
         }
@@ -210,8 +235,14 @@ public struct PopoverModel: Equatable, Sendable {
             link = .starting
             return [.connectAgain]
         case .dismissNotice: break
-        case .addHost: return [.addHost]
         case .openNetworkSettings: return [.openNetworkSettings]
+        case .openSettings: return openSettings()
+        case .change(let action): return change(action)
+        case .openAtLogin(let wanted): return openAtLogin(wanted)
+        case .openLoginSettings: return [.openLoginSettings]
+        case .addHost: return openAddHost()
+        case .chooseKeyFile: return isAddingHost ? [.chooseKeyFile] : []
+        case .sendNewHost: return sendNewHost()
         case .showLogin(let host): return showLogin(host)
         case .showKeyChange(let host): return showKeyChange(host)
         case .trustHostKey(let login): return trustHostKey(login)
@@ -226,12 +257,24 @@ public struct PopoverModel: Equatable, Sendable {
     /// Close the client first: with sample data there is no daemon. With a prompt its window
     /// opens, and says why when the login has failed in this state.
     public mutating func show(
-        _ state: DaemonState, sample: String, prompt: Prompt? = nil
+        _ state: DaemonState, sample: String, prompt: Prompt? = nil,
+        window: SampleData.Window? = nil
     ) -> [Effect] {
         startOver()
         self.state = state
         self.sample = sample
         samplePrompt = prompt
+        loginItem = .on
+        switch window {
+        case .settings(let item):
+            loginItem = item
+            return openSettings()
+        case .addHost(let input):
+            let effects = openAddHost()
+            newHost = input
+            return effects
+        case nil: break
+        }
         guard let prompt else { return [] }
         let effects = asked(prompt)
         guard case .failed(let reason, let text) = state.host(prompt.hostId)?.connection else {
@@ -242,7 +285,7 @@ public struct PopoverModel: Equatable, Sendable {
             .connect(prompt.hostId))
     }
 
-    /// Then connect again.
+    /// Then connect again, and ask macOS about the login item.
     public mutating func leaveSample() { startOver() }
 
     // MARK: inside
@@ -253,7 +296,10 @@ public struct PopoverModel: Equatable, Sendable {
         // Numbers that are never used twice.
         new.loginCount = loginCount
         new.questionCount = questionCount
+        new.pauseCount = pauseCount
         new.quitAttempt = quitAttempt
+        // It has seen the first report of the network, which never comes again.
+        new.checks = checks
         self = new
     }
 
@@ -279,8 +325,32 @@ public struct PopoverModel: Equatable, Sendable {
         toldHost = nil
         page.form = nil
         // They get no reply any more.
-        if !pending.isEmpty { notice = .connectionLost }
+        let lost = pending.values
         pending = [:]
+        for action in lost { tell(.connectionLost, about: action) }
+    }
+
+    /// In the window that the action came from, or in the popover when that window is closed.
+    private mutating func tell(_ problem: Notice, about action: DaemonAction) {
+        guard action.isFromUser else { return }
+        if let index = settings?.asked.firstIndex(of: action) {
+            settings?.asked.remove(at: index)
+            settings?.problem = problem
+        } else if isAddingHost, let host = newHost.sent, action == .addHost(host) {
+            newHost.sent = nil
+            newHost.problem = problem
+        } else {
+            notice = problem
+        }
+    }
+
+    private mutating func done(_ action: DaemonAction) {
+        settings?.asked.removeAll { $0 == action }
+        // Another host may be in the window by now.
+        if let host = newHost.sent, action == .addHost(host) {
+            newHost.sent = nil
+            isAddingHost = false
+        }
     }
 
     /// The daemon keeps the host on screen connected and scanned.
@@ -295,8 +365,6 @@ public struct PopoverModel: Equatable, Sendable {
 
     private mutating func failed(_ error: ActionError, _ text: [String], _ action: DaemonAction) {
         guard let state else { return }
-        // It fails when a host leaves the list at that moment, and the state shows that.
-        if case .showHost = action { return }
         if let form = PortForm(error, to: action, in: state) {
             // Never in place of a form the user is typing in, or out of sight.
             if page.form == nil, isOnScreen(form) {
@@ -306,7 +374,13 @@ public struct PopoverModel: Equatable, Sendable {
             }
             return
         }
-        notice = Notice(error, sshText: text, to: action, in: state) ?? notice
+        let problem = Notice(error, sshText: text, to: action, in: state)
+        switch action {
+        // No list shows what became of these.
+        case .addHost, .changeSettings:
+            tell(problem ?? Notice("That did not work.", sshText: text), about: action)
+        default: if let problem { tell(problem, about: action) }
+        }
     }
 
     private func isOnScreen(_ form: PortForm) -> Bool {
@@ -314,6 +388,17 @@ public struct PopoverModel: Equatable, Sendable {
         case .serverPort(let host, _): screen == .host(host) && page.side == .server
         case .localPort(let host, _): screen == .host(host) && page.side == .thisMac
         case .tunnel: false
+        }
+    }
+}
+
+extension DaemonAction {
+    /// False for what the app tells the daemon by itself. Nobody has asked for it, so nobody
+    /// hears that it failed.
+    fileprivate var isFromUser: Bool {
+        switch self {
+        case .showHost, .checkConnections, .reportEnvironment: false
+        default: true
         }
     }
 }

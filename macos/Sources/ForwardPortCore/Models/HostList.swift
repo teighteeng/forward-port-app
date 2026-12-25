@@ -17,6 +17,8 @@ public struct HostList: Equatable, Sendable {
     }
 
     public static let filterHint = "Filter hosts"
+    /// Below the list.
+    public static let addHost = Choice("Add Host…", .addHost)
 
     public let banners: [Banner]
     /// Opens the Tunnels screen. Missing only without any host.
@@ -57,12 +59,12 @@ public struct HostList: Equatable, Sendable {
         } else if state.hosts.isEmpty {
             message = Message(
                 "No hosts yet",
-                "Forward Port reads your hosts from ~/.ssh/config and found none there.")
+                "Forward Port reads your hosts from ~/.ssh/config and found none there.",
+                [Self.addHost])
         } else if visible.isEmpty {
-            // Until M4 brings the settings.
             message = Message(
-                "All hosts are hidden",
-                "You will show them again in the settings, which this version does not have yet.")
+                "All hosts are hidden", "The settings list them, and can show each one again.",
+                [Choice("Open Settings…", .openSettings)])
         } else {
             message = Message(
                 "No host matches “\(filter)”",
