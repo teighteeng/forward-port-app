@@ -29,8 +29,8 @@ is missing or names no host.
 - **Exposing** a port of this Mac on a server, and the list "This Mac's Ports": it says that a
   tool is missing.
 - **Logins with a question:** a password, a passphrase, a code, or a server that ssh does not
-  know yet. The host then says "Needs login", and "Log In…" does not help. A key works if ssh can
-  use it without asking.
+  know yet. The host then says "Needs login". "Try Again" helps only after ssh in Terminal logs in
+  to that host without a question.
 - **Adding, hiding and removing hosts.** Hosts from files that your config includes are missing
   too, and every host says "Not checked" until you connect.
 - **Changing a setting**, except "Open Forward Port at login", which works already.
