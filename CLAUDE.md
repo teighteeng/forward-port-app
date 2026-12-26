@@ -3,7 +3,7 @@
 Plan, tasks and file ownership: `docs/structure-plan.md` (sections 8 and 9).
 
 - Layout: `cli/` (the Rust program, with the background process), `macos/` (the menu bar app), `fixtures/` (sample messages that both sides test against), `docs/`. Build output: `cli/target/` and `macos/target/`.
-- Checks, run in `cli/`: `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.
+- Checks, run in `cli/`: `cargo test --no-fail-fast` (so a failing unit test does not hide the integration tests), `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.
 - Protocol messages live in `cli/src/proto/`; read the rules for change at the top of `mod.rs` first. After changing them, rewrite the sample files in `fixtures/` with `cargo run --example write-fixtures` (in `cli/`); `cargo test` only compares them. All integration tests are one program, `cli/tests/it/main.rs`.
 - Never read or use the real `~/.ssh`. Every ssh call goes through `ssh::command`, and
   tests use `cli/tests/rig` (`Rig::paths()`, `Rig::ssh()`).
