@@ -4,6 +4,9 @@
 set -uo pipefail
 HERE="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT="$(dirname -- "$HERE")"
+# swift and cargo obey settings in the folder they are called from and in those above it, such as
+# a .swift-version. Ours, not those of a project that somebody happens to stand in.
+cd -- "$ROOT/macos" || { printf 'fwd-install-app: cannot open %s\n' "$ROOT/macos" >&2; exit 1; }
 SELF=fwd-install-app
 APPS="$HOME/Applications"
 APP="$APPS/Forward Port.app"
