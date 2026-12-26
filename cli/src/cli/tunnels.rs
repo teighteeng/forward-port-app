@@ -3,10 +3,10 @@
 use super::session::{Failure, Session, no_scan};
 use super::{complain, print_json, say, status};
 use crate::NAME;
-use crate::proto::Outcome;
 use crate::proto::action::{Action, OpenTo, ShownProgram};
 use crate::proto::reply::{Error, cannot_look};
 use crate::proto::state::{Connection, Host, ListeningPort, Refusal, Scan, Tunnel, TunnelStatus};
+use crate::proto::{Label, Outcome};
 use crate::scan::{is_complete_for, reached_by};
 
 pub fn scan(session: &mut Session, name: &str, json: bool) -> Result<(), Failure> {
@@ -105,7 +105,7 @@ pub fn expose(
     let host_id = session.host_id(name)?;
     let program = match open_to {
         OpenTo::ServerOnly => None,
-        OpenTo::Anyone => Some(agreed_program(session, name, (local_port, server_port))?),
+        OpenTo::Anyone => agreed_program(session, name, (local_port, server_port), None)?,
     };
     let action = Action::Expose {
         host_id,
@@ -117,41 +117,48 @@ pub fn expose(
     open(session, action, json)
 }
 
-/// Says which program `--anyone --yes` agrees to, before anything opens: the one that has the port
-/// now. Another one gets nothing, and neither does one that comes later.
+/// Which program `--anyone --yes` agrees to, for the daemon. It is said before anything opens, and
+/// another one gets nothing. When nothing has the port, it is for the first one that comes there.
 fn agreed_program(
     session: &mut Session,
     host: &str,
     (local_port, server_port): (u16, u16),
-) -> Result<ShownProgram, Failure> {
-    session.act(Action::Scan { host_id: None })?;
-    let scan = &session.state.local_scan;
-    let Some((row, _)) = reached_by(scan, local_port) else {
-        if is_complete_for(scan, local_port) {
-            let text = format!(
-                "no program has port {local_port} of this machine, and --yes is only for one that \
-                 is there: start it, then try again"
-            );
-            return Err(Failure::Known(Error::NotPossible, text));
-        }
-        let error = Error::Refused {
-            reason: Refusal::Other,
-            tunnel_id: None,
-        };
-        let text = cannot_look(local_port).lines().join(" ");
-        let next = format!("Try again, or open {NAME}, which can ask you.");
-        return Err(Failure::Known(error, format!("{text} {next}")));
+    known: Option<Label>,
+) -> Result<Option<ShownProgram>, Failure> {
+    let program = match known {
+        Some(name) => Some(ShownProgram { name: Some(name) }),
+        None => listening(session, local_port)?,
     };
-    let name = row.program.clone();
-    let program = match &name {
-        Some(name) => name.as_str(),
-        None => "a program whose name is not visible",
+    let who = match &program {
+        Some(ShownProgram { name: Some(name) }) => name.as_str(),
+        Some(ShownProgram { name: None }) => "a program whose name is not visible",
+        None => "the first program that comes there, because none is there now,",
     };
     complain(&format!(
-        "opening port {server_port} on {host} to anyone who can reach it, for {program} on port \
+        "opening port {server_port} on {host} to anyone who can reach it, for {who} on port \
          {local_port} of this machine\n"
     ));
-    Ok(ShownProgram { name })
+    Ok(program)
+}
+
+/// What has this port now.
+fn listening(session: &mut Session, local_port: u16) -> Result<Option<ShownProgram>, Failure> {
+    session.act(Action::Scan { host_id: None })?;
+    let scan = &session.state.local_scan;
+    if let Some((row, _)) = reached_by(scan, local_port) {
+        let name = row.program.clone();
+        return Ok(Some(ShownProgram { name }));
+    }
+    if is_complete_for(scan, local_port) {
+        return Ok(None);
+    }
+    let error = Error::Refused {
+        reason: Refusal::Other,
+        tunnel_id: None,
+    };
+    let text = cannot_look(local_port).lines().join(" ");
+    let next = format!("Try again, or open {NAME}, which can ask you.");
+    Err(Failure::Known(error, format!("{text} {next}")))
 }
 
 fn open(session: &mut Session, action: Action, json: bool) -> Result<(), Failure> {
@@ -230,7 +237,7 @@ pub fn start(
             }
             let host = session.host_name(&tunnel.host_id).to_string();
             let ports = (tunnel.local_port, tunnel.server_port);
-            let program = Some(agreed_program(session, &host, ports)?);
+            let program = agreed_program(session, &host, ports, tunnel.program)?;
             Action::AllowAnyone { tunnel_id, program }
         }
     };

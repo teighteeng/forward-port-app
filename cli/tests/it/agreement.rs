@@ -126,13 +126,12 @@ fn a_command_opens_a_port_to_anyone_for_the_program_that_it_names() {
     };
     assert!(is_done(&client.act("t", settings)));
 
-    // Nothing is there, and nobody knows what will come.
-    let (is_ok, text, error) = run(&expose);
-    assert!(!is_ok && error == Some(Error::NotPossible), "{text}");
-    assert!(
-        text.starts_with(&format!("fwd: no program has port {port}")),
-        "{text}"
-    );
+    let nobody = "the first program that comes there, because none is there now,";
+    let (is_ok, text, _) = run(&expose);
+    assert!(is_ok, "{text}");
+    assert_eq!(text, named_first(nobody));
+    world.ok(&["stop", &local]);
+
     let first = Program::start(&world, "first", port);
     here.says(NO_SCAN);
     let (is_ok, text, error) = run(&expose);
@@ -157,9 +156,12 @@ fn a_command_opens_a_port_to_anyone_for_the_program_that_it_names() {
     assert!(is_done(&client.act("s", Action::Scan { host_id: None })));
     let is_closed = |state: &State| matches!(state.tunnels[0].status, TunnelStatus::Closed { .. });
     let id = client.wait_for_state(is_closed).tunnels[0].id.0.clone();
-    // Yet another one, while the tunnel still shows the second.
+    // Yet another one, while the tunnel still shows the second: that one is meant.
     drop(second);
     let third = Program::start(&world, "third", port);
+    let (is_ok, text, _) = run(&["start", &id]);
+    assert!(!is_ok && text.starts_with(&named_first("second")), "{text}");
+    assert_eq!(ask(server), None);
     let (is_ok, text, _) = run(&["start", &id]);
     assert!(is_ok, "{text}");
     assert_eq!(text, named_first("third"));
