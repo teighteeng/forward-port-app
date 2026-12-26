@@ -1320,8 +1320,10 @@ impl App {
             .as_ref()
             .and_then(|state| lists::host(state, &id));
         let Some(host) = host else { return vec![] };
-        // A host that failed has its own key to try again.
-        let connects = host.connection == Connection::NotConnected;
+        // A host that failed has its own key to try again. So has one that would open a port to
+        // anyone with it, because "open" does not say that.
+        let opens_more = (self.state.as_ref()).is_some_and(|it| lists::connects_to_anyone(it, &id));
+        let connects = host.connection == Connection::NotConnected && !opens_more;
         if self.opened.as_ref() != Some(&id) {
             self.opened = Some(id.clone());
             self.tunnels = Cursor::default();

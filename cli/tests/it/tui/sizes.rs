@@ -47,7 +47,9 @@ pub fn says_enough(app: &App, view: &View, text: &str, size: (u16, u16)) -> Resu
             command,
             Command::AskToOpen(_)
                 | Command::Yes(_)
-                | Command::Send(Action::Stop { .. } | Action::Start { .. })
+                | Command::Send(
+                    Action::Stop { .. } | Action::Start { .. } | Action::Connect { .. }
+                )
         );
         must(!is_risky, &format!("{command:?} has no name"))?;
     }
@@ -57,6 +59,15 @@ pub fn says_enough(app: &App, view: &View, text: &str, size: (u16, u16)) -> Resu
             let opens = tunnel.is_some_and(lists::asks_for_anyone);
             let says = hint.label.contains("open to anyone");
             must(opens == says, "enter does not say what it opens")?;
+        }
+    }
+    for (hint, command) in
+        hints().flat_map(|hint| hint.commands.iter().map(move |it| (hint, &it.1)))
+    {
+        if let Command::Send(Action::Connect { host_id }) = command {
+            let opens = lists::connects_to_anyone(state, host_id);
+            let says = hint.label.contains("open to anyone");
+            must(opens == says, "the key does not say what connecting opens")?;
         }
     }
     let is_open = |id: Option<&HostId>| {

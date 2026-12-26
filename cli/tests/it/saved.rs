@@ -318,13 +318,21 @@ fn only_the_tunnel_that_reconnects_comes_back() {
     // One of them is started, and the other one still waits.
     done(&mut client, start(&on.id));
     assert_eq!(status(&client, &off.id), TunnelStatus::Stopped);
-    // To connect is meant for all.
+    // A command only wants the connection.
     signal(world.master(), "-KILL");
     client.wait_for_state(dropped);
     done(&mut client, connect());
+    let state = client.wait_for_state(is_connected);
+    for id in [&on.id, &off.id] {
+        assert!(is(&state, id, &TunnelStatus::Stopped));
+    }
+    // To connect on a screen is meant for all.
+    let mut screen = Raw::join_as(&world.home, ClientKind::Tui);
+    done(&mut screen, connect());
     client.wait_for_state(|state| {
         is(state, &on.id, &TunnelStatus::Open) && is(state, &off.id, &TunnelStatus::Open)
     });
+    drop(screen);
     // And the setting back on brings one back at once.
     signal(world.master(), "-KILL");
     client.wait_for_state(dropped);

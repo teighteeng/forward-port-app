@@ -653,19 +653,34 @@ fn ports(app: &App, state: &State, layout: Layout, host: &Host, set: &mut KeySet
     let id = || host.id.clone();
     let hints = &mut set.hints;
     let connect = Command::Send(Action::Connect { host_id: id() });
+    // The stopped tunnels open with it, and nothing asks again.
+    let connect = |key, plain, to_anyone| {
+        let label = match lists::connects_to_anyone(state, &host.id) {
+            true => to_anyone,
+            false => plain,
+        };
+        hint(key, label, connect.clone())
+    };
+    let try_again = || connect("r", "try again", "try again, open to anyone");
     match &host.connection {
         Connection::Connected { .. } => {}
-        Connection::NotConnected => return hints.push(hint("enter", "connect", connect)),
-        Connection::NeedsLogin => return hints.push(hint("enter", "log in", connect)),
-        Connection::Dropped => return hints.push(hint("enter", "reconnect", connect)),
+        Connection::NotConnected => {
+            return hints.push(connect("enter", "connect", "connect, open to anyone"));
+        }
+        Connection::NeedsLogin => {
+            return hints.push(connect("enter", "log in", "log in, open to anyone"));
+        }
+        Connection::Dropped => {
+            return hints.push(connect("enter", "reconnect", "reconnect, open to anyone"));
+        }
         Connection::Failed { .. } => {
-            hints.push(hint("r", "try again", connect));
+            hints.push(try_again());
             return hints.push(hide(host));
         }
         Connection::HostKeyChanged { .. } => {
             let show = Command::ShowKeyChange(id());
             hints.push(hint("enter", "see what changed", show));
-            return hints.push(hint("r", "try again", connect));
+            return hints.push(try_again());
         }
         Connection::Connecting | Connection::LoggingIn { .. } => {
             if lists::can_disconnect(host, app.client_id.as_ref()) {

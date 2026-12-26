@@ -5,8 +5,8 @@ use std::time::Duration;
 use app::proto::action::{OpenTo, ShownProgram};
 use app::proto::reply::{Error, Field, ValueProblem};
 use app::proto::state::{
-    CannotTell, ClosedReason, Connection, Direction, FileProblem, Refusal, Scan, TunnelStatus,
-    Warning, WhoCanConnect,
+    CannotTell, ClosedReason, ConnectFailure, Connection, Direction, FileProblem, Refusal, Scan,
+    TunnelStatus, Warning, WhoCanConnect,
 };
 use app::proto::{
     Action, DaemonMessage, ForeignText, HostId, Label, Outcome, Prompt, State, TunnelId,
@@ -726,6 +726,64 @@ fn a_tunnel_that_does_not_reconnect_says_so() {
     // The message of the host says it then.
     screen.change(|state| state.hosts[0].connection = Connection::Dropped);
     assert!(!screen.words_from(28).contains(lost));
+}
+
+/// Whatever has ended the connection, the stopped tunnels open again with it, and nothing asks.
+#[test]
+fn a_key_that_connects_says_that_a_port_opens_to_anyone() {
+    let failed = Connection::Failed {
+        reason: ConnectFailure::Unreachable,
+        ssh_text: ForeignText::default(),
+    };
+    let cases = [
+        (Connection::NotConnected, "enter connect", "Connecting"),
+        (Connection::NeedsLogin, "enter log in", "Logging in"),
+        (Connection::Dropped, "enter reconnect", "Reconnecting"),
+        (failed, "r try again", "Trying again"),
+    ];
+    for (connection, key, start) in cases {
+        let mut state = fixture("state-main");
+        state.tunnels.retain(|tunnel| tunnel.host_id.0 == "h1");
+        state.tunnels.truncate(1);
+        state.hosts[0].connection = connection.clone();
+        let tunnel = &mut state.tunnels[0];
+        tunnel.status = TunnelStatus::Stopped;
+        tunnel.server_port = 4321;
+        tunnel.direction = Direction::Expose {
+            asked_for: OpenTo::ServerOnly,
+            who_can_connect: WhoCanConnect::Nobody,
+        };
+        for size in [(80, 24), (60, 24), (40, 24)] {
+            let mut screen = Screen::new(state.clone());
+            screen.size = size;
+            screen.app.hosts.selected = Some(HostId::from("h1"));
+            screen.keys("enter");
+            assert!(!screen.text().contains("to anyone"), "{}", screen.text());
+            screen.change(|state| {
+                state.tunnels[0].direction = Direction::Expose {
+                    asked_for: OpenTo::Anyone,
+                    who_can_connect: WhoCanConnect::Nobody,
+                };
+            });
+            let text = screen.text();
+            assert!(text.contains(&format!("{key}, open to anyone")), "{text}");
+            let from = if size.0 == 80 { 28 } else { 0 };
+            let sentence = format!("{start} opens port 4321 on atlas-staging to anyone.");
+            assert!(screen.words_from(from).contains(&sentence), "{text}");
+        }
+        // "enter open" in the list of hosts does not say it, so it does not connect.
+        let mut state = state;
+        state.tunnels[0].direction = Direction::Expose {
+            asked_for: OpenTo::Anyone,
+            who_can_connect: WhoCanConnect::Nobody,
+        };
+        let mut screen = Screen::new(state);
+        screen.app.hosts.selected = Some(HostId::from("h1"));
+        screen.keys("enter");
+        let sent = screen.take_effects();
+        let connects = |it: &Effect| matches!(it, Effect::Send(Action::Connect { .. }));
+        assert!(!sent.iter().any(connects), "{connection:?}: {sent:?}");
+    }
 }
 
 // All tunnels

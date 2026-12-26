@@ -10,7 +10,7 @@ use crate::proto::state::{Connection, Host, ListeningPort, Scan, Tunnel, TunnelS
 
 pub fn scan(session: &mut Session, name: &str, json: bool) -> Result<(), Failure> {
     let host_id = session.host_id(name)?;
-    // To connect also opens the tunnels that wait for the user, and nobody has asked for that.
+    // To connect also brings back the tunnels that reconnect by themselves, so only when needed.
     let is_connected = |host: &Host| matches!(host.connection, Connection::Connected { .. });
     if !session.host(&host_id).is_some_and(is_connected) {
         session.act(Action::Connect {

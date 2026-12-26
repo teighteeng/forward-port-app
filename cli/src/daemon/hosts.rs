@@ -287,10 +287,15 @@ impl Daemon {
         if !self.knows(&host_id) {
             return self.reply(asker, failed(Error::NotFound, ForeignText::default()));
         }
-        let elsewhere = self.login_elsewhere(&host_id, &asker.0);
-        for tunnel in self.tunnels_that_run(&host_id) {
-            if let Some(run) = self.runs.get_mut(&tunnel).filter(|_| elsewhere.is_none()) {
-                run.held = false;
+        // A command only wants the connection. The tunnels that wait for the user, maybe with a
+        // port that is open to anyone, are for a screen that says so.
+        let client = self.clients.get(&asker.0);
+        let has_screen = client.is_some_and(|client| client.kind != ClientKind::Command);
+        if has_screen && self.login_elsewhere(&host_id, &asker.0).is_none() {
+            for tunnel in self.tunnels_that_run(&host_id) {
+                if let Some(run) = self.runs.get_mut(&tunnel) {
+                    run.held = false;
+                }
             }
         }
         match self.links.get_mut(&host_id) {

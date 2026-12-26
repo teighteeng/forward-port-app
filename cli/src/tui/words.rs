@@ -490,9 +490,42 @@ pub fn settings_file(problem: FileProblem) -> String {
 
 // One host
 
-/// In place of the ports, while the host has none to show. `stopped` is how many of its tunnels
-/// are stopped, `is_asked` whether a question of its login waits for the user here.
+/// In place of the ports, while the host has none to show. `stopped` are its stopped tunnels,
+/// `is_asked` is whether a question of its login waits for the user here.
 pub fn connection(
+    host: &Host,
+    stopped: &[&Tunnel],
+    client: Option<&ClientId>,
+    is_asked: bool,
+) -> Option<Message> {
+    let about = about_connection(host, stopped.len(), client, is_asked)?;
+    let connecting = match &host.connection {
+        _ if host.touch_key.is_some() => return Some(about),
+        Connection::NotConnected => "Connecting",
+        Connection::NeedsLogin => "Logging in",
+        Connection::Dropped => "Reconnecting",
+        Connection::Failed { .. } | Connection::HostKeyChanged { .. } => "Trying again",
+        _ => return Some(about),
+    };
+    // They were agreed to when they were made, and connecting does not ask again.
+    let ports = stopped.iter().filter(|it| lists::asks_for_anyone(it));
+    let ports: Vec<_> = ports.map(|tunnel| tunnel.server_port).collect();
+    let ports = match ports[..] {
+        [] => return Some(about),
+        [port] => format!("port {port}"),
+        _ => format!("{} ports", ports.len()),
+    };
+    let name = label(&host.name);
+    Some(Message {
+        text: format!(
+            "{} {connecting} opens {ports} on {name} to anyone.",
+            about.text
+        ),
+        ..about
+    })
+}
+
+fn about_connection(
     host: &Host,
     stopped: usize,
     client: Option<&ClientId>,

@@ -96,12 +96,9 @@ pub struct PortRow {
 /// In place of the ports, or of the tunnels too. For the keys as well.
 pub(super) fn message(app: &App, host: &Host) -> Option<Message> {
     let state = app.state.as_ref()?;
-    let tunnels = lists::tunnels(state, &host.id);
-    let stopped = tunnels
-        .iter()
-        .filter(|tunnel| tunnel.status == TunnelStatus::Stopped);
+    let stopped = lists::stopped(state, &host.id);
     let is_asked = app.is_asked_about(&host.id);
-    words::connection(host, stopped.count(), app.client_id.as_ref(), is_asked).or_else(|| {
+    words::connection(host, &stopped, app.client_id.as_ref(), is_asked).or_else(|| {
         match (app.tab, &host.scan) {
             // Nothing can be opened there from this side either.
             (_, Scan::NoShell) | (Tab::Server, _) => {
