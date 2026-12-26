@@ -189,8 +189,8 @@ public struct HostDetail: Equatable, Sendable {
             case .connecting, .loggingIn, .connected, .reconnecting: nil
             }
         if let connecting, let opens = state.connectingOpensToAnyone(hostId, connecting) {
-            whole?.text += " " + opens
-            connection?.text += " " + opens
+            whole?.warnOfConnecting(opens)
+            connection?.warnOfConnecting(opens)
         }
         let isServer = input.side == .server
         let scan = isServer ? host.scan : state.localScan

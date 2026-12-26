@@ -57,7 +57,7 @@ public struct KeyChangeWindow: Equatable, Sendable {
             shown.wasTried && !isTrying ? "Tried again. The key is still not the saved one." : nil
         self.isTrying = isTrying
         self.opens = isTrying ? nil : opens
-        choices =
+        let buttons =
             [
                 Choice(
                     shown.isCopied ? "Copied" : "Copy Command", label: "Copy Command",
@@ -65,6 +65,7 @@ public struct KeyChangeWindow: Equatable, Sendable {
             ]
             + (isTrying ? [] : [Choice("Try Again", .send(.connect(shown.host)))])
             + [Choice("Close", .close(.keyChange), isDefault: true)]
+        choices = self.opens == nil ? buttons : buttons.connectingOpensToAnyone()
     }
 }
 
