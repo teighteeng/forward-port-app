@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
@@ -23,7 +24,7 @@ use super::hosts::{Link, Run};
 use super::journal::{self, Entry, Found, Phase, Session};
 use super::link::{self, Forward, OpenForward, Opened, Spec};
 use super::probe::{self, Forwarded};
-use super::{Daemon, Event, claim, log};
+use super::{Daemon, Event, claim, log, set_by_a_test};
 use crate::paths::Paths;
 use crate::proto::action::OpenTo;
 use crate::proto::state::{
@@ -142,16 +143,30 @@ impl Daemon {
     /// While the daemon does its work: what it starts meanwhile is left alone. Nothing comes back
     /// before the end of this, or it would find its own old port taken.
     fn go_on_ending(&mut self, kept: Vec<u32>) {
+        // Also without a thread: until they are gone, nobody may hear that everything is closed.
+        self.leftovers_since.get_or_insert_with(Instant::now);
+        let left = kept.clone();
         let folder = Folder::new(&self.paths.state_dir);
         let events = self.events.clone();
-        let started = thread::Builder::new().spawn(move || {
+        let work = move || {
             until_done(|| folder.end_others(&kept));
             log("every ssh of an earlier daemon has ended");
             let _ = events.send(Event::LeftoversGone);
-        });
-        match started {
-            Ok(_) => self.leftovers_since = Some(Instant::now()),
-            Err(e) => log(&format!("cannot try again: {e}")),
+        };
+        let started = match set_by_a_test(&self.paths, "no-thread") {
+            Some(_) => Err(io::ErrorKind::WouldBlock.into()),
+            None => thread::Builder::new().spawn(work),
+        };
+        if let Err(e) = started {
+            log(&format!("cannot try again yet: {e}"));
+            self.kept_by_leftovers = Some(left);
+        }
+    }
+
+    /// Now and then, when there was no thread for it.
+    pub fn end_leftovers(&mut self) {
+        if let Some(kept) = self.kept_by_leftovers.take() {
+            self.go_on_ending(kept);
         }
     }
 

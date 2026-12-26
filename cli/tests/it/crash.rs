@@ -231,6 +231,38 @@ fn stop_all_waits_for_the_end_of_a_connection_from_before() {
 
 /// Several connections that do not answer, and a list that comes too late: the first client after
 /// the crash waits 5 seconds and still gets its answer.
+/// The system has no thread left for ending it.
+#[test]
+fn stop_all_is_sure_of_nothing_without_a_thread_that_ends_the_old_connection() {
+    let world = world(PUBLIC);
+    let mut before = client(&world);
+    open(&mut before, program("hello"), OpenTo::Anyone);
+    let master = world.master();
+    let hook = world.home.paths().state_dir.join("test-no-thread");
+    fs::write(&hook, "1").unwrap();
+    // The first list of processes comes too late.
+    let count = world.home.dir.join("count").display().to_string();
+    let path = with_ps(
+        &world,
+        &format!("[ -e {count} ] || {{ >{count}; sleep 3; }}"),
+    );
+    world.home.kill_daemon_and_parent();
+    signal(master, "-STOP");
+    let started = world.home.fwd(&["status"]).env("PATH", path).status();
+    assert!(started.unwrap().success());
+
+    let stop = world.home.fwd(&["stop", "--all"]).output().unwrap();
+    let text = String::from_utf8(stop.stderr).unwrap();
+    assert!(is_running(master));
+    assert!(
+        !stop.status.success() && text.contains("may still run"),
+        "{text}"
+    );
+    fs::remove_file(hook).unwrap();
+    wait_until("it has ended", || !is_running(master));
+    world.ok(&["stop", "--all"]);
+}
+
 #[test]
 fn old_connections_that_hang_do_not_hold_up_the_first_client() {
     let names = ["two", "three"];

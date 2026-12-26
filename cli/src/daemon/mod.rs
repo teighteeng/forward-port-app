@@ -270,6 +270,8 @@ struct Daemon {
     last_check: Option<(Instant, DropCause)>,
     /// Since when an ssh of an earlier daemon may still be there.
     leftovers_since: Option<Instant>,
+    /// Nobody ends them yet, for want of a thread. The connections that are not among them.
+    kept_by_leftovers: Option<Vec<u32>>,
     handover: Handover,
     /// Have stopped something, and get no "done" for it while the journal says that it is open.
     stops: BTreeSet<Asker>,
@@ -319,6 +321,7 @@ impl Daemon {
             given_up: BTreeSet::new(),
             last_check: None,
             leftovers_since: None,
+            kept_by_leftovers: None,
             handover: Handover::default(),
             stops: BTreeSet::new(),
             stops_all: vec![],
@@ -370,6 +373,7 @@ impl Daemon {
                 self.end_late_logins();
                 self.end_idle_links();
                 self.end_late_stops();
+                self.end_leftovers();
                 self.scan_what_is_due();
                 self.look_up_hosts();
                 self.publish();
