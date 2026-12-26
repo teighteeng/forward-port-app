@@ -21,6 +21,7 @@ mod netstat;
 mod rows;
 mod script;
 mod ss;
+mod system;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::process::Command;
@@ -94,11 +95,15 @@ pub fn is_root(master: &Master) -> Option<bool> {
 
 /// Of this machine.
 pub fn this_machine() -> Scan {
-    read(run(
+    let mut scan = read(run(
         Command::new("/bin/sh"),
         script::text(Question::Listening).as_bytes(),
         SCAN_LIMIT,
-    ))
+    ));
+    if let Scan::Done { ports, .. } = &mut scan {
+        system::mark(ports, cfg!(target_os = "macos"));
+    }
+    scan
 }
 
 fn read(result: Result<Output, RunError>) -> Scan {
