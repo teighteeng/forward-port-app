@@ -64,8 +64,8 @@ extension Tunnel {
 
     /// "ruby, was python3".
     var programText: String {
-        // A saved tunnel that nobody started has never seen a program.
-        if status == .notRunning, program == nil, programBefore == nil { return "" }
+        // Only a tunnel that is open, or being checked, has looked for a program.
+        if program == nil, programBefore == nil, status != .open, status != .checking { return "" }
         let name = program ?? "Unknown program"
         return programBefore.map { "\(name), was \($0)" } ?? name
     }
@@ -276,10 +276,11 @@ struct TunnelWords {
             return "You asked for server only, but \(host) opened port \(port) to anyone for a "
                 + "moment. Forward Port closed it at once."
         case .programChanged where tunnel.program == nil && tunnel.programBefore == nil:
-            // After a crash, an update or a restart: no program was ever agreed on, or it is
+            // After a crash or an update, or at login: no program was ever agreed on, or it is
             // not remembered.
-            return "Forward Port cannot tell which program port \(tunnel.localPort) on this Mac "
-                + "is for, so it stays closed until you choose."
+            return "Forward Port does not know which program port \(tunnel.localPort) on this "
+                + "Mac is meant for. Port \(port) on \(host) would be open to anyone, so it stays "
+                + "closed until you choose."
         case .programChanged:
             let program = tunnel.program ?? "Another program"
             let before = tunnel.programBefore.map { ", in place of \($0)" } ?? ""

@@ -126,15 +126,24 @@ final class SavedTunnelTests: XCTestCase {
         XCTAssertNil(notice(.start("gone"), .refused(refusal, tunnelId: "gone"), in: state))
     }
 
-    func testASavedTunnelThatNeverRanNamesNoProgram() throws {
-        let state = try Fixtures.state("state-main").changing("t1") {
-            $0.status = .notRunning
-            ($0.program, $0.programBefore) = (nil, nil)
+    func testATunnelThatNeverLookedNamesNoProgram() throws {
+        func text(_ status: TunnelStatus) throws -> String {
+            let state = try Fixtures.state("state-main").changing("t1") {
+                $0.status = status
+                ($0.program, $0.programBefore) = (nil, nil)
+            }
+            var returnKey = ReturnKey(isTaken: false)
+            let tunnel = try XCTUnwrap(state.tunnels.first { $0.id == "t1" })
+            return TunnelRow(tunnel, in: state, returnKey: &returnKey).server.line.text
         }
-        var returnKey = ReturnKey(isTaken: false)
-        let tunnel = try XCTUnwrap(state.tunnels.first { $0.id == "t1" })
-        let row = TunnelRow(tunnel, in: state, returnKey: &returnKey)
-        XCTAssertEqual(row.server.line.text, "")
+        for status: TunnelStatus in [
+            .notRunning, .reconnecting, .opening, .stopped, .refused(.other, sshText: []),
+        ] {
+            XCTAssertEqual(try text(status), "", "\(status)")
+        }
+        for status: TunnelStatus in [.open, .checking] {
+            XCTAssertEqual(try text(status), "Unknown program", "\(status)")
+        }
     }
 
     func testAStoppedTunnelOnAConnectedHostSaysWhy() throws {
