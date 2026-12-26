@@ -237,25 +237,44 @@ impl Scan {
     /// `not_reached` adds comes on top of it.
     pub const MAX_BYTES: usize = 256 * 1024;
 
-    /// Sorted, and cut to [`Scan::MAX_BYTES`], so that a server with very many ports or very
-    /// long names cannot make the state too long to send.
-    pub fn done(scanned_at: u64, mut ports: Vec<ListeningPort>) -> Self {
+    /// As it can be sent, see [`Scan::cut`].
+    pub fn done(scanned_at: u64, ports: Vec<ListeningPort>) -> Self {
+        Self::whole(scanned_at, ports).cut()
+    }
+
+    /// Sorted, with every port. The daemon judges with this one: what a cut list does not show, an
+    /// open port could be for without anybody knowing it.
+    pub fn whole(scanned_at: u64, mut ports: Vec<ListeningPort>) -> Self {
         ports.iter_mut().for_each(|port| port.addresses.sort());
         ports.sort_by(|a, b| (a.port, &a.addresses).cmp(&(b.port, &b.addresses)));
+        Self::Done {
+            scanned_at,
+            ports,
+            ports_left_out: 0,
+            may_miss_ports: false,
+        }
+    }
+
+    /// For the state: no more than [`Scan::MAX_BYTES`], so that a machine with very many ports or
+    /// very long names cannot make it too long to send.
+    pub fn cut(mut self) -> Self {
+        let Self::Done {
+            ports,
+            ports_left_out,
+            ..
+        } = &mut self
+        else {
+            return self;
+        };
         let mut bytes = 0;
         let fitting = ports.iter().take_while(|port| {
             bytes += serde_json::to_vec(port).map_or(usize::MAX / 2, |json| json.len() + 1);
             bytes <= Self::MAX_BYTES
         });
         let fitting = fitting.count();
-        let left_out = ports.len() - fitting;
+        *ports_left_out += (ports.len() - fitting) as u32;
         ports.truncate(fitting);
-        Self::Done {
-            scanned_at,
-            ports,
-            ports_left_out: left_out as u32,
-            may_miss_ports: false,
-        }
+        self
     }
 }
 
