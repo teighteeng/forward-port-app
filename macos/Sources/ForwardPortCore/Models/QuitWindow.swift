@@ -107,7 +107,7 @@ public struct QuitWindow: Equatable, Sendable {
             + tunnels.filter { $0.whoCanConnect == .notConfirmed }
         let limit = 3
         let named = open.prefix(limit).map { tunnel in
-            let host = state.host(tunnel.hostId)?.name ?? "the server"
+            let host = state.host(tunnel.hostId)?.name.isolated ?? "the server"
             let isOpen = tunnel.whoCanConnect == .anyone ? "is" : "may be"
             return "Port \(tunnel.serverPort) on \(host) \(isOpen) open to anyone who can reach it."
         }
@@ -126,7 +126,7 @@ public struct QuitWindow: Equatable, Sendable {
         }
         let limit = 3
         var parts = order.prefix(limit).map { id in
-            (numbers[id] ?? 0, state?.host(id)?.name ?? "a server")
+            (numbers[id] ?? 0, state?.host(id)?.name.isolated ?? "a server")
         }
         let others = order.dropFirst(limit).reduce(0) { $0 + (numbers[$1] ?? 0) }
         if others > 0 { parts.append((others, "other hosts")) }

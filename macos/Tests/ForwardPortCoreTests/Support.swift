@@ -96,3 +96,11 @@ extension DaemonState {
         return state
     }
 }
+
+extension String {
+    /// Without the marks that keep the direction of a name.
+    var plain: String {
+        let marks: Set<Unicode.Scalar> = ["\u{2068}", "\u{2069}"]
+        return String(String.UnicodeScalarView(unicodeScalars.filter { !marks.contains($0) }))
+    }
+}

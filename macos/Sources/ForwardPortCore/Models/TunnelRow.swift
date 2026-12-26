@@ -67,7 +67,7 @@ extension Tunnel {
         // Only a tunnel that is open, or being checked, has looked for a program.
         if program == nil, programBefore == nil, status != .open, status != .checking { return "" }
         let name = program ?? "Unknown program"
-        return programBefore.map { "\(name), was \($0)" } ?? name
+        return programBefore.map { "\(name.isolated), was \($0.isolated)" } ?? name
     }
 
     var programChange: ProgramChange? {
@@ -214,8 +214,8 @@ struct TunnelWords {
     init(_ tunnel: Tunnel, in state: DaemonState, accepted: Set<ProgramChange>) {
         host = state.host(tunnel.hostId)?.name ?? "the server"
         let user = state.host(tunnel.hostId)?.target?.user
-        let port = "port \(tunnel.serverPort) on \(host)"
-        let program = tunnel.program ?? "Another program"
+        let port = "port \(tunnel.serverPort) on \(host.isolated)"
+        let program = tunnel.program?.isolated ?? "Another program"
 
         switch tunnel.status {
         case .checking where tunnel.whoCanConnect == .nobody:
@@ -252,10 +252,18 @@ struct TunnelWords {
         case .reconnecting where tunnel.needsLook && tunnel.whoCanConnect == .nobody:
             // Only the daemon knows it: a public port stays closed until a scan can tell.
             notice =
-                "This Mac's ports cannot be scanned, so Forward Port cannot tell which program "
-                + "has port \(tunnel.localPort). The port is closed until it can."
+                "Forward Port cannot see which program has port \(tunnel.localPort) on this Mac. "
+                + "The port is closed until it can."
         case .opening, .reconnecting, .notRunning:
             break
+        }
+
+        // A yes here names the program, unless the sentence above already has.
+        if case .closed(let reason) = tunnel.status,
+            reason != .programChanged || tunnel.program == nil
+        {
+            let program = tunnel.program ?? state.shownProgram(on: tunnel.localPort)?.name
+            notice = notice.map { $0 + Words.leadsTo(program, tunnel.localPort) }
         }
 
         // It was agreed to when the tunnel was made, and starting it does not ask again.
@@ -266,13 +274,16 @@ struct TunnelWords {
             case .opening, .checking, .open, .reconnecting, .closed: nil
             }
         if let start, case .expose(.anyone, _) = tunnel.direction {
-            let opens = "\(start) opens \(port) to anyone."
+            let program = tunnel.program ?? state.shownProgram(on: tunnel.localPort)?.name
+            let opens =
+                "\(start) opens \(port) to anyone."
+                + Words.leadsTo(program, tunnel.localPort)
             notice = [notice, opens].compactMap { $0 }.joined(separator: " ")
         }
 
         // Whatever the tunnel does, an open port is never left out.
         if tunnel.mayBeOpenToAnyone, tunnel.status != .open {
-            let open = "Port \(tunnel.serverPort) on \(host) may still be open to anyone."
+            let open = "Port \(tunnel.serverPort) on \(host.isolated) may still be open to anyone."
             notice = [notice, open].compactMap { $0 }.joined(separator: " ")
         }
         // Without a name, or without a check now, another program can take the port over unseen.
@@ -291,26 +302,26 @@ struct TunnelWords {
         let port = tunnel.serverPort
         switch reason {
         case .wouldOpenToAnyone:
-            return "\(host) would now open port \(port) to anyone. "
+            return "\(host.isolated) would now open port \(port) to anyone. "
                 + "The tunnel stays closed until you choose."
         case .cannotTell(.unclearScan):
-            return "The scan cannot tell who could connect to port \(port) on \(host). "
+            return "The scan cannot tell who could connect to port \(port) on \(host.isolated). "
                 + "The tunnel stays closed until you choose."
         case .cannotTell(.noScan):
-            return "\(host) cannot be scanned, so Forward Port cannot check who could connect to "
+            return "\(host.isolated) cannot be scanned, so Forward Port cannot check who could connect to "
                 + "port \(port) there. The tunnel stays closed until you choose."
         case .openedToAnyone:
-            return "You asked for server only, but \(host) opened port \(port) to anyone for a "
+            return "You asked for server only, but \(host.isolated) opened port \(port) to anyone for a "
                 + "moment. Forward Port closed it at once."
         case .programChanged where tunnel.program == nil && tunnel.programBefore == nil:
             // After a crash or an update, or at login: no program was ever agreed on, or it is
             // not remembered.
             return "Forward Port does not know which program port \(tunnel.localPort) on this "
-                + "Mac is meant for. Port \(port) on \(host) would be open to anyone, so it stays "
+                + "Mac is meant for. Port \(port) on \(host.isolated) would be open to anyone, so it stays "
                 + "closed until you choose."
         case .programChanged:
-            let program = tunnel.program ?? "Another program"
-            let before = tunnel.programBefore.map { ", in place of \($0)" } ?? ""
+            let program = tunnel.program?.isolated ?? "Another program"
+            let before = tunnel.programBefore.map { ", in place of \($0.isolated)" } ?? ""
             return "\(program) now uses port \(tunnel.localPort) on this Mac\(before). Port "
                 + "\(port) was open to anyone, so Forward Port closed it until you choose."
         }
@@ -319,14 +330,14 @@ struct TunnelWords {
     private mutating func open(
         _ tunnel: Tunnel, port: String, program: String, accepted: Set<ProgramChange>
     ) {
-        let name = tunnel.program ?? "The program"
+        let name = tunnel.program?.isolated ?? "The program"
         guard case .expose(let askedFor, let who) = tunnel.direction else {
             if tunnel.answering == .no {
                 notice =
                     "Nothing answers on port \(tunnel.serverPort) of the server. \(name) may "
                     + "have stopped. The tunnel is still open."
             } else {
-                changed(tunnel, program, "port \(tunnel.serverPort) of \(host)", accepted)
+                changed(tunnel, program, "port \(tunnel.serverPort) of \(host.isolated)", accepted)
             }
             return
         }
@@ -351,7 +362,7 @@ struct TunnelWords {
             notice = "You asked for server only, but \(port) is open to anyone."
         case (.serverOnly, _) where askedFor == .anyone:
             notice =
-                "You asked for anyone, but \(host) keeps port \(tunnel.serverPort) to programs "
+                "You asked for anyone, but \(host.isolated) keeps port \(tunnel.serverPort) to programs "
                 + "on the server itself. Its GatewayPorts setting decides this. The tunnel works."
         default: break
         }
@@ -370,7 +381,7 @@ struct TunnelWords {
             !accepted.contains(change)
         else { return }
         let when = tunnel.isForward ? "forwarded" : "exposed"
-        notice = "\(program) now answers on \(port). It was \(before) when you \(when) it."
+        notice = "\(program) now answers on \(port). It was \(before.isolated) when you \(when) it."
         choices = [Choice("OK", .acceptProgram(change))]
     }
 }
@@ -394,12 +405,12 @@ extension Refusal {
         case .localPortNeedsAdmin(let freePort):
             return "Ports below 1024 need an administrator on this Mac." + free(freePort)
         case .serverPortTaken(let user):
-            return "Port \(serverPort) on \(host) is already used by \(user.name(in: state))."
+            return "Port \(serverPort) on \(host.isolated) is already used by \(user.name(in: state))."
         case .serverPortNeedsRoot:
-            let login = user.map { " You are logged in as \($0)." } ?? ""
-            return "Ports below 1024 on \(host) need a root login.\(login)"
+            let login = user.map { " You are logged in as \($0.isolated)." } ?? ""
+            return "Ports below 1024 on \(host.isolated) need a root login.\(login)"
         case .serverSaidNo:
-            return "\(host) refused port \(serverPort) and gave no reason. Reverse tunnels are "
+            return "\(host.isolated) refused port \(serverPort) and gave no reason. Reverse tunnels are "
                 + "probably turned off there."
         case .other:
             return "The tunnel could not open."
@@ -410,10 +421,10 @@ extension Refusal {
 extension PortUser {
     func name(in state: DaemonState) -> String {
         switch self {
-        case .program(let name): return name ?? "another program"
+        case .program(let name): return name?.isolated ?? "another program"
         case .tunnel(let id):
             let host = state.tunnels.first { $0.id == id }.flatMap { state.host($0.hostId) }
-            return host.map { "the tunnel to \($0.name)" } ?? "another tunnel"
+            return host.map { "the tunnel to \($0.name.isolated)" } ?? "another tunnel"
         }
     }
 }

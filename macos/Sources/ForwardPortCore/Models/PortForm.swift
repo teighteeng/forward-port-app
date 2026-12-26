@@ -35,7 +35,8 @@ public struct PortForm: Equatable, Sendable {
     private enum About: Equatable, Sendable {
         case thisMac(UInt16, ShownProgram?)
         case server(HostId, UInt16, program: String?)
-        case tunnel(Tunnel)
+        /// With the program that the question names, when the tunnel itself has none.
+        case tunnel(Tunnel, named: String?)
     }
 
     /// Why the question does not fit this state any more. A yes must never mean another program
@@ -57,8 +58,8 @@ public struct PortForm: Equatable, Sendable {
                 return nil
             }
             let same = ports.contains { $0.port == port && $0.program == program }
-            return same ? nil : otherProgram(port, of: host.name)
-        case .tunnel(let shown):
+            return same ? nil : otherProgram(port, of: host.name.isolated)
+        case .tunnel(let shown, let named):
             guard let now = state.tunnels.first(where: { $0.id == shown.id }) else {
                 return "That tunnel is no longer in the list, so the question was closed."
             }
@@ -67,7 +68,15 @@ public struct PortForm: Equatable, Sendable {
             let isSame =
                 now.status == shown.status && now.localPort == shown.localPort
                 && now.serverPort == shown.serverPort
-            if isSame, isSameProgram { return nil }
+            if isSame, isSameProgram {
+                guard shown.program == nil, let named,
+                    case .done(_, let ports, _, _) = state.localScan,
+                    !ports.contains(where: {
+                        $0.port == shown.localPort && $0.notReached != true && $0.program == named
+                    })
+                else { return nil }
+                return otherProgram(shown.localPort, of: "this Mac")
+            }
             return isSame
                 ? otherProgram(shown.localPort, of: "this Mac")
                 : "That tunnel has changed, so the question was closed. Look at it again."
@@ -104,7 +113,7 @@ public struct PortForm: Equatable, Sendable {
     static func chooseLocalPort(_ host: RemoteHost, _ port: ListeningPort) -> PortForm {
         PortForm(
             place: .serverPort(host.id, port.port),
-            text: "Choose the port \(port.program ?? "this program") gets on this Mac.",
+            text: "Choose the port \(port.program?.isolated ?? "this program") gets on this Mac.",
             isWarning: false, field: Field(label: "Local port", value: "\(port.port)"),
             confirm: "Forward", confirmIsDefault: true,
             action: .forward(host.id, serverPort: port.port, localPort: port.port),
@@ -115,7 +124,7 @@ public struct PortForm: Equatable, Sendable {
     static func chooseServerPort(_ host: RemoteHost, _ port: ListeningPort) -> PortForm {
         PortForm(
             place: .localPort(host.id, port.port),
-            text: "Choose the port \(port.program ?? "this program") gets on \(host.name), for "
+            text: "Choose the port \(port.program?.isolated ?? "this program") gets on \(host.name.isolated), for "
                 + "the server only. If the server would open it to anyone, you are asked first.",
             isWarning: false, field: Field(label: "Server port", value: "\(port.port)"),
             confirm: "Expose", confirmIsDefault: true,
@@ -127,8 +136,8 @@ public struct PortForm: Equatable, Sendable {
     static func openToAnyone(_ host: RemoteHost, _ port: ListeningPort) -> PortForm {
         PortForm(
             place: .localPort(host.id, port.port),
-            text: "Anyone who can reach \(host.name) will be able to connect to port "
-                + "\(port.port) on this Mac.",
+            text: "Anyone who can reach \(host.name.isolated) will be able to connect to "
+                + "\(port.program.map { "\($0.isolated) on " } ?? "")port \(port.port) on this Mac.",
             isWarning: true, field: nil, confirm: "Open to Anyone", confirmIsDefault: false,
             action: .expose(
                 host.id, localPort: port.port, serverPort: port.port, openTo: .anyone,
@@ -145,17 +154,21 @@ public struct PortForm: Equatable, Sendable {
         let name = host?.name ?? "the server"
         var toAnyone = false
         if case .expose(.anyone, _) = tunnel.direction { toAnyone = true }
+        let program =
+            toAnyone
+            ? tunnel.program ?? state.shownProgram(on: tunnel.localPort)?.name : nil
         self.init(
             place: .tunnel(tunnel.id),
             text: refusal.sentence(tunnel, host: name, user: host?.target?.user, in: state)
-                + (toAnyone ? Self.newPortToAnyone(name) : ""),
+                + (toAnyone
+                    ? Self.newPortToAnyone(name) + Words.leadsTo(program, tunnel.localPort) : ""),
             isWarning: true,
             field: Field(
                 label: label,
                 value: "\(free ?? (tunnel.isForward ? tunnel.localPort : tunnel.serverPort))"),
             confirm: Self.confirm(isForward: tunnel.isForward, toAnyone: toAnyone),
             confirmIsDefault: !toAnyone,
-            action: .changePort(tunnel.id, port: tunnel.serverPort), about: .tunnel(tunnel))
+            action: .changePort(tunnel.id, port: tunnel.serverPort), about: .tunnel(tunnel, named: program))
     }
 
     /// After a reply that says the user has to choose. `nil` when the list of tunnels shows it,
@@ -192,7 +205,8 @@ public struct PortForm: Equatable, Sendable {
                 text: refusal.sentence(
                     localPort: localPort, serverPort: serverPort, host: name,
                     user: host?.target?.user, in: state)
-                    + (toAnyone ? Self.newPortToAnyone(name) : ""),
+                    + (toAnyone
+                        ? Self.newPortToAnyone(name) + Words.leadsTo(program?.name, localPort) : ""),
                 isWarning: true,
                 field: Field(
                     label: label, value: "\(free ?? (isForward ? localPort : serverPort))"),
@@ -207,32 +221,34 @@ public struct PortForm: Equatable, Sendable {
             guard case .expose = action else { return nil }
             let nothing = "Nothing is open yet."
             let text: String
+            let program = state.shownProgram(on: localPort)
+            let leads = Words.leadsTo(program?.name, localPort)
             var confirm = "Open to Anyone"
             switch reason {
             case .wouldOpenToAnyone:
-                text = "\(name) would open port \(serverPort) to anyone. \(nothing)"
+                text = "\(name.isolated) would open port \(serverPort) to anyone.\(leads) \(nothing)"
             case .cannotTell(let cause):
                 confirm = "Open Anyway"
                 text =
                     cause == .noScan
-                    ? "\(name) cannot be scanned, so the app cannot check who could connect to "
-                        + "port \(serverPort) there. It may be open to anyone. \(nothing)"
-                    : "The scan cannot tell who could connect to port \(serverPort) on \(name). "
-                        + "It may be open to anyone. \(nothing)"
+                    ? "\(name.isolated) cannot be scanned, so the app cannot check who could connect to "
+                        + "port \(serverPort) there. It may be open to anyone.\(leads) \(nothing)"
+                    : "The scan cannot tell who could connect to port \(serverPort) on "
+                        + "\(name.isolated). It may be open to anyone.\(leads) \(nothing)"
             // Nothing was opened, and only a new click may ask again.
             case .programChanged: return nil
             case .openedToAnyone:
                 text =
-                    "\(name) opened port \(serverPort) to anyone for a moment. Forward Port "
-                    + "closed it at once."
+                    "\(name.isolated) opened port \(serverPort) to anyone for a moment. Forward "
+                    + "Port closed it at once.\(leads)"
             }
             self.init(
                 place: place, text: text, isWarning: true, field: nil, confirm: confirm,
                 confirmIsDefault: false,
                 action: .expose(
                     hostId, localPort: localPort, serverPort: serverPort, openTo: .anyone,
-                    program: state.shownProgram(on: localPort)),
-                about: .thisMac(localPort, state.shownProgram(on: localPort)))
+                    program: program),
+                about: .thisMac(localPort, program))
         default: return nil
         }
     }
@@ -256,7 +272,7 @@ public struct PortForm: Equatable, Sendable {
     }
 
     private static func newPortToAnyone(_ host: String) -> String {
-        " Anyone who can reach \(host) will be able to connect to the new port."
+        " Anyone who can reach \(host.isolated) will be able to connect to the new port."
     }
 
     fileprivate static let local = "Local port"

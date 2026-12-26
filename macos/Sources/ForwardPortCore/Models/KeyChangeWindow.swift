@@ -36,10 +36,10 @@ public struct KeyChangeWindow: Equatable, Sendable {
 
     init(_ shown: ShownKeyChange, isTrying: Bool, opens: String? = nil) {
         let change = shown.change
-        title = "The host key of \(change.jumpHost ?? shown.name) changed"
+        title = "The host key of \((change.jumpHost ?? shown.name).isolated) changed"
         text =
             change.jumpHost.map {
-                "Forward Port did not connect to \(shown.name). \($0), a server on the way there, "
+                "Forward Port did not connect to \(shown.name.isolated). \($0.isolated), a server on the way there, "
                     + "may have been reinstalled, or someone may be intercepting the connection."
             }
             ?? "Forward Port did not connect. The server may have been reinstalled, or someone "

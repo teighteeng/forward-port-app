@@ -171,7 +171,7 @@ public struct HostDetail: Equatable, Sendable {
         menu = Self.menu(host, all, in: state)
         sameName =
             host.alsoInSshConfig == true
-            ? "Your SSH config also has a host \(host.name). This one is used here." : nil
+            ? "Your SSH config also has a host \(host.name.isolated). This one is used here." : nil
         touch = host.touchKey.map { Banner(Words.touch($0)) }
         side = input.side
         scanAgain = .send(.scan(hostId))
@@ -307,7 +307,7 @@ public struct HostDetail: Equatable, Sendable {
         }
         if runs { return "Stop its tunnels before you remove it." }
         let through = state.hosts.first { $0.target?.jumpNames.contains(host.id.rawValue) == true }
-        return through.map { "\($0.name) connects through it." }
+        return through.map { "\($0.name.isolated) connects through it." }
     }
 
     // MARK: tunnels
@@ -350,7 +350,7 @@ public struct HostDetail: Equatable, Sendable {
     ) -> Message? {
         let name = host.name
         let connecting = Message(
-            "Connecting to \(name)", "The ports show when the connection is ready.",
+            "Connecting to \(name.isolated)", "The ports show when the connection is ready.",
             [Choice("Cancel", .send(.disconnect(host.id)))])
         func tryAgain(isDefault: Bool) -> Choice {
             Choice("Try Again", .send(.connect(host.id)), isDefault: isDefault)
@@ -359,7 +359,7 @@ public struct HostDetail: Equatable, Sendable {
         switch host.connection {
         case .notConnected:
             return Message(
-                "Not connected", "Connect to see which ports are listening on \(name).",
+                "Not connected", "Connect to see which ports are listening on \(name.isolated).",
                 [Choice("Connect", .send(.connect(host.id)), isDefault: true)])
         case .connecting: return connecting
         case .loggingIn(let holder, let client):
@@ -367,7 +367,7 @@ public struct HostDetail: Equatable, Sendable {
                 // The question comes right after the state, and its window can be closed.
                 guard hasLoginWindow else { return connecting }
                 return Message(
-                    "\(name) is waiting for you", "It asks a question in a separate window.",
+                    "\(name.isolated) is waiting for you", "It asks a question in a separate window.",
                     [Choice("Show Window", .showLogin(host.id), isDefault: true)])
             }
             let closing = client == .tui ? "the terminal version" : "the other window"
@@ -383,7 +383,7 @@ public struct HostDetail: Equatable, Sendable {
                 host, [Choice("Show Details…", .showKeyChange(host.id), isDefault: true)])
         case .connected where host.scan == .noShell:
             return Message(
-                "\(name) has no shell",
+                "\(name.isolated) has no shell",
                 "The login works, but the server runs no commands, so its ports cannot be "
                     + "scanned. Git hosts usually work this way.", [hide])
         case .connected, .reconnecting, .needsLogin, .dropped:
@@ -398,7 +398,7 @@ public struct HostDetail: Equatable, Sendable {
             name = jump
         }
         return Message(
-            "The host key of \(name) changed",
+            "The host key of \(name.isolated) changed",
             "Forward Port did not connect. See what changed before you go on.", choices)
     }
 
@@ -413,35 +413,35 @@ public struct HostDetail: Equatable, Sendable {
             switch reason {
             case .unreachable:
                 (
-                    "Cannot reach \(name)",
-                    "\(address) did not answer on port \(port). Check that the server is on, and "
+                    "Cannot reach \(name.isolated)",
+                    "\(address.isolated) did not answer on port \(port). Check that the server is on, and "
                         + "that you are on the right network or VPN."
                 )
             case .portClosed:
                 (
-                    "Cannot connect to \(name)",
-                    "\(address) answers, but not on port \(port). Check the port, and that the "
+                    "Cannot connect to \(name.isolated)",
+                    "\(address.isolated) answers, but not on port \(port). Check the port, and that the "
                         + "server accepts SSH."
                 )
             case .nameNotFound:
                 (
-                    "Cannot find \(name)",
-                    "There is no address for \(address). Check the name, and that you are on the "
+                    "Cannot find \(name.isolated)",
+                    "There is no address for \(address.isolated). Check the name, and that you are on the "
                         + "right network or VPN."
                 )
             case .loginRefused:
                 (
-                    "\(name) refused the login",
+                    "\(name.isolated) refused the login",
                     "It accepted none of the keys or answers for "
-                        + "\(host.target?.user ?? "this user")."
+                        + "\(host.target?.user.isolated ?? "this user")."
                 )
             case .hostKeyChanged:
                 (
-                    "The host key of \(name) changed",
+                    "The host key of \(name.isolated) changed",
                     "Forward Port did not connect. The server is not the one your Mac knows."
                 )
             case .other:
-                ("Cannot connect to \(name)", "ssh ended before the login was done.")
+                ("Cannot connect to \(name.isolated)", "ssh ended before the login was done.")
             }
         return Message(title, text, sshText: sshText, choices)
     }
@@ -467,7 +467,7 @@ public struct HostDetail: Equatable, Sendable {
                 : "The connection dropped, and reconnecting needs your passphrase, password or a "
                     + "code." + restart
             return Message(
-                "\(host.name) needs you to log in", text,
+                "\(host.name.isolated) needs you to log in", text,
                 [Choice("Log In…", .send(.connect(host.id)), isDefault: true)])
         case .dropped:
             // The daemon says "dropped" only when automatic reconnect is off.
@@ -482,7 +482,7 @@ public struct HostDetail: Equatable, Sendable {
                 [Choice("Reconnect", .send(.connect(host.id)), isDefault: true)])
         case .reconnecting:
             return Message(
-                "Waiting for the connection", "The ports show again when \(host.name) is back.")
+                "Waiting for the connection", "The ports show again when \(host.name.isolated) is back.")
         default: return nil
         }
     }
@@ -547,7 +547,7 @@ public struct HostDetail: Equatable, Sendable {
                         isServer
                             ? Message(
                                 "No ports found",
-                                "The scan found nothing listening on \(host.name). It looks "
+                                "The scan found nothing listening on \(host.name.isolated). It looks "
                                     + "again every \(count(every, "second")).")
                             : Message(
                                 "Nothing to expose",
@@ -556,12 +556,12 @@ public struct HostDetail: Equatable, Sendable {
                 }
                 showsFilter = true
                 if mayMiss {
-                    let what = isServer ? host.name : "this Mac"
+                    let what = isServer ? host.name.isolated : "this Mac"
                     notes.append(ByNumber.mayMiss(what))
                     typePort = Choice("Type a Port Number…", .showPortFields(true))
                 }
                 if isServer, ports.contains(where: { $0.program == nil }) {
-                    let who = host.target?.user ?? "your login"
+                    let who = host.target?.user.isolated ?? "your login"
                     notes.append(
                         "Some names are missing because \(who) can only see its own programs on "
                             + "this server.")
@@ -576,7 +576,7 @@ public struct HostDetail: Equatable, Sendable {
                 body = .message(
                     isServer
                         ? Message(
-                            "Scanning ports", "Reading what is listening on \(host.name).")
+                            "Scanning ports", "Reading what is listening on \(host.name.isolated).")
                         : Message("Scanning ports", "Reading what is listening on this Mac."))
             case .noTool, .noShell:
                 body =
@@ -677,7 +677,7 @@ extension HostDetail.PortRow {
         if !isNotReached {
             detail = addresses
         } else if let reached {
-            let other = reached.program ?? "an unknown program"
+            let other = reached.program?.isolated ?? "an unknown program"
             detail = "ssh reaches \(other) on port \(port.port), not this one"
         } else {
             // Our own tunnel is what is left out of the list.
@@ -772,17 +772,17 @@ public struct ByNumber: Equatable, Sendable {
         isExpose = false
         switch problem {
         case .noTool:
-            title = "Cannot scan \(host.name)"
+            title = "Cannot scan \(host.name.isolated)"
             text =
                 "The server has none of the tools the scan needs (ss, netstat or lsof). Type the "
                 + "number of the port you want."
             others = [Choice.hide(host.id, hostsProblem)]
         case .failed:
-            title = "The scan of \(host.name) failed"
+            title = "The scan of \(host.name.isolated) failed"
             text = "You can still type the number of the port you want."
             others = [Choice("Scan Again", .send(.scan(host.id)))]
         case .mayMiss:
-            title = Self.mayMiss(host.name)
+            title = Self.mayMiss(host.name.isolated)
             text = "Type the number of the port you want."
             others = []
         }
@@ -793,7 +793,7 @@ public struct ByNumber: Equatable, Sendable {
         self.sshText = sshText
         isExpose = true
         let type =
-            "Type the number of the port you want to expose to \(host.name). It is opened for the "
+            "Type the number of the port you want to expose to \(host.name.isolated). It is opened for the "
             + "server only. Leave the server port empty for the same number."
         switch problem {
         case .noTool:

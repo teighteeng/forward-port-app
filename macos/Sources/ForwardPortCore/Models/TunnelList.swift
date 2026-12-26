@@ -74,7 +74,7 @@ public struct TunnelList: Equatable, Sendable {
                 [Choice("Clear Filter", .clearFilter)])
         } else if let id = scope.host {
             message = Message(
-                "No tunnels to \(scope.title)", "Forward one of its ports to start one.",
+                "No tunnels to \(scope.title.isolated)", "Forward one of its ports to start one.",
                 [Choice("Open the Host", .showHost(id))])
         } else {
             message = Message(

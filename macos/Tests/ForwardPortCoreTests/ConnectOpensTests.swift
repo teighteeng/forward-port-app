@@ -13,7 +13,7 @@ final class ConnectOpensTests: XCTestCase {
             var tunnel = shape
             (tunnel.id, tunnel.hostId) = (TunnelId(rawValue: "s\(port)"), "h1")
             tunnel.direction = .expose(askedFor: .anyone, whoCanConnect: .nobody)
-            (tunnel.status, tunnel.serverPort) = (.stopped, port)
+            (tunnel.status, tunnel.serverPort, tunnel.localPort) = (.stopped, port, port)
             return tunnel
         }
         return state
@@ -37,6 +37,10 @@ final class ConnectOpensTests: XCTestCase {
 
     func testEveryConnectButtonSaysWhatItOpens() throws {
         let name = try Fixtures.state("state-main").hosts[0].name
+        let leads = " It leads to mailpit on port 8025 on this Mac."
+        let both =
+            "opens 2 ports on \(name) to anyone. Behind them on this Mac: mailpit on port 8025, "
+            + "mailpit on port 9000."
         for (connection, button, connecting) in [
             (Connection.notConnected, "Connect", "Connecting"),
             (.needsLogin, "Log In…", "Logging in"),
@@ -46,11 +50,11 @@ final class ConnectOpensTests: XCTestCase {
             let message = try message(try stopped(connection))
             XCTAssertEqual(message.choices.last?.title, button)
             XCTAssertTrue(
-                message.text.hasSuffix(" \(connecting) opens port 8025 on \(name) to anyone."),
+                message.text.plain.hasSuffix(" \(connecting) opens port 8025 on \(name) to anyone." + leads),
                 message.text)
         }
         let two = try message(try stopped(.notConnected, ports: [8025, 9000]))
-        XCTAssertTrue(two.text.hasSuffix("opens 2 ports on \(name) to anyone."), two.text)
+        XCTAssertTrue(two.text.plain.hasSuffix(both), two.text)
         XCTAssertFalse(
             try message(try stopped(.notConnected, ports: [])).text.contains("anyone"))
     }
@@ -61,10 +65,11 @@ final class ConnectOpensTests: XCTestCase {
             changed.first { if case .hostKeyChanged = $0.connection { true } else { false } })
         var state = try stopped(host.connection)
         state.hosts[0].id = "h1"
-        let opens = "Trying again opens port 8025 on \(state.hosts[0].name) to anyone."
+        let opens = "Trying again opens port 8025 on \(state.hosts[0].name) to anyone. It leads to mailpit on port "
+            + "8025 on this Mac."
         var model = model(state)
         _ = model.perform(.showKeyChange("h1"))
-        XCTAssertEqual(model.keyChangeWindow?.opens, opens)
+        XCTAssertEqual(model.keyChangeWindow?.opens?.plain, opens)
         model.sent(.connect("h1"), id: "a1")
         XCTAssertNil(model.keyChangeWindow?.opens)
 
@@ -81,7 +86,7 @@ final class ConnectOpensTests: XCTestCase {
             .reply("a1", .failed(.notConnected(.loginRefused), sshText: [])))
         let window = try XCTUnwrap(model.loginWindow(1))
         XCTAssertEqual(window.choices.first?.title, "Try Again")
-        XCTAssertEqual(window.text.hasSuffix(opens), true)
+        XCTAssertEqual(window.text.plain.hasSuffix(opens), true)
     }
 
     func testOpeningThePageDoesNotConnectSuchAHost() throws {
@@ -98,9 +103,9 @@ final class ConnectOpensTests: XCTestCase {
         state.tunnels[0].needsLook = true
         var key = ReturnKey(isTaken: false)
         let text =
-            "This Mac's ports cannot be scanned, so Forward Port cannot tell which program has "
-            + "port 4000. The port is closed until it can."
-        XCTAssertEqual(TunnelRow(state.tunnels[0], in: state, returnKey: &key).notice, text)
+            "Forward Port cannot see which program has port 4000 on this Mac. The port is closed "
+            + "until it can."
+        XCTAssertEqual(TunnelRow(state.tunnels[0], in: state, returnKey: &key).notice?.plain, text)
         XCTAssertTrue(state.tunnels[0].isProblem)
         state.tunnels[0].needsLook = false
         XCTAssertNil(TunnelRow(state.tunnels[0], in: state, returnKey: &key).notice)

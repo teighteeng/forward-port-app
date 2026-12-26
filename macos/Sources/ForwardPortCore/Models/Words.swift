@@ -147,7 +147,7 @@ public struct Notice: Equatable, Sendable {
             default:
                 self.init(
                     action.hides(in: state).map {
-                        "\($0.name) cannot be \($0.hidden ? "shown" : "hidden") right now."
+                        "\($0.name.isolated) cannot be \($0.hidden ? "shown" : "hidden") right now."
                     } ?? "That is not possible right now.")
             }
         case .notFound:
@@ -198,15 +198,27 @@ extension DaemonState {
     func connectingOpensToAnyone(_ id: HostId, _ connecting: String) -> String? {
         guard let host = host(id) else { return nil }
         if case .connected = host.connection { return nil }
-        let ports = tunnels(of: id).compactMap { tunnel -> UInt16? in
+        let open = tunnels(of: id).filter { tunnel in
             guard tunnel.status == .stopped, case .expose(.anyone, _) = tunnel.direction else {
-                return nil
+                return false
             }
-            return tunnel.serverPort
+            return true
         }
-        guard let first = ports.first else { return nil }
-        let what = ports.count == 1 ? "port \(first)" : "\(ports.count) ports"
-        return "\(connecting) opens \(what) on \(host.name) to anyone."
+        guard let first = open.first else { return nil }
+        func program(_ tunnel: Tunnel) -> String? {
+            tunnel.program ?? shownProgram(on: tunnel.localPort)?.name
+        }
+        let what = open.count == 1 ? "port \(first.serverPort)" : "\(open.count) ports"
+        var behind = Words.leadsTo(program(first), first.localPort)
+        if open.count > 1 {
+            let named = open.compactMap { tunnel in
+                program(tunnel).map { "\($0.isolated) on port \(tunnel.localPort)" }
+            }
+            behind =
+                named.isEmpty
+                ? "" : " Behind them on this Mac: \(named.joined(separator: ", "))."
+        }
+        return "\(connecting) opens \(what) on \(host.name.isolated) to anyone.\(behind)"
     }
 }
 
@@ -221,9 +233,20 @@ extension Refusal {
     }
 }
 
+extension String {
+    /// For a name, or other text of a server or the config, inside one of our sentences: it keeps
+    /// its own direction, so that a right-to-left one does not reorder the sentence.
+    var isolated: String { "\u{2068}\(self)\u{2069}" }
+}
+
 enum Words {
+    /// Said by every question that opens a port to anyone, when the program is known.
+    static func leadsTo(_ program: String?, _ port: UInt16) -> String {
+        program.map { " It leads to \($0.isolated) on port \(port) on this Mac." } ?? ""
+    }
+
     static func touch(_ key: String) -> String {
-        "Touch your security key. ssh is waiting for it: \(key)"
+        "Touch your security key. ssh is waiting for it: \(key.isolated)"
     }
 }
 

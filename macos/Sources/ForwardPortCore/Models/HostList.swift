@@ -153,7 +153,7 @@ extension HostList.Row {
             let ports = active.map { "\($0.localPort)" }.joined(separator: ", ")
             detail = (1...3).contains(active.count) ? "\(number): \(ports)" : number
         default:
-            detail = host.target?.jumpHost.map { "Through \($0)" } ?? host.login
+            detail = host.target?.jumpHost.map { "Through \($0.isolated)" } ?? host.login
         }
 
         var problems = active.filter(\.isProblem)
