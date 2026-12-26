@@ -94,7 +94,7 @@ final class ExposeByNumberTests: XCTestCase {
             input.side = side
             let page = try XCTUnwrap(HostDetail("h1", in: state, clientId: "c1", input: input))
             guard case .byNumber(let form) = page.body else { return XCTFail("no fields") }
-            XCTAssertEqual(form.title, title)
+            XCTAssertEqual(form.title.plain, title)
             XCTAssertEqual(form.isExpose, expose)
             XCTAssertEqual(form.others, [])
             XCTAssertFalse(page.tabs.contains { $0.title.contains("(0)") })
@@ -113,10 +113,10 @@ final class ExposeByNumberTests: XCTestCase {
             model.page.side = side
             let what = side == .server ? "atlas-staging" : "this Mac"
             let note = "The scan of \(what) may not see every port."
-            XCTAssertEqual(model.hostDetail?.notes.contains(note), true)
+            XCTAssertEqual(model.hostDetail?.notes.map(\.plain).contains(note), true)
             let type = try XCTUnwrap(model.hostDetail?.typePort)
             _ = model.perform(type.command)
-            XCTAssertEqual(try form(model).title, note)
+            XCTAssertEqual(try form(model).title.plain, note)
             _ = model.perform(try XCTUnwrap(try form(model).others.first).command)
             XCTAssertNotNil(model.hostDetail?.typePort)
         }

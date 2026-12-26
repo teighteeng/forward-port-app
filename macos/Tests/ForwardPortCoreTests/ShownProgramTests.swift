@@ -131,14 +131,16 @@ final class ShownProgramTests: XCTestCase {
             let row = TunnelRow(tunnel, in: state, returnKey: &key)
             let notice = try XCTUnwrap(row.notice)
             XCTAssertTrue(
-                notice.hasSuffix("\(start) opens port 8025 on cedar-build to anyone."), notice)
+                notice.plain.hasSuffix(
+                    "\(start) opens port 8025 on cedar-build to anyone. It leads to mailpit on port "
+                        + "8025 on this Mac."), notice)
         }
     }
 
     func testAHostThatTheConfigNamesTooSaysSo() throws {
         let state = try Fixtures.state("state-host-added-same-name")
         let text = "Your SSH config also has a host spruce-api. This one is used here."
-        XCTAssertEqual(HostDetail("h12", in: state, clientId: "c1")?.sameName, text)
+        XCTAssertEqual(HostDetail("h12", in: state, clientId: "c1")?.sameName?.plain, text)
         XCTAssertNil(HostDetail("h1", in: state, clientId: "c1")?.sameName)
     }
 }

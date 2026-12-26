@@ -26,7 +26,7 @@ final class LoginNoticeTests: XCTestCase {
     func testSaysToTouchTheSecurityKey() throws {
         let state = try Fixtures.state("state-touch-key")
         let page = try XCTUnwrap(HostDetail("h7", in: state, clientId: "c1"))
-        XCTAssertEqual(page.touch?.text, Self.touch)
+        XCTAssertEqual(page.touch?.text.plain, Self.touch)
         XCTAssertNil(page.touch?.choice)
         XCTAssertNil(HostDetail("h1", in: state, clientId: "c1")?.touch)
 
@@ -35,7 +35,7 @@ final class LoginNoticeTests: XCTestCase {
         var question = try prompt("prompt-code")
         question.hostId = "h7"
         _ = model.handle(.prompt(question))
-        XCTAssertEqual(model.loginWindow(1)?.touch, Self.touch)
+        XCTAssertEqual(model.loginWindow(1)?.touch?.plain, Self.touch)
         _ = model.handle(
             .state(state.changing("h7") { (host: inout RemoteHost) in host.touchKey = nil }))
         XCTAssertNil(model.loginWindow(1)?.touch)
@@ -51,9 +51,9 @@ final class LoginNoticeTests: XCTestCase {
         var model = connected(state)
         _ = model.perform(.showKeyChange(host.id))
         let window = try XCTUnwrap(model.keyChangeWindow)
-        XCTAssertEqual(window.title, "The host key of edge-gate changed")
+        XCTAssertEqual(window.title.plain, "The host key of edge-gate changed")
         XCTAssertEqual(
-            window.text,
+            window.text.plain,
             "Forward Port did not connect to \(host.name). edge-gate, a server on the way there, "
                 + "may have been reinstalled, or someone may be intercepting the connection.")
         XCTAssertEqual(window.fingerprints.map(\.value), [change.savedFingerprint, change.fingerprint])
@@ -63,7 +63,7 @@ final class LoginNoticeTests: XCTestCase {
             window.choices.map(\.command),
             [.copy(change.removeCommand), .send(.connect(host.id)), .close(.keyChange)])
         XCTAssertEqual(
-            HostDetail.keyChanged(host).title, "The host key of edge-gate changed")
+            HostDetail.keyChanged(host).title.plain, "The host key of edge-gate changed")
     }
 
     func testSaysTriedAgainOnlyOfTheKeyThatWasTried() throws {
@@ -109,7 +109,7 @@ final class LoginNoticeTests: XCTestCase {
         _ = model.handle(.prompt(try prompt("prompt-proxy-command")))
         let window = try XCTUnwrap(model.loginWindow(1))
         XCTAssertEqual(
-            window.text,
+            window.text.plain,
             "A program in your SSH config asks this on the way to atlas-staging. It may come from "
                 + "another server.")
         let all = Drawing.text(window).joined(separator: "\n")

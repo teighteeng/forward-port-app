@@ -121,7 +121,7 @@ final class SavedTunnelTests: XCTestCase {
         let state = try Fixtures.state("state-main")
         let refusal = Refusal.localPortTaken(usedBy: .program("vite"), freePort: nil)
         XCTAssertEqual(
-            notice(.changePort("t1", port: 7000), .refused(refusal, tunnelId: "t1"), in: state),
+            notice(.changePort("t1", port: 7000), .refused(refusal, tunnelId: "t1"), in: state)?.plain,
             "Port 7000 on this Mac is used by vite.")
         XCTAssertNil(notice(.start("gone"), .refused(refusal, tunnelId: "gone"), in: state))
     }

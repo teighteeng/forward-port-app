@@ -108,7 +108,7 @@ final class SettingsTests: XCTestCase {
         var model = try settings()
         let host = try XCTUnwrap(model.settingsWindow?.daemon?.hidden.first)
         let action = DaemonAction.hideHost("h10", hidden: false)
-        XCTAssertEqual(host.show.label, "Show code-forge in the list")
+        XCTAssertEqual(host.show.label.plain, "Show code-forge in the list")
         XCTAssertEqual(model.perform(host.show.command), [.send(action)])
         model.sent(action, id: "a1")
         XCTAssertEqual(model.settingsWindow?.daemon?.hidden[0].show.isEnabled, false)
@@ -116,7 +116,7 @@ final class SettingsTests: XCTestCase {
         for error in [ActionError.notPossible, .notFound] {
             _ = model.handle(.reply("a1", refused(error)))
             XCTAssertEqual(
-                model.settingsWindow?.problem?.text, "code-forge cannot be shown right now.")
+                model.settingsWindow?.problem?.text.plain, "code-forge cannot be shown right now.")
             _ = model.perform(host.show.command)
             model.sent(action, id: "a1")
         }
@@ -130,7 +130,7 @@ final class SettingsTests: XCTestCase {
         _ = model.perform(.send(hide))
         model.sent(hide, id: "a2")
         _ = model.handle(.reply("a2", refused()))
-        XCTAssertEqual(model.notice?.text, "birch-web-1 cannot be hidden right now.")
+        XCTAssertEqual(model.notice?.text.plain, "birch-web-1 cannot be hidden right now.")
         XCTAssertNil(model.settingsWindow?.problem)
     }
 

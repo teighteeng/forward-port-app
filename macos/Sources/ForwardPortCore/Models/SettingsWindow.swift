@@ -126,7 +126,7 @@ public struct SettingsWindow: Equatable, Sendable {
                     return Hidden(
                         id: host.id, name: host.name,
                         show: Choice(
-                            "Show", label: "Show \(host.name) in the list", .change(show),
+                            "Show", label: "Show \(host.name.isolated) in the list", .change(show),
                             isEnabled: !pending.contains(show)))
                 },
                 noHidden: state.hostsFileProblem?.hostsSentence ?? Daemon.noneHidden)

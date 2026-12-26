@@ -114,10 +114,10 @@ public struct LoginWindow: Equatable, Sendable {
         }
         let ask = login.prompt
         let server = ask.loginHost
-        let account = "\(ask.loginUser)@\(server)"
+        let account = "\(ask.loginUser)@\(server)".isolated
         // The login may be for another server than the one the user picked.
         let onTheWay =
-            server == hostName ? "" : " This login is needed on the way to \(hostName)."
+            server == hostName ? "" : " This login is needed on the way to \(hostName.isolated)."
         isWaiting = login.isAnswered
         let refused = "The server did not accept that. Try again."
         var trust: [Choice] = []
@@ -126,12 +126,12 @@ public struct LoginWindow: Equatable, Sendable {
         case .newHostKey(let key):
             title = "First connection to \(account)"
             text =
-                "Is this really \(server)? This Mac has not connected to \(key.address) before. "
+                "Is this really \(server.isolated)? This Mac has not connected to \(key.address.isolated) before. "
                 + "Compare this fingerprint with one from the person who runs the server."
                 + onTheWay
             fingerprint = Fact("\(key.keyType) fingerprint", key.fingerprint)
             note =
-                "If you trust it, it is saved in \(key.knownHostsFile) and you are not asked "
+                "If you trust it, it is saved in \(key.knownHostsFile.isolated) and you are not asked "
                 + "again."
             if !login.isAnswered {
                 trust = [
@@ -142,8 +142,8 @@ public struct LoginWindow: Equatable, Sendable {
         case .keyPassphrase(let file):
             title = "Unlock your key for \(account)"
             text =
-                "Your key \(file) is locked. ssh on this Mac needs its passphrase to log in to "
-                + "\(server).\(onTheWay)"
+                "Your key \(file.isolated) is locked. ssh on this Mac needs its passphrase to log in to "
+                + "\(server.isolated).\(onTheWay)"
             field = "Passphrase"
             problem = ask.wrongAnswer ? "That did not unlock the key. Try again." : nil
             note = Self.once
@@ -151,17 +151,17 @@ public struct LoginWindow: Equatable, Sendable {
             needsText = true
         case .password:
             title = "Password for \(account)"
-            text = "\(server) asks for the password of \(ask.loginUser).\(onTheWay)"
+            text = "\(server.isolated) asks for the password of \(ask.loginUser.isolated).\(onTheWay)"
             field = "Password"
             problem = ask.wrongAnswer ? refused : nil
-            warning = "This goes to \(server), so never type the passphrase of a key here."
+            warning = "This goes to \(server.isolated), so never type the passphrase of a key here."
             note = Self.once
             send = "Send"
             needsText = true
         case .serverSays(let lines) where ask.fromProxyCommand == true:
-            title = "A question on the way to \(server)"
+            title = "A question on the way to \(server.isolated)"
             text =
-                "A program in your SSH config asks this on the way to \(server). It may come "
+                "A program in your SSH config asks this on the way to \(server.isolated). It may come "
                 + "from another server."
             quote = Quote("It asks:", lines)
             field = "Your answer"
@@ -179,7 +179,7 @@ public struct LoginWindow: Equatable, Sendable {
             problem = ask.wrongAnswer ? refused : nil
             // Whatever it says: a server can imitate any other question.
             warning =
-                "This question comes from \(server), so never answer with the passphrase of a "
+                "This question comes from \(server.isolated), so never answer with the passphrase of a "
                 + "key."
             note = Self.once
             send = "Send"
@@ -336,7 +336,7 @@ extension PopoverModel {
         return Message(
             "That did not work",
             notice.map(\.text).flatMap { error == .other ? nil : $0 }
-                ?? "The menu bar window shows more about \(name).", sshText: sshText)
+                ?? "The menu bar window shows more about \(name.isolated).", sshText: sshText)
     }
 
     mutating func dropFailedLogins(where isOld: (Login, LoginFailure) -> Bool) {
