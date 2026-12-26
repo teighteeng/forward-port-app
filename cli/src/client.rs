@@ -1,6 +1,6 @@
 //! A client's connection to the daemon, and the one place that starts a daemon.
 
-use std::io::{self, BufReader, ErrorKind, Write};
+use std::io::{self, ErrorKind, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -30,7 +30,7 @@ pub struct Connection {
     pub client_id: ClientId,
 }
 
-pub struct Reader(LineReader<BufReader<UnixStream>>);
+pub struct Reader(LineReader<UnixStream>);
 
 pub struct Writer {
     stream: UnixStream,
@@ -163,7 +163,7 @@ fn greet(paths: &Paths, client: ClientKind, on_wait: &mut impl FnMut()) -> Resul
         Err(e) if is_closed(&e) => return Ok(Greeting::NoDaemon),
         result => result.map_err(broken)?,
     }
-    let reader = LineReader::new(BufReader::new(stream.try_clone().map_err(broken)?));
+    let reader = LineReader::new(stream.try_clone().map_err(broken)?);
     let mut reader = Reader(reader);
     let mut writer = Writer {
         stream,

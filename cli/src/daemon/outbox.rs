@@ -159,7 +159,6 @@ impl Outbox {
 
 #[cfg(test)]
 mod tests {
-    use std::io::BufReader;
     use std::thread;
 
     use super::*;
@@ -202,16 +201,16 @@ mod tests {
         }
     }
 
-    fn client() -> (Arc<Outbox>, LineReader<BufReader<UnixStream>>) {
+    fn client() -> (Arc<Outbox>, LineReader<UnixStream>) {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let outbox = Arc::new(Outbox::new());
         let writer = outbox.clone();
         thread::spawn(move || writer.write_to(ours));
-        (outbox, LineReader::new(BufReader::new(theirs)))
+        (outbox, LineReader::new(theirs))
     }
 
     /// Everything until the connection ends: the number of a state, the id of a reply.
-    fn read_all(mut reader: LineReader<BufReader<UnixStream>>) -> Vec<String> {
+    fn read_all(mut reader: LineReader<UnixStream>) -> Vec<String> {
         let mut seen = Vec::new();
         while let Some(message) = reader.read().unwrap() {
             seen.push(match message {
