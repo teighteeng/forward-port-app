@@ -673,7 +673,7 @@ final class ScreenTests: XCTestCase {
 
     func testMessagesInPlaceOfPorts() throws {
         for (fixture, id, title, choices) in [
-            ("state-needs-login", "h1", "atlas-staging needs you to log in", ["Try Again"]),
+            ("state-needs-login", "h1", "atlas-staging needs you to log in", ["Log In…"]),
             ("state-dropped", "h1", "The connection dropped", ["Reconnect"]),
             ("state-reconnecting", "h1", "Waiting for the connection", []),
             ("state-connecting", "h5", "Connecting to cedar-build", ["Cancel"]),
@@ -710,12 +710,11 @@ final class ScreenTests: XCTestCase {
     /// The daemon sends "needs_login" after a first try too, and "dropped" only when automatic
     /// reconnect is off.
     func testOnlyARealDropIsCalledOne() throws {
-        let needs = " your passphrase, a password, a code, or your OK for a new host key. "
-        let cannotAsk =
-            "This version of Forward Port cannot ask you yet. It can connect when ssh in Terminal "
-            + "logs in to this host without a question."
-        let first = "Connecting needs" + needs + cannotAsk
-        let again = "The connection dropped, and reconnecting needs" + needs + cannotAsk
+        let first =
+            "Connecting needs your passphrase, a password, a code, or your OK for a new host key. "
+            + "Log In… asks for it."
+        let again =
+            "The connection dropped, and reconnecting needs your passphrase, password or a code."
         let off = "Automatic reconnect is off"
 
         for (fixture, many, one, none) in [
@@ -739,6 +738,17 @@ final class ScreenTests: XCTestCase {
             state.tunnels.remove(at: place)
             XCTAssertEqual(try text(), none, fixture)
         }
+    }
+
+    /// While somebody logs in, the daemon says so and not "needs_login".
+    func testALoginRunningElsewhereIsNotAskedForAgain() throws {
+        let page = try host("h1", try Fixtures.state("state-login-in-terminal"))
+        let shown = try message(page)
+        XCTAssertEqual(shown.title, "Logging in from the terminal")
+        XCTAssertEqual(
+            shown.text, "Finish the login there. If the terminal version closes, the login is "
+                + "cancelled.")
+        XCTAssertEqual(shown.choices, [])
     }
 
     /// A message must not take the tunnels off the page.

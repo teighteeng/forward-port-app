@@ -429,10 +429,6 @@ public struct HostDetail: Equatable, Sendable {
         return Message(title, text, sshText: sshText, choices)
     }
 
-    /// Goes away with task 7 of the plan (login prompts). The button is "Log In…" then.
-    private static let cannotAskYet =
-        "This version of Forward Port cannot ask you yet. It can connect when ssh in Terminal logs "
-        + "in to this host without a question."
     /// In place of the ports, while the host is not connected.
     private static func connectionMessage(_ host: RemoteHost, _ tunnels: [Tunnel]) -> Message? {
         // They open again with the next connection.
@@ -447,14 +443,15 @@ public struct HostDetail: Equatable, Sendable {
         case .needsLogin:
             // The daemon says the same after a first try and after a drop. Only a stopped tunnel
             // proves that there was a connection, so without one nothing is said about a drop.
-            let start =
+            let text =
                 stopped == 0
-                ? "Connecting needs" : "The connection dropped, and reconnecting needs"
+                ? "Connecting needs your passphrase, a password, a code, or your OK for a new host "
+                    + "key. Log In… asks for it."
+                : "The connection dropped, and reconnecting needs your passphrase, password or a "
+                    + "code." + restart
             return Message(
-                "\(host.name) needs you to log in",
-                "\(start) your passphrase, a password, a code, or your OK for a new host key. "
-                    + cannotAskYet + restart,
-                [Choice("Try Again", .send(.connect(host.id)), isDefault: true)])
+                "\(host.name) needs you to log in", text,
+                [Choice("Log In…", .send(.connect(host.id)), isDefault: true)])
         case .dropped:
             // The daemon says "dropped" only when automatic reconnect is off.
             let whose =
