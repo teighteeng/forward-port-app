@@ -18,7 +18,7 @@ use super::probe::{Behind, Expose, Forwarded, Here};
 use super::saved::shown;
 use super::{Asker, Daemon, log};
 use crate::proto::action::{OpenTo, ShownProgram};
-use crate::proto::reply::Error;
+use crate::proto::reply::{Error, cannot_look};
 use crate::proto::state::{
     ClosedReason, Direction, PortUser, Refusal, Scan, Tunnel, TunnelStatus, WhoCanConnect,
 };
@@ -45,6 +45,9 @@ pub struct Watch {
     was_gone: bool,
     /// The last scan had no name for a program that had one.
     is_unsure: bool,
+    /// It did not open because no scan could tell which program has the port, and waits for one
+    /// that can.
+    pub waits_for_scan: bool,
     /// It comes from an earlier daemon and no scan of the server has ended since. Until then,
     /// nobody knows whether a change of the program is a reason to close it.
     is_adopted: bool,
@@ -97,6 +100,11 @@ impl Watch {
     /// Without a name, only that nothing had the port for a while is a sign.
     pub fn may_be_another(&self) -> bool {
         self.was_gone && self.has_no_name()
+    }
+
+    /// The user has agreed to one program, and only that one may be reached by anyone.
+    pub fn is_for_one(&self) -> bool {
+        (self.behind.as_ref()).is_some_and(|behind| behind.program.is_some())
     }
 
     fn has_no_name(&self) -> bool {
@@ -379,6 +387,25 @@ impl Daemon {
         }
     }
 
+    /// Its port did not open to anyone, because it could have been for another program than the
+    /// agreed one. Who has asked for it hears that. One that comes back by itself waits: the
+    /// first scan that can tell opens it, or shows that it is another program.
+    pub fn no_scan_can_tell(&mut self, id: &TunnelId) {
+        if !self.is_tried_again(id, &Refusal::Other, false) {
+            let port = self.tunnel(id).map_or(0, |tunnel| tunnel.local_port);
+            return self.refused(id, Refusal::Other, cannot_look(port));
+        }
+        let run = self.runs.get_mut(id);
+        let Some(run) = run else { return };
+        if let Some(watch) = &mut run.watch {
+            watch.waits_for_scan = true;
+        }
+        // It can have been one bad moment. If not, the next scans come at their pace.
+        if run.tries <= 1 {
+            self.scan_this_machine(None);
+        }
+    }
+
     // Scans
 
     /// What a scan of the server says about who can connect. It takes our own ports out of it,
@@ -443,6 +470,14 @@ impl Daemon {
                 let here = Here::look(scan, tunnel.local_port, watch.address, before);
                 let is_gone = here.behind.is_none() && matches!(scan, Scan::Done { .. });
                 watch.was_gone |= is_gone && watch.has_no_name();
+                if watch.waits_for_scan {
+                    let here = Here::look_first(scan, tunnel.local_port, watch.behind.as_ref());
+                    watch.waits_for_scan = here.is_blind();
+                    if !watch.waits_for_scan {
+                        // Now, and not only after the pause.
+                        run.due = None;
+                    }
+                }
                 continue;
             }
             if tunnel.status != TunnelStatus::Open || !watch.counts(started) || watch.is_adopted {

@@ -191,7 +191,13 @@ impl Run {
 
     /// Nobody has asked ssh for it yet, and nothing speaks against that.
     pub fn is_due(&self, now: Instant) -> bool {
-        !self.sent && !self.held && self.due.is_none_or(|due| due <= now)
+        let is_blind = self.waits_for_a_scan();
+        !self.sent && !self.held && !is_blind && self.due.is_none_or(|due| due <= now)
+    }
+
+    /// To tell which program has its port. It opens again right after one that can.
+    pub fn waits_for_a_scan(&self) -> bool {
+        !self.sent && (self.watch.as_ref()).is_some_and(|watch| watch.waits_for_scan)
     }
 }
 
@@ -883,7 +889,10 @@ impl Daemon {
             true => every.min(PUBLIC_CHECK),
             false => every,
         };
-        if is_wanted && self.local_scans.is_due(every) && self.state.local_scan != Scan::NoTool {
+        // A list that cannot be made does not change by itself. But a port that is open to anyone,
+        // or that waits to be, needs to hear that no scan can tell, and when one can again.
+        let may_help = self.state.local_scan != Scan::NoTool || self.exposes_to_anyone();
+        if is_wanted && may_help && self.local_scans.is_due(every) {
             self.scan_this_machine(None);
         }
     }
@@ -968,6 +977,7 @@ impl Daemon {
                     (true, false) => self.reconnect(id, None),
                 }
             }
+            Report::Blind(tunnel) => self.no_scan_can_tell(&tunnel),
             Report::Closed {
                 tunnel,
                 connection_ended,
@@ -1033,9 +1043,7 @@ impl Daemon {
                 spec.behind.clone_from(&watch.behind);
                 // With nobody there who waits, the daemon asks again later.
                 spec.waits_for_release = !run.new && !run.open_askers.is_empty();
-                let is_for_one = watch.behind.as_ref().is_some_and(|it| it.program.is_some());
-                // The user has just agreed to one that they saw on the screen.
-                spec.has_to_see = run.starting || is_for_one && !run.open_askers.is_empty();
+                spec.has_to_see = run.starting || watch.is_for_one();
                 tunnel.status = TunnelStatus::Checking;
             } else if tunnel.status == TunnelStatus::Stopped {
                 tunnel.status = TunnelStatus::Reconnecting;
@@ -1156,7 +1164,7 @@ impl Daemon {
         self.scan_what_is_due();
     }
 
-    fn refused(&mut self, id: &TunnelId, reason: Refusal, ssh_text: ForeignText) {
+    pub fn refused(&mut self, id: &TunnelId, reason: Refusal, ssh_text: ForeignText) {
         let Some(run) = self.runs.remove(id) else {
             return;
         };

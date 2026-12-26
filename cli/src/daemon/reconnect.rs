@@ -425,6 +425,7 @@ impl Daemon {
             // On its way back right now, and nobody waits for it.
             if tunnel.status == TunnelStatus::Reconnecting && !run.sent && !run.starting {
                 (run.held, run.due) = (true, None);
+                run.watch.iter_mut().for_each(|w| w.waits_for_scan = false);
                 self.shut_tunnel(id, TunnelStatus::Stopped);
             }
         } else if std::mem::take(&mut run.held) {
@@ -475,6 +476,7 @@ impl Daemon {
                 continue;
             }
             (run.sent, run.tries, run.due) = (false, 0, None);
+            run.watch.iter_mut().for_each(|w| w.waits_for_scan = false);
             if keeps_new && run.new {
                 self.shut_tunnel(&tunnel, TunnelStatus::Opening);
                 continue;

@@ -16,7 +16,6 @@ use super::journal::{Entry, Exposed, Phase};
 use super::link::{Report, Reporter, is_refusal, text, why_unknown};
 use super::log;
 use crate::proto::action::{OpenTo, ShownProgram};
-use crate::proto::reply::cannot_look;
 use crate::proto::state::{
     Answering, CannotTell, ClosedReason, PortUser, Refusal, Scan, WhoCanConnect,
 };
@@ -140,9 +139,13 @@ impl Here {
     }
 
     fn first_look_once(spec: &Expose) -> Self {
-        let scan = scan::this_machine();
-        let address = scan::reached_by(&scan, spec.local_port).map(|(_, address)| address);
-        Self::look(&scan, spec.local_port, address, spec.behind.as_ref())
+        Self::look_first(&scan::this_machine(), spec.local_port, spec.behind.as_ref())
+    }
+
+    /// Where a tunnel would lead that opens now, and what is there.
+    pub fn look_first(scan: &Scan, port: u16, before: Option<&Behind>) -> Self {
+        let address = scan::reached_by(scan, port).map(|(_, address)| address);
+        Self::look(scan, port, address, before)
     }
 }
 
@@ -210,6 +213,8 @@ pub struct NotOpen {
 pub enum Why {
     Refused(Refusal, ForeignText),
     Closed(ClosedReason, Here),
+    /// No scan could tell which program has the local port. Nothing was opened, also no probe.
+    Blind,
     Stopped,
 }
 
@@ -242,8 +247,7 @@ pub fn open(
     let here = Here::first_look(spec);
     if here.is_blind_for(spec) {
         log("no scan can tell which program has the local port: it stays closed");
-        let why = Why::Refused(Refusal::Other, cannot_look(spec.local_port));
-        return Err(NotOpen::new(why));
+        return Err(NotOpen::new(Why::Blind));
     }
     // The agreement was about another program.
     let is_other = spec.open_to == OpenTo::Anyone

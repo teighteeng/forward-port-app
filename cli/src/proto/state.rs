@@ -305,7 +305,9 @@ pub struct Tunnel {
     pub saved: bool,
     pub auto_reconnect: bool,
     pub start_at_login: bool,
-    /// Belongs in the list of problems, see [`Tunnel::update_needs_look`].
+    /// Belongs in the list of problems, see [`Tunnel::update_needs_look`]. Together with
+    /// `reconnecting` and `nobody`, it is a port that was open to anyone and stays closed as long
+    /// as no scan can tell which program has the local port, see [`Tunnel::waits_for_a_scan`].
     pub needs_look: bool,
 }
 
@@ -452,8 +454,23 @@ impl Tunnel {
         self.program.is_none() && self.program_before.is_none()
     }
 
-    /// The one place that decides what counts as a problem. The daemon calls it before it
-    /// sends a tunnel, so that every client sorts and marks the same ones.
+    /// Its port is closed until a scan of this machine can tell which program has the local one.
+    /// Only the daemon knows it, and says it with `needs_look`: nothing else sets that for a
+    /// tunnel that is on its way back.
+    pub fn waits_for_a_scan(&self) -> bool {
+        let is_shut = matches!(
+            self.direction,
+            Direction::Expose {
+                who_can_connect: WhoCanConnect::Nobody,
+                ..
+            }
+        );
+        is_shut && self.needs_look && self.status == TunnelStatus::Reconnecting
+    }
+
+    /// The one place that decides what counts as a problem, except for
+    /// [`Tunnel::waits_for_a_scan`]. The daemon calls it before it sends a tunnel, so that every
+    /// client sorts and marks the same ones.
     pub fn update_needs_look(&mut self) {
         let exposed = match self.direction {
             Direction::Forward => false,

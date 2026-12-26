@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use app::proto::action::{Action, OpenTo, ShownProgram};
 use app::proto::reply::{Error, cannot_look};
 use app::proto::state::*;
-use app::proto::{ClientKind, Outcome};
+use app::proto::{ClientKind, Outcome, State};
 
-use crate::client::{Raw, is_done};
+use crate::client::{Raw, is_done, signal};
 use crate::exposes::{PATIENCE, PUBLIC, Program, Tool, client, open, server_port, world};
 use crate::rig::HOST;
 use crate::tunnels::{World, ask, host};
@@ -27,6 +27,15 @@ fn with_local_tool() -> (World, Tool, Raw) {
 }
 
 const NO_SCAN: &str = "exit 1";
+const A_SCAN: &str = "real \"$@\"";
+
+fn wait_until_answers(world: &World, port: u16, program: &str) {
+    let deadline = Instant::now() + PATIENCE;
+    while ask(port).as_deref() != Some(program) {
+        assert!(Instant::now() < deadline, "{:?}", world.state().tunnels);
+        thread::sleep(Duration::from_millis(100));
+    }
+}
 
 /// It needs a connection, and one that comes from it is not the user who starts what has waited.
 #[test]
@@ -61,11 +70,7 @@ fn a_scan_command_does_not_open_the_ports_that_wait_for_the_user() {
         host_id: HOST.into(),
     };
     assert!(is_done(&screen.act("connect", connect)));
-    let deadline = Instant::now() + PATIENCE;
-    while ask(tunnel.server_port).as_deref() != Some("first") {
-        assert!(Instant::now() < deadline, "{:?}", world.state().tunnels);
-        thread::sleep(Duration::from_millis(100));
-    }
+    wait_until_answers(&world, tunnel.server_port, "first");
 }
 
 /// The user has seen the first one and says yes. Right before the port opens the scan fails.
@@ -113,4 +118,62 @@ fn a_yes_for_a_program_that_no_scan_can_see_opens_nothing() {
     };
     assert_eq!(client.act("again", yes()), changed);
     assert_eq!(ask(server), None);
+}
+
+/// The connection comes back while no scan can tell which program has the port. Nobody is there
+/// to be asked, so it waits until one can.
+#[test]
+fn a_port_that_comes_back_waits_for_a_scan() {
+    for is_other in [false, true] {
+        let (world, here, mut client) = with_local_tool();
+        let port = server_port();
+        let first = Program::start(&world, "first", port);
+        let tunnel = open(&mut client, port, OpenTo::Anyone);
+        here.says(NO_SCAN);
+        let mut first = Some(first);
+        let _second = is_other.then(|| {
+            first = None;
+            Program::start(&world, "second", port)
+        });
+        signal(world.home.masters()[0], "-KILL");
+        let waits = |state: &State| state.tunnels[0].waits_for_a_scan();
+        client.wait_for_state(waits);
+        // It does not try again and again, and says so.
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(12) {
+            let state = world.state();
+            assert!(waits(&state), "{:?}", state.tunnels);
+            assert_eq!(ask(tunnel.server_port), None);
+            thread::sleep(Duration::from_millis(500));
+        }
+        let text = world.ok(&["status"]);
+        assert!(text.contains("closed until a scan can tell"), "{text}");
+        here.says(A_SCAN);
+        if is_other {
+            let changed = TunnelStatus::Closed {
+                reason: ClosedReason::ProgramChanged,
+            };
+            let state = client.wait_for_state(|state| state.tunnels[0].status == changed);
+            assert_eq!(state.tunnels[0].program, Some("second".into()));
+            assert_eq!(state.tunnels[0].program_before, Some("first".into()));
+            assert_eq!(ask(tunnel.server_port), None);
+        } else {
+            client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Open);
+            wait_until_answers(&world, tunnel.server_port, "first");
+        }
+    }
+}
+
+/// The user has agreed to whatever has the port, so nobody has to see it.
+#[test]
+fn a_port_without_an_agreed_name_comes_back_without_a_scan() {
+    let (world, here, mut client) = with_local_tool();
+    let port = server_port();
+    let tunnel = open(&mut client, port, OpenTo::Anyone);
+    here.says(NO_SCAN);
+    signal(world.home.masters()[0], "-KILL");
+    client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Reconnecting);
+    client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Open);
+    let _first = Program::start(&world, "first", port);
+    wait_until_answers(&world, tunnel.server_port, "first");
 }

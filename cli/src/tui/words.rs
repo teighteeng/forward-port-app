@@ -924,6 +924,11 @@ pub fn tunnel_notice(state: &State, tunnel: &Tunnel) -> Option<String> {
             }
         }
         TunnelStatus::NotRunning => opens_to_anyone("Starting it", tunnel, &host),
+        TunnelStatus::Reconnecting if tunnel.waits_for_a_scan() => Some(format!(
+            "This machine's ports cannot be scanned, so Forward Port cannot tell which program \
+             has port {}. The port is closed until it can.",
+            tunnel.local_port
+        )),
         TunnelStatus::Opening | TunnelStatus::Reconnecting => None,
     };
     // Whatever the tunnel does, an open port is never left out.

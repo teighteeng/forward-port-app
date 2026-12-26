@@ -786,6 +786,46 @@ fn a_key_that_connects_says_that_a_port_opens_to_anyone() {
     }
 }
 
+/// The Mac app says it in the same words.
+#[test]
+fn a_port_that_waits_for_a_scan_says_so() {
+    let sentence = "This machine's ports cannot be scanned, so Forward Port cannot tell which \
+                    program has port 4000. The port is closed until it can.";
+    let mut state = fixture("state-main");
+    state.tunnels.retain(|tunnel| tunnel.host_id.0 == "h1");
+    state.tunnels.truncate(1);
+    state.local_scan = Scan::Failed {
+        ssh_text: ForeignText::default(),
+    };
+    let tunnel = &mut state.tunnels[0];
+    tunnel.local_port = 4000;
+    tunnel.direction = Direction::Expose {
+        asked_for: OpenTo::Anyone,
+        who_can_connect: WhoCanConnect::Nobody,
+    };
+    tunnel.status = TunnelStatus::Reconnecting;
+    tunnel.update_needs_look();
+    let mut waits = state.clone();
+    waits.tunnels[0].needs_look = true;
+    for size in [(80, 24), (60, 24), (40, 24)] {
+        for keys in ["enter backtab", "t"] {
+            for (state, says) in [(&state, false), (&waits, true)] {
+                let mut screen = Screen::new(state.clone());
+                screen.size = size;
+                screen.keys(keys);
+                let from = match (size.0, keys) {
+                    (80, "enter backtab") => 28,
+                    _ => 0,
+                };
+                let text = screen.words_from(from);
+                assert_eq!(text.contains(sentence), says, "{size:?}, {keys}: {text}");
+                let is_listed = screen.text().contains("Needs a look");
+                assert!(keys != "t" || is_listed == says, "{}", screen.text());
+            }
+        }
+    }
+}
+
 // All tunnels
 
 #[test]
