@@ -199,6 +199,7 @@ impl PortForm {
                 local_port: program,
                 server_port: port,
                 open_to: OpenTo::ServerOnly,
+                program: None,
             },
             Goal::Change(tunnel) => {
                 if let Some(other) = tunnel.other_with(port, state) {

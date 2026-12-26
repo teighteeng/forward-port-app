@@ -35,6 +35,8 @@ struct Case {
     no_keys: &'static [&'static str],
     /// What the design has, and what is there now. Of the same width.
     differences: &'static [(&'static str, &'static str)],
+    /// The rows that a longer text changes, from the first one, without the list of hosts.
+    rows: (usize, &'static [&'static str]),
 }
 
 const fn case(title: &'static str, fixture: &'static str, keys: &'static str) -> Case {
@@ -45,6 +47,7 @@ const fn case(title: &'static str, fixture: &'static str, keys: &'static str) ->
         more_keys: &[],
         no_keys: &[],
         differences: &[],
+        rows: (0, &[]),
     }
 }
 
@@ -257,11 +260,24 @@ const CASES: &[Case] = &[
             "enter 2 down*2",
         )
     },
-    case(
-        "80x24, warning before opening to anyone",
-        "state-main",
-        "enter 2 down e",
-    ),
+    Case {
+        // It names the program, which the design does not.
+        rows: (
+            10,
+            &[
+                "││ able to connect to python3 on port 4000 on     ││",
+                "││ this machine.                                  ││",
+                "││                                                ││",
+                "││ enter cancel  s server only  y open to anyone  ││",
+                "│└────────────────────────────────────────────────┘│",
+            ],
+        ),
+        ..case(
+            "80x24, warning before opening to anyone",
+            "state-main",
+            "enter 2 down e",
+        )
+    },
     case(
         "80x24, choosing the server port",
         "state-main",
@@ -277,21 +293,61 @@ const CASES: &[Case] = &[
         ..case("80x24, settings", "state-main", "enter down*9 ,")
     },
     case("80x24, stop all and quit", "state-main", "t Q"),
-    case(
-        "No scan tool: exposing always asks first",
-        "state-no-scan-tool",
-        "down*2 enter 2 down enter reply-cannot-tell-no-scan",
-    ),
-    case(
-        "Asked for server only, the server would open it to anyone",
-        "state-main",
-        "enter 2 down enter reply-would-open-to-anyone",
-    ),
-    case(
-        "The scan cannot tell who could connect",
-        "state-main",
-        "enter 2 down enter reply-cannot-tell",
-    ),
+    Case {
+        // It names the program, which the design does not.
+        rows: (
+            11,
+            &[
+                "││ there. It may be open to anyone. It leads to   ││",
+                "││ python3 on port 4000 on this machine. Nothing  ││",
+                "││ is open yet.                                   ││",
+                "││                                                ││",
+                "││ enter cancel  y open anyway                    ││",
+                "│└────────────────────────────────────────────────┘│",
+            ],
+        ),
+        ..case(
+            "No scan tool: exposing always asks first",
+            "state-no-scan-tool",
+            "down*2 enter 2 down enter reply-cannot-tell-no-scan",
+        )
+    },
+    Case {
+        // It names the program, which the design does not.
+        rows: (
+            10,
+            &[
+                "││ It leads to python3 on port 4000 on this       ││",
+                "││ machine. Nothing is open yet.                  ││",
+                "││                                                ││",
+                "││ enter cancel  y open to anyone                 ││",
+                "│└────────────────────────────────────────────────┘│",
+            ],
+        ),
+        ..case(
+            "Asked for server only, the server would open it to anyone",
+            "state-main",
+            "enter 2 down enter reply-would-open-to-anyone",
+        )
+    },
+    Case {
+        // It names the program, which the design does not.
+        rows: (
+            11,
+            &[
+                "││ anyone. It leads to python3 on port 4000 on    ││",
+                "││ this machine. Nothing is open yet.             ││",
+                "││                                                ││",
+                "││ enter cancel  y open anyway                    ││",
+                "│└────────────────────────────────────────────────┘│",
+            ],
+        ),
+        ..case(
+            "The scan cannot tell who could connect",
+            "state-main",
+            "enter 2 down enter reply-cannot-tell",
+        )
+    },
     case("All tunnels, problems first", "state-problems", "t"),
     case(
         "All tunnels, problems first, NO_COLOR",
@@ -395,6 +451,12 @@ fn run_case(case: &Case, expected: &[String]) -> Vec<String> {
         let mut line = expected.clone();
         for (from, to) in case.differences {
             line = replace(&line, from, to);
+        }
+        let row = y
+            .checked_sub(case.rows.0)
+            .and_then(|row| case.rows.1.get(row));
+        if let Some(row) = row {
+            line = line.chars().take(28).chain(row.chars()).collect();
         }
         let own = &actual[y];
         if line != *own {

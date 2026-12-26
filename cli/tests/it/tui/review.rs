@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use app::proto::action::OpenTo;
+use app::proto::action::{OpenTo, ShownProgram};
 use app::proto::prompt::Question;
 use app::proto::reply::Error;
 use app::proto::state::{
@@ -491,6 +491,16 @@ impl Lists {
         dialog.chain(marked).collect::<Vec<_>>().join("\n")
     }
 
+    /// The program that the daemon will compare is the one in the question.
+    fn names(&self, program: Option<&ShownProgram>) {
+        let dialog = self.shown.dialog.as_ref();
+        if let Some(name) = program.and_then(|program| program.name.as_ref())
+            && dialog.is_some_and(|dialog| dialog.above == 0)
+        {
+            assert!(self.picked().contains(name.as_str()), "{}", self.tail());
+        }
+    }
+
     /// The new rule: what an action is about was there when the key came.
     fn check(&mut self, code: KeyCode, action: &Action) {
         let picked = self.picked();
@@ -534,7 +544,8 @@ impl Lists {
                 }
                 "change a port"
             }
-            Action::AllowAnyone { tunnel_id } => {
+            Action::AllowAnyone { tunnel_id, program } => {
+                self.names(program.as_ref());
                 let shown = tunnel(tunnel_id);
                 has(&shown.server_port.to_string());
                 // Above the edge it was read before, see `to_anyone` below.
@@ -550,7 +561,9 @@ impl Lists {
                 local_port,
                 server_port,
                 open_to,
+                program,
             } => {
+                self.names(program.as_ref());
                 host(host_id);
                 has(&server_port.to_string());
                 if *open_to == OpenTo::Anyone {
@@ -606,7 +619,8 @@ impl Lists {
             let since = self.asked.as_ref().and_then(|(_, since)| *since);
             let since = since.unwrap_or_else(|| panic!("not all of it was read\n{}", tail()));
             assert!(self.s.now - since >= Duration::from_secs(1), "{}", tail());
-            if let Action::AllowAnyone { tunnel_id } | Action::ChangePort { tunnel_id, .. } = action
+            if let Action::AllowAnyone { tunnel_id, .. } | Action::ChangePort { tunnel_id, .. } =
+                action
             {
                 let live = self.s.app.state.as_ref().unwrap();
                 let live = live.tunnels.iter().find(|tunnel| tunnel.id == *tunnel_id);

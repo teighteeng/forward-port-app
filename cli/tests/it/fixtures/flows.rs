@@ -1,6 +1,6 @@
 //! Conversations: messages in the order they are sent.
 
-use app::proto::action::{Action, OpenTo};
+use app::proto::action::{Action, OpenTo, ShownProgram};
 use app::proto::askpass::{AskpassReply, AskpassRequest};
 use app::proto::reply::Error;
 use app::proto::state::*;
@@ -195,11 +195,12 @@ pub fn all() -> Vec<Fixture> {
 
 fn expose_asks_first() -> Fixture {
     let mut talk = Talk::default();
-    let expose_to = |open_to| Action::Expose {
+    let expose_to = |open_to, program| Action::Expose {
         host_id: ATLAS.into(),
         local_port: 4000,
         server_port: 4000,
         open_to,
+        program,
     };
     let python = |id, who| expose(id, ATLAS, 4000, 4000, "python3", who);
     let show = |talk: &mut Talk, tunnels| {
@@ -209,7 +210,7 @@ fn expose_asks_first() -> Fixture {
     };
 
     talk.join(Tui, "c1", &small_connected());
-    talk.client(Tui, action("a1", expose_to(OpenTo::ServerOnly)));
+    talk.client(Tui, action("a1", expose_to(OpenTo::ServerOnly, None)));
     let checking = shut(python("t1", WhoCanConnect::Nobody), TunnelStatus::Checking);
     show(&mut talk, vec![checking]);
     show(&mut talk, vec![]);
@@ -224,8 +225,11 @@ fn expose_asks_first() -> Fixture {
             "",
         ),
     );
-    // The user agrees.
-    talk.client(Tui, action("a2", expose_to(OpenTo::Anyone)));
+    // The user agrees, for the program in the question.
+    let program = Some(ShownProgram {
+        name: Some("python3".into()),
+    });
+    talk.client(Tui, action("a2", expose_to(OpenTo::Anyone, program)));
     let open = python("t2", WhoCanConnect::Anyone);
     show(&mut talk, vec![shut(open.clone(), TunnelStatus::Checking)]);
     show(&mut talk, vec![open]);

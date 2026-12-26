@@ -47,6 +47,12 @@ pub enum Action {
         local_port: u16,
         server_port: u16,
         open_to: OpenTo,
+        /// Only with `anyone`: the program that the user saw on the local port when they agreed.
+        /// When another one has it by now, nothing opens and the reply is `closed` with
+        /// `program_changed`. Missing when the client shows none, or when nothing listens: then
+        /// it is the one that is there when the port opens.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        program: Option<ShownProgram>,
     },
     /// Start a saved tunnel, or try a refused or stopped one again.
     Start {
@@ -60,6 +66,9 @@ pub enum Action {
     /// "Open to Anyone" and "Open Anyway" on a `closed` tunnel. Remembered with a saved one.
     AllowAnyone {
         tunnel_id: TunnelId,
+        /// As in `expose`. Missing means the one that the state shows at that moment.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        program: Option<ShownProgram>,
     },
     /// Try again on another port: the local one of a forward, the server's of an expose. For a
     /// tunnel that is refused, stopped or not running.
@@ -119,6 +128,14 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ssh_auth_sock: Option<String>,
     },
+}
+
+/// A program as a client shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownProgram {
+    /// Missing when a program is there and its name is not visible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<super::Label>,
 }
 
 /// Who the user wants to let in. What the server did is [`super::state::WhoCanConnect`].

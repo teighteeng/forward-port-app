@@ -6,6 +6,8 @@ mod ask;
 mod day;
 mod design;
 mod keys;
+#[cfg(target_os = "linux")]
+mod live;
 mod login;
 mod odd_data;
 mod pty;

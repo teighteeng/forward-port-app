@@ -1,6 +1,6 @@
 //! Single messages that are not a state.
 
-use app::proto::action::{Action, CheckCause, OpenTo};
+use app::proto::action::{Action, CheckCause, OpenTo, ShownProgram};
 use app::proto::prompt::Question;
 use app::proto::reply::{Error, Field, Outcome, ValueProblem};
 use app::proto::state::{CannotTell, ClosedReason, ConnectFailure, PortUser, Refusal};
@@ -266,6 +266,25 @@ fn list_actions() -> Body {
             local_port: 4000,
             server_port: 4000,
             open_to: OpenTo::ServerOnly,
+            program: None,
+        },
+        // "Open to Anyone", for the program that the client showed then.
+        Action::Expose {
+            host_id: host_id(),
+            local_port: 4000,
+            server_port: 4000,
+            open_to: OpenTo::Anyone,
+            program: Some(ShownProgram {
+                name: Some("python3".into()),
+            }),
+        },
+        // It showed a program without a name.
+        Action::Expose {
+            host_id: host_id(),
+            local_port: 4000,
+            server_port: 4000,
+            open_to: OpenTo::Anyone,
+            program: Some(ShownProgram { name: None }),
         },
         Action::Start {
             tunnel_id: tunnel_id("t5"),
@@ -275,6 +294,13 @@ fn list_actions() -> Body {
         },
         Action::AllowAnyone {
             tunnel_id: tunnel_id("t3"),
+            program: None,
+        },
+        Action::AllowAnyone {
+            tunnel_id: tunnel_id("t3"),
+            program: Some(ShownProgram {
+                name: Some("node".into()),
+            }),
         },
         Action::ChangePort {
             tunnel_id: tunnel_id("t3"),

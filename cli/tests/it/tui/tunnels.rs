@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use app::proto::action::OpenTo;
+use app::proto::action::{OpenTo, ShownProgram};
 use app::proto::reply::{Error, Field, ValueProblem};
 use app::proto::state::{
     CannotTell, ClosedReason, Connection, Direction, FileProblem, Refusal, Scan, TunnelStatus,
@@ -37,7 +37,16 @@ fn expose(local_port: u16, server_port: u16, open_to: OpenTo) -> Action {
         local_port,
         server_port,
         open_to,
+        program: match open_to {
+            OpenTo::Anyone => shown(Some("python3")),
+            OpenTo::ServerOnly => None,
+        },
     }
+}
+
+fn shown(name: Option<&str>) -> Option<ShownProgram> {
+    let name = name.map(Label::from);
+    Some(ShownProgram { name })
 }
 
 fn would_open() -> Outcome {
@@ -156,8 +165,12 @@ fn a_rescan_is_of_the_list_that_shows() {
 /// The one rule for every question of this kind, see `seen.rs`.
 #[test]
 fn only_y_opens_a_port_to_anyone_and_only_after_reading() {
+    let tunnel = fixture("state-program-changed").tunnels[0].clone();
     let to_anyone = Action::AllowAnyone {
-        tunnel_id: fixture("state-program-changed").tunnels[0].id.clone(),
+        tunnel_id: tunnel.id,
+        program: Some(ShownProgram {
+            name: tunnel.program,
+        }),
     };
     let cases = [
         (
@@ -274,6 +287,133 @@ fn a_yes_is_never_for_another_program() {
         "it would ask about the old one"
     );
     assert!(screen.words_from(0).contains(same));
+}
+
+/// The daemon compares it at the moment of opening: a scan can be an hour old by then.
+#[test]
+fn a_yes_names_the_program_that_the_question_showed() {
+    let set = |state: &mut State, is_there, name: Option<&str>| {
+        let Scan::Done { ports, .. } = &mut state.local_scan else {
+            panic!("no scan");
+        };
+        ports.retain(|row| row.port != 4000 || is_there);
+        for row in ports.iter_mut().filter(|row| row.port == 4000) {
+            row.program = name.map(Label::from);
+        }
+    };
+    let new = "state-main";
+    let closed = "state-program-changed";
+    // Which question, what is there now, and what the daemon gets.
+    let cases = [
+        (new, true, Some("ruby"), shown(Some("ruby"))),
+        (new, true, None, shown(None)),
+        (closed, true, None, shown(None)),
+        // The first one that comes is meant, and the question says so.
+        (closed, false, None, None),
+    ];
+    for (fixture_name, is_there, name, wanted) in cases {
+        let mut state = fixture(fixture_name);
+        let keys = match fixture_name == new {
+            true => "enter 2 down e",
+            false => {
+                state.tunnels[0].local_port = 4000;
+                state.tunnels[0].program = None;
+                state.tunnels[0].program_before = None;
+                "t e"
+            }
+        };
+        set(&mut state, is_there, name);
+        let mut screen = Screen::new(state);
+        screen.keys(keys).take_effects();
+        read(&mut screen);
+        let words = screen.dialog_words();
+        match name {
+            Some(name) => assert!(words.contains(name), "{words}"),
+            None if is_there => assert!(words.contains("cannot see which program"), "{words}"),
+            None => assert!(words.contains("the first program that comes"), "{words}"),
+        }
+        screen.keys("y");
+        let (Action::Expose { program, .. } | Action::AllowAnyone { program, .. }) =
+            action(&mut screen)
+        else {
+            panic!("another action");
+        };
+        assert_eq!(program, wanted, "{fixture_name}, {name:?}");
+    }
+}
+
+/// The daemon found another program, so nothing is open. No new question by itself: the list
+/// may still name the one from before.
+#[test]
+fn a_yes_that_came_too_late_says_so() {
+    let mut screen = after("state-main", "enter 2 down e");
+    read(&mut screen).keys("y");
+    let yes = action(&mut screen);
+    let error = Error::Closed {
+        reason: ClosedReason::ProgramChanged,
+        tunnel_id: None,
+    };
+    screen.answer(yes, failed(error));
+    assert!(screen.app.dialog.is_none());
+    let words = screen.words_from(0);
+    let same = "The program on port 4000 of this machine is not the same any more. Nothing was";
+    assert!(words.contains(same), "{words}");
+    assert!(!words.contains("question was closed"), "{words}");
+}
+
+#[test]
+fn a_host_that_is_in_the_ssh_config_too_says_which_one_is_used() {
+    let sentence = "Your SSH config also has a host spruce-api. This one is used here.";
+    let mut screen = after("state-host-added-same-name", "/ spruce! enter*2");
+    let mut words = screen.words_from(28);
+    screen.change(|state| {
+        let host = state.hosts.last_mut().unwrap();
+        host.connection = Connection::Connected { response_ms: 24 };
+    });
+    words += &screen.words_from(28);
+    assert_eq!(words.matches(sentence).count(), 2, "{words}");
+    let mut other = after("state-host-added", "/ spruce! enter*2");
+    assert!(!other.words_from(28).contains("Your SSH config"));
+}
+
+/// Enter does not ask again, so its key says it, and a sentence too.
+#[test]
+fn enter_says_when_it_opens_a_port_to_anyone_again() {
+    let refused = TunnelStatus::Refused {
+        reason: Refusal::Other,
+        ssh_text: ForeignText::default(),
+    };
+    let cases = [
+        (TunnelStatus::NotRunning, "enter start"),
+        (TunnelStatus::Stopped, "enter start"),
+        (refused, "enter retry"),
+    ];
+    for (status, key) in cases {
+        for (asked_for, is_said) in [(OpenTo::Anyone, true), (OpenTo::ServerOnly, false)] {
+            let mut state = fixture("state-program-changed");
+            state.tunnels.truncate(1);
+            let tunnel = &mut state.tunnels[0];
+            tunnel.host_id = "h1".into();
+            tunnel.status = status.clone();
+            tunnel.direction = Direction::Expose {
+                asked_for,
+                who_can_connect: WhoCanConnect::Nobody,
+            };
+            let mut screen = Screen::new(state);
+            for keys in ["t", "esc enter backtab"] {
+                screen.keys(keys);
+                // One that does not run is only in the list of all.
+                if status == TunnelStatus::NotRunning && keys != "t" {
+                    continue;
+                }
+                let words = screen.words_from(0);
+                assert!(words.contains(key), "{words}");
+                let has = |text: &str| words.contains(text) == is_said;
+                assert!(has(&format!("{key}, open to anyone")), "{words}");
+                assert!(has("to anyone."), "{status:?} {words}");
+            }
+        }
+    }
 }
 
 #[test]

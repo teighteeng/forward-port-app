@@ -21,6 +21,7 @@ pub fn host(id: &str, name: &str, user: &str, address: &str) -> Host {
         id: id.into(),
         name: name.into(),
         source: HostSource::SshConfig,
+        also_in_ssh_config: false,
         hidden: false,
         target: Some(Target {
             user: user.into(),

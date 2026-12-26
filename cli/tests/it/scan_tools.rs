@@ -15,8 +15,8 @@ use app::proto::state::*;
 
 use crate::client::{Raw, is_done};
 use crate::exposes::{
-    Program, WOULD_OPEN, assert_nothing_left, cannot_tell, client, connect, expose, failure, get,
-    is_port_of_probe_taken, look, named, open, patient_program, server_port, stop, who, world,
+    Program, WOULD_OPEN, allow, assert_nothing_left, cannot_tell, client, connect, expose, failure,
+    get, is_port_of_probe_taken, look, named, open, patient_program, server_port, stop, who, world,
 };
 use crate::rig::{HOST, write_private};
 use crate::tunnels::{World, ask, host, is_running, program};
@@ -324,7 +324,7 @@ fn a_mac_that_exposes_a_port() {
 
     // The user agrees. The missing name tells the client that a change would not be noticed.
     let tunnel_id = tunnel.id.clone();
-    assert!(is_done(&client.act("a", Action::AllowAnyone { tunnel_id })));
+    assert!(is_done(&client.act("a", allow(tunnel_id))));
     let unseen = look(&mut client, &tunnel.id);
     assert_eq!(unseen.status, TunnelStatus::Open);
     assert_eq!(unseen.answering, Answering::Yes);

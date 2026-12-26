@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 
 use crate::client::{Raw, is_done, signal, wait_until};
 use crate::exposes::{
-    PATIENCE, PUBLIC, Program, Tool, assert_nothing_left, client, expose, get, look, named, open,
-    open_ports, patient_program, server_port, stop, who, world, world_with_tool,
+    PATIENCE, PUBLIC, Program, Tool, allow, assert_nothing_left, client, expose, get, look, named,
+    open, open_ports, patient_program, server_port, stop, who, world, world_with_tool,
 };
 use crate::logins;
 use crate::rig::{HOST, Relay, Rig, StateDir, free_port, write_private};
@@ -468,7 +468,7 @@ fn another_program_after_a_crash_closes_a_public_port() {
 
     // The same when its connection is gone too.
     let tunnel_id = tunnel.id.clone();
-    assert!(is_done(&client.act("a", Action::AllowAnyone { tunnel_id })));
+    assert!(is_done(&client.act("a", allow(tunnel_id))));
     let master = world.master();
     world.home.kill_daemon_and_parent();
     signal(master, "-KILL");

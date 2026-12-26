@@ -127,6 +127,8 @@ pub(super) fn build(
     let focused = app.pane != Pane::Hosts;
     let only_message = is_only_message(state, host);
     let star = if focused && only_message { "* " } else { "" };
+    let mut texts = words::reconnecting(state);
+    texts.extend(words::same_name(host));
     let mut pane = DetailPane {
         x,
         width,
@@ -135,7 +137,7 @@ pub(super) fn build(
         title: format!("{star}{}", host.name.as_str()),
         login: words::login(host),
         status: words::host_long(host, client),
-        banner: banner(&words::reconnecting(state), width.saturating_sub(6), 4),
+        banner: banner(&texts, width.saturating_sub(6), 4),
         body: DetailBody::Message(Block::new(&Message::default(), width, 0)),
     };
     // The frame and the login. A banner has its own line above it.

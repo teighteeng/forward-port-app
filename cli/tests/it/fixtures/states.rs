@@ -506,6 +506,18 @@ fn one_host() -> Vec<Fixture> {
                 state
             },
         ),
+        not_drawn(
+            "state-host-added-same-name",
+            "a host added by hand, and the SSH config has another one with its name",
+            {
+                let mut state = demo();
+                let mut spruce = host("h12", "spruce-api", "deploy", "203.0.113.24");
+                spruce.source = HostSource::Added;
+                spruce.also_in_ssh_config = true;
+                state.hosts.push(spruce);
+                state
+            },
+        ),
     ]
 }
 

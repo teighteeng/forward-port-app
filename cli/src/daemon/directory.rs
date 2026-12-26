@@ -182,11 +182,11 @@ impl Daemon {
         let added: BTreeSet<_> = (directory.file.added.iter())
             .map(|h| h.name.clone())
             .collect();
-        let configured = config
-            .names
-            .into_iter()
-            .filter(|name| !added.contains(name));
-        let configured: Vec<_> = configured.collect();
+        let (twice, configured): (BTreeSet<_>, Vec<_>) = {
+            let names = config.names.into_iter();
+            let (twice, configured): (Vec<_>, _) = names.partition(|name| added.contains(name));
+            (twice.into_iter().collect(), configured)
+        };
         directory.listed = (configured.iter().chain(&added))
             .map(|name| HostId(name.clone()))
             .collect();
@@ -204,6 +204,7 @@ impl Daemon {
             let id = HostId(name.clone());
             let mut host = old.remove(&id).unwrap_or_else(|| new_host(name));
             (host.source, host.hidden) = (source, hidden.contains(name));
+            host.also_in_ssh_config = twice.contains(name);
             host
         };
         let mut hosts: Vec<_> = (configured.iter())
@@ -624,6 +625,7 @@ fn new_host(name: &str) -> Host {
         id: HostId(name.to_string()),
         name: Label::new(name),
         source: HostSource::SshConfig,
+        also_in_ssh_config: false,
         hidden: false,
         target: None,
         reach: Reach::NotChecked,

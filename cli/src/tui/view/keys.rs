@@ -406,7 +406,7 @@ fn selected_tunnel<'a>(app: &App, state: &'a State) -> Option<&'a Tunnel> {
 fn tunnels(app: &App, state: &State, set: &mut KeySet) {
     set.hints.push(move_keys());
     if let Some(tunnel) = selected_tunnel(app, state) {
-        tunnel_keys(app, tunnel, set);
+        tunnel_keys(app, state, tunnel, set);
     }
 }
 
@@ -435,7 +435,7 @@ fn all(app: &App, state: &State, stop_all: &Hint, set: &mut KeySet) {
 }
 
 /// What can be done with this tunnel, in a list of tunnels or at the port it leads to.
-fn tunnel_keys(app: &App, tunnel: &Tunnel, set: &mut KeySet) {
+fn tunnel_keys(app: &App, state: &State, tunnel: &Tunnel, set: &mut KeySet) {
     let KeySet { hints, more, .. } = set;
     let subject = || Box::new(Subject::of(tunnel));
     let start = Command::Send(Action::Start {
@@ -474,7 +474,7 @@ fn tunnel_keys(app: &App, tunnel: &Tunnel, set: &mut KeySet) {
         TunnelStatus::Opening | TunnelStatus::Checking => return hints.push(stop(tunnel)),
         TunnelStatus::Open | TunnelStatus::Reconnecting => hints.extend([stop(tunnel), save]),
         TunnelStatus::Closed { .. } => {
-            let question = Box::new(Anyone::closed(tunnel));
+            let question = Box::new(Anyone::closed(state, tunnel));
             let ask = Command::AskToOpen(question);
             hints.push(hint("e", "open to anyone", ask));
             hints.extend([stop(tunnel), save]);
@@ -646,7 +646,7 @@ fn ports(app: &App, state: &State, host: &Host, set: &mut KeySet) {
         let number = port.port;
         let pick = Command::PickPort(id(), app.tab, port_id.clone());
         match (tunnels.first(), app.tab) {
-            (Some(tunnel), _) => tunnel_keys(app, tunnel, set),
+            (Some(tunnel), _) => tunnel_keys(app, state, tunnel, set),
             (None, _) if port.not_reached => {}
             (None, Tab::Server) => {
                 let forward = Command::Send(Action::Forward {
@@ -663,6 +663,7 @@ fn ports(app: &App, state: &State, host: &Host, set: &mut KeySet) {
                     local_port: number,
                     server_port: number,
                     open_to: OpenTo::ServerOnly,
+                    program: None,
                 });
                 hints.push(hint("enter", "expose, server only", expose));
                 let question = Anyone::new(state, id(), (number, number), None);

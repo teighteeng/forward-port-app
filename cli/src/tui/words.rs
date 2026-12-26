@@ -341,6 +341,13 @@ pub fn no_host_matches(filter: &str) -> Message {
     )
 }
 
+/// About the host itself, whatever it does.
+pub fn same_name(host: &Host) -> Option<String> {
+    let name = label(&host.name);
+    host.also_in_ssh_config
+        .then(|| format!("Your SSH config also has a host {name}. This one is used here."))
+}
+
 /// One sentence for all hosts that dropped for the same reason.
 pub fn reconnecting(state: &State) -> Vec<String> {
     let causes = [
@@ -1107,7 +1114,23 @@ pub fn failure(
             _ => "The tunnel could not open.".into(),
         },
         Error::Closed { tunnel_id, reason } => match (tunnel_id, action) {
+            // The daemon found it before it opened anything, so the tunnel does not say it.
+            (Some(id), Action::AllowAnyone { .. }) => {
+                let tunnel = state.tunnels.iter().find(|tunnel| tunnel.id == *id)?;
+                let reason = reason.clone();
+                if reason != ClosedReason::ProgramChanged
+                    || tunnel.status == (TunnelStatus::Closed { reason })
+                {
+                    return None;
+                }
+                tunnels::not_for_another(tunnel.local_port)
+            }
             (Some(_), _) => return None,
+            (None, Action::Expose { local_port, .. })
+                if *reason == ClosedReason::ProgramChanged =>
+            {
+                tunnels::not_for_another(*local_port)
+            }
             (
                 None,
                 Action::Expose {
@@ -1125,7 +1148,7 @@ pub fn failure(
                 | Action::Expose { host_id, .. } => host_name(state, host_id),
                 Action::Start { tunnel_id }
                 | Action::ChangePort { tunnel_id, .. }
-                | Action::AllowAnyone { tunnel_id } => {
+                | Action::AllowAnyone { tunnel_id, .. } => {
                     let mut tunnels = state.tunnels.iter();
                     let tunnel = tunnels.find(|tunnel| tunnel.id == *tunnel_id);
                     tunnel.map_or_else(

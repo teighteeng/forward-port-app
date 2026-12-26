@@ -7,7 +7,7 @@ use crate::proto::state::{
 };
 use crate::proto::{HostId, Label, State};
 use crate::tui::lists::{self, Section};
-use crate::tui::subject::{Anyone, Behind, Subject, Target};
+use crate::tui::subject::{Anyone, Subject};
 use crate::tui::text::cut_middle;
 
 // The ports of this machine
@@ -134,6 +134,14 @@ fn name(is_forward: bool, local_port: u16, program: Option<&Label>) -> String {
 pub const GONE: &str = "That tunnel is no longer in the list, so the question was closed.";
 pub const CHANGED: &str = "That tunnel has changed, so the question was closed. Look at it again.";
 
+/// The daemon has noticed it, after the yes.
+pub fn not_for_another(local_port: u16) -> String {
+    format!(
+        "The program on port {local_port} of this machine is not the same any more. Nothing was \
+         opened."
+    )
+}
+
 pub fn other_program(local_port: u16) -> String {
     format!(
         "The program on port {local_port} of this machine is not the same any more, so the \
@@ -253,13 +261,18 @@ pub fn anyone(state: &State, question: &Anyone) -> String {
     let host = host_name(state, question.host_id());
     let (local, server) = (question.local_port(), question.server_port());
     let mut text = match &question.reason {
-        Some(reason) => format!("{} Nothing is open yet.", checked(reason, &host, server)),
+        Some(reason) => {
+            let program = question.program().map(|program| {
+                let program = label(program);
+                format!(" It leads to {program} on port {local} on this machine.")
+            });
+            let program = program.unwrap_or_default();
+            let checked = checked(reason, &host, server);
+            format!("{checked}{program} Nothing is open yet.")
+        }
         None => {
-            // The port is in the row behind the dialog, and a tunnel can be on another screen.
-            let what = match (&question.target, question.program()) {
-                (Target::New { .. }, _) | (_, None) => String::new(),
-                (_, Some(program)) => format!("{} on ", label(program)),
-            };
+            let program = question.program();
+            let what = program.map_or_else(String::new, |it| format!("{} on ", label(it)));
             let through = match local == server {
                 true => String::new(),
                 false => format!(" through port {server} there"),
@@ -270,15 +283,8 @@ pub fn anyone(state: &State, question: &Anyone) -> String {
             )
         }
     };
-    let is_nothing = matches!(
-        &question.target,
-        Target::New {
-            program: Behind::Nothing,
-            ..
-        }
-    );
     if question.program().is_none() {
-        text += &match is_nothing {
+        text += &match question.nothing_listens() {
             true => format!(
                 " Nothing is listening on port {local} now, so the first program that comes there \
                  is meant."

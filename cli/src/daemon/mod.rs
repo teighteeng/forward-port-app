@@ -573,8 +573,14 @@ impl Daemon {
                 local_port,
                 server_port,
                 open_to,
-            } => return self.expose(host_id, local_port, server_port, open_to, asker),
-            Action::AllowAnyone { tunnel_id } => return self.allow_anyone(tunnel_id, asker),
+                program,
+            } => {
+                let ports = (local_port, server_port);
+                return self.expose(host_id, ports, open_to, program, asker);
+            }
+            Action::AllowAnyone { tunnel_id, program } => {
+                return self.allow_anyone(tunnel_id, program, asker);
+            }
             Action::ChangePort { tunnel_id, port } => {
                 return self.change_port(tunnel_id, port, asker);
             }

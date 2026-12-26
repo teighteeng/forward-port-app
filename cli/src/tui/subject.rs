@@ -3,7 +3,7 @@
 
 use super::lists;
 use super::words::tunnels as words;
-use crate::proto::action::OpenTo;
+use crate::proto::action::{OpenTo, ShownProgram};
 use crate::proto::state::{
     CannotTell, ClosedReason, Connection, Direction, Scan, Tunnel, TunnelStatus,
 };
@@ -104,7 +104,7 @@ pub enum Target {
         program: Behind,
     },
     /// For one that is kept closed.
-    Closed(Subject),
+    Closed(Subject, Behind),
     /// For one that may be open to anyone and gets another port.
     OtherPort(Subject, u16),
 }
@@ -118,6 +118,29 @@ pub enum Behind {
 }
 
 impl Behind {
+    /// What a yes to this means, for the daemon. For `Nothing` it is the first one that comes.
+    fn shown(&self) -> Option<ShownProgram> {
+        match self {
+            Self::Nothing => None,
+            Self::Program(name) => Some(ShownProgram { name: name.clone() }),
+        }
+    }
+
+    /// The one that the list of tunnels shows, else the one that the scan shows.
+    fn closed(state: &State, tunnel: &Subject) -> Self {
+        match &tunnel.program {
+            Some(program) => Self::Program(Some(program.clone())),
+            None => Self::now(state, tunnel.local_port),
+        }
+    }
+
+    fn name(&self) -> Option<&Label> {
+        match self {
+            Self::Nothing => None,
+            Self::Program(name) => name.as_ref(),
+        }
+    }
+
     pub fn now(state: &State, local_port: u16) -> Self {
         let sees_all = matches!(
             state.local_scan,
@@ -152,9 +175,11 @@ impl Anyone {
         }
     }
 
-    pub fn closed(tunnel: &Tunnel) -> Self {
+    pub fn closed(state: &State, tunnel: &Tunnel) -> Self {
+        let tunnel = Subject::of(tunnel);
+        let program = Behind::closed(state, &tunnel);
         Self {
-            target: Target::Closed(Subject::of(tunnel)),
+            target: Target::Closed(tunnel, program),
             reason: None,
         }
     }
@@ -169,21 +194,21 @@ impl Anyone {
     pub fn host_id(&self) -> &HostId {
         match &self.target {
             Target::New { host_id, .. } => host_id,
-            Target::Closed(tunnel) | Target::OtherPort(tunnel, _) => &tunnel.host_id,
+            Target::Closed(tunnel, _) | Target::OtherPort(tunnel, _) => &tunnel.host_id,
         }
     }
 
     pub fn local_port(&self) -> u16 {
         match &self.target {
             Target::New { local_port, .. } => *local_port,
-            Target::Closed(tunnel) | Target::OtherPort(tunnel, _) => tunnel.local_port,
+            Target::Closed(tunnel, _) | Target::OtherPort(tunnel, _) => tunnel.local_port,
         }
     }
 
     pub fn server_port(&self) -> u16 {
         match &self.target {
             Target::New { server_port, .. } => *server_port,
-            Target::Closed(tunnel) => tunnel.server_port,
+            Target::Closed(tunnel, _) => tunnel.server_port,
             Target::OtherPort(_, port) => *port,
         }
     }
@@ -191,11 +216,15 @@ impl Anyone {
     /// The name of the program that people would reach.
     pub fn program(&self) -> Option<&Label> {
         match &self.target {
-            Target::New { program, .. } => match program {
-                Behind::Nothing => None,
-                Behind::Program(name) => name.as_ref(),
-            },
-            Target::Closed(tunnel) | Target::OtherPort(tunnel, _) => tunnel.program.as_ref(),
+            Target::New { program, .. } | Target::Closed(_, program) => program.name(),
+            Target::OtherPort(tunnel, _) => tunnel.program.as_ref(),
+        }
+    }
+
+    pub fn nothing_listens(&self) -> bool {
+        match &self.target {
+            Target::New { program, .. } | Target::Closed(_, program) => *program == Behind::Nothing,
+            Target::OtherPort(..) => false,
         }
     }
 
@@ -208,8 +237,9 @@ impl Anyone {
     pub fn yes(&self) -> Action {
         match &self.target {
             Target::New { .. } => self.expose(OpenTo::Anyone),
-            Target::Closed(tunnel) => Action::AllowAnyone {
+            Target::Closed(tunnel, program) => Action::AllowAnyone {
                 tunnel_id: tunnel.id.clone(),
+                program: program.shown(),
             },
             Target::OtherPort(tunnel, port) => Action::ChangePort {
                 tunnel_id: tunnel.id.clone(),
@@ -230,6 +260,10 @@ impl Anyone {
             local_port: self.local_port(),
             server_port: self.server_port(),
             open_to,
+            program: match (&self.target, open_to) {
+                (Target::New { program, .. }, OpenTo::Anyone) => program.shown(),
+                _ => None,
+            },
         }
     }
 
@@ -237,7 +271,13 @@ impl Anyone {
     /// by then, and nobody has asked about that one.
     pub fn changed(&self, state: &State) -> Option<String> {
         let (host_id, local_port, program) = match &self.target {
-            Target::Closed(tunnel) | Target::OtherPort(tunnel, _) => return tunnel.changed(state),
+            Target::Closed(tunnel, program) => {
+                return tunnel.changed(state).or_else(|| {
+                    let is_other = Behind::closed(state, tunnel) != *program;
+                    is_other.then(|| words::other_program(tunnel.local_port))
+                });
+            }
+            Target::OtherPort(tunnel, _) => return tunnel.changed(state),
             Target::New {
                 host_id,
                 local_port,

@@ -815,14 +815,14 @@
 │  birch-web-2   reachable │├──────────────────────────────────────────────────┤
 │  cedar-build   reachable ││┌─ ! Open port 4000 to anyone? ──────────────────┐│
 │  edge-gate     reachable │││ Anyone who can reach atlas-staging will be     ││
-│  maple-db    not checked │││ able to connect to port 4000 on this machine.  ││
-│  maple-cache not checked │││                                                ││
-│  old-wiki    unreachable │││ ! That key came too early. Read the question,  ││
+│  maple-db    not checked │││ able to connect to python3 on port 4000 on     ││
+│  maple-cache not checked │││ this machine.                                  ││
+│  old-wiki    unreachable │││                                                ││
+│                          │││ ! That key came too early. Read the question,  ││
 │                          │││ then answer it.                                ││
 │                          │││                                                ││
 │                          │││ enter cancel  s server only  y open to anyone  ││
 │                          ││└────────────────────────────────────────────────┘│
-│                          ││                                                  │
 │                          ││                                                  │
 │                          ││                                                  │
 │                          │├─────────────────────────────────────── 1-4 of 4 ─┤

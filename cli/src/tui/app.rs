@@ -14,7 +14,7 @@ use super::subject::{Anyone, Subject};
 use super::view::View;
 use super::words::{self, Down, Notice, ask};
 use crate::proto::reply::Error;
-use crate::proto::state::{Connection, Host};
+use crate::proto::state::{ClosedReason, Connection, Host};
 use crate::proto::{
     Action, ActionId, Answer, ClientId, ForeignText, HostId, Outcome, Prompt, PromptId, Secret,
     State, TunnelId,
@@ -1584,6 +1584,10 @@ fn question_after<'a>(
                 tunnel_id: None,
             },
         ) => {
+            // The list may still show the one from before. The notice says what happened.
+            if *reason == ClosedReason::ProgramChanged {
+                return None;
+            }
             let ports = (*local_port, *server_port);
             let question = Anyone::new(state, host_id.clone(), ports, Some(reason.clone()));
             Some((host_id, Tab::ThisMachine, Dialog::Anyone(question)))

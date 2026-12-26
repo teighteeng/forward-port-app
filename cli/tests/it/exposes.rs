@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use app::proto::action::{Action, OpenTo};
+use app::proto::action::{Action, OpenTo, ShownProgram};
 use app::proto::reply::Error;
 use app::proto::state::*;
 use app::proto::{
@@ -80,6 +80,15 @@ pub fn expose(local_port: u16, server_port: u16, open_to: OpenTo) -> Action {
         local_port,
         server_port,
         open_to,
+        program: None,
+    }
+}
+
+/// As `fwd` sends it, without the program that the user saw.
+pub fn allow(tunnel_id: TunnelId) -> Action {
+    Action::AllowAnyone {
+        tunnel_id,
+        program: None,
     }
 }
 
@@ -444,7 +453,7 @@ fn a_port_that_is_public_after_all_is_closed_at_once() {
     let start = client.act("b", Action::Start { tunnel_id });
     assert_eq!(failure(start), Error::NotPossible);
     let tunnel_id = tunnel.id.clone();
-    let allowed = client.act("c", Action::AllowAnyone { tunnel_id });
+    let allowed = client.act("c", allow(tunnel_id));
     assert!(is_done(&allowed), "{allowed:?}");
     let state = client.state.clone().unwrap();
     let Direction::Expose { asked_for, .. } = state.tunnels[0].direction else {
@@ -455,7 +464,7 @@ fn a_port_that_is_public_after_all_is_closed_at_once() {
     assert_eq!(who(&state.tunnels[0]), WhoCanConnect::Anyone);
     // Only for a closed one.
     let tunnel_id = tunnel.id.clone();
-    let again = client.act("d", Action::AllowAnyone { tunnel_id });
+    let again = client.act("d", allow(tunnel_id));
     assert_eq!(failure(again), Error::NotPossible);
 
     // Asked again after a "no", the closed one makes room.
@@ -988,7 +997,7 @@ fn another_program_closes_a_port_that_is_open_to_anyone() {
 
     // The user agrees to this one.
     let tunnel_id = tunnel.id.clone();
-    assert!(is_done(&client.act("a", Action::AllowAnyone { tunnel_id })));
+    assert!(is_done(&client.act("a", allow(tunnel_id))));
     let open = client.state.as_ref().unwrap().tunnels[0].clone();
     assert_eq!((open.program, open.program_before), (named("second"), None));
     assert_eq!(ask(tunnel.server_port).as_deref(), Some("second"));
@@ -1000,21 +1009,21 @@ fn another_program_closes_a_port_that_is_open_to_anyone() {
     client.wait_for_state(|state| state.tunnels[0].status == changed);
     drop(third);
     let second = Program::start(&world, "second", port);
-    let allow = |client: &mut Raw, id| {
+    let again = |client: &mut Raw, id| {
         let tunnel_id = tunnel.id.clone();
-        client.act(id, Action::AllowAnyone { tunnel_id })
+        client.act(id, allow(tunnel_id))
     };
     let asked_again = Error::Closed {
         reason: ClosedReason::ProgramChanged,
         tunnel_id: Some(tunnel.id.clone()),
     };
-    assert_eq!(failure(allow(&mut client, "c")), asked_again);
+    assert_eq!(failure(again(&mut client, "c")), asked_again);
     let closed = client.state.as_ref().unwrap().tunnels[0].clone();
     assert_eq!(closed.status, changed);
     assert_eq!(closed.program, named("second"));
     assert_eq!(closed.program_before, named("third"));
     assert!(open_ports(&world).is_empty());
-    assert!(is_done(&allow(&mut client, "d")));
+    assert!(is_done(&again(&mut client, "d")));
 
     // While the connection is gone, nobody looks. So it is checked before the port opens again.
     signal(world.home.masters()[0], "-KILL");
@@ -1029,6 +1038,84 @@ fn another_program_closes_a_port_that_is_open_to_anyone() {
 }
 
 /// Nobody new can reach it, so it stays, and the change is shown.
+/// The yes was for the program that the user saw, and no scan has seen the other one yet.
+#[test]
+fn a_yes_with_a_program_opens_the_port_for_no_other_one() {
+    let world = world(PUBLIC);
+    let mut client = client(&world);
+    let settings = Action::ChangeSettings {
+        scan_every_seconds: Some(3600),
+        auto_reconnect: None,
+    };
+    assert!(is_done(&client.act("s", settings)));
+    let port = server_port();
+    let server = server_port();
+    let shown = |name: Option<&str>| {
+        let name = name.map(Label::new);
+        Some(ShownProgram { name })
+    };
+    let to_anyone = |program| Action::Expose {
+        host_id: HOST.into(),
+        local_port: port,
+        server_port: server,
+        open_to: OpenTo::Anyone,
+        program,
+    };
+    let changed = |tunnel_id| Error::Closed {
+        reason: ClosedReason::ProgramChanged,
+        tunnel_id,
+    };
+    let here = |state: &State| {
+        let Scan::Done { ports, .. } = &state.local_scan else {
+            return None;
+        };
+        ports.iter().find(|row| row.port == port)?.program.clone()
+    };
+
+    let alpha = Program::start(&world, "alpha", port);
+    assert!(is_done(&client.act("a", Action::Scan { host_id: None })));
+    drop(alpha);
+    let beta = Program::start(&world, "beta", port);
+    for (id, name) in [("b", Some("alpha")), ("c", None)] {
+        let outcome = client.act(id, to_anyone(shown(name)));
+        assert_eq!(failure(outcome), changed(None), "{name:?}");
+        assert!(client.state.as_ref().unwrap().tunnels.is_empty());
+        assert!(open_ports(&world).is_empty());
+        // Nobody has to wait an hour to see who it is.
+        client.wait_for_state(|state| here(state) == named("beta"));
+    }
+    assert!(is_done(&client.act("d", to_anyone(shown(Some("beta"))))));
+    let tunnel = client.state.as_ref().unwrap().tunnels[0].clone();
+    assert_eq!(tunnel.program, named("beta"));
+
+    // The same for one that was closed.
+    let id = Some(tunnel.id.clone());
+    drop(beta);
+    let gamma = Program::start(&world, "gamma", port);
+    look(&mut client, &tunnel.id);
+    let is_closed = |state: &State| {
+        let reason = ClosedReason::ProgramChanged;
+        state.tunnels[0].status == TunnelStatus::Closed { reason }
+    };
+    client.wait_for_state(is_closed);
+    let allow = |program| Action::AllowAnyone {
+        tunnel_id: tunnel.id.clone(),
+        program,
+    };
+    // The client had an older state.
+    let outcome = client.act("e", allow(shown(Some("beta"))));
+    assert_eq!(failure(outcome), changed(id.clone()));
+    drop(gamma);
+    let _delta = Program::start(&world, "delta", port);
+    let outcome = client.act("f", allow(shown(Some("gamma"))));
+    assert_eq!(failure(outcome), changed(id));
+    let closed = client.wait_for_state(is_closed).tunnels[0].clone();
+    assert_eq!(closed.program, named("delta"));
+    assert!(open_ports(&world).is_empty());
+    assert!(is_done(&client.act("g", allow(shown(Some("delta"))))));
+    assert_eq!(ask(server).as_deref(), Some("delta"));
+}
+
 #[test]
 fn another_program_behind_a_server_only_port_is_shown() {
     let world = world("");
@@ -1083,7 +1170,7 @@ fn a_program_without_a_name_counts_as_another_one_when_it_comes_back() {
     // One scan without a name, right when a program starts, is no change.
     here.says("real \"$@\"");
     let tunnel_id = tunnel.id.clone();
-    assert!(is_done(&client.act("a", Action::AllowAnyone { tunnel_id })));
+    assert!(is_done(&client.act("a", allow(tunnel_id))));
     let once = here.folder.join("once");
     let once = once.display();
     here.says(&format!(
@@ -1258,6 +1345,7 @@ fn a_host_that_is_removed_takes_its_tunnels_along() {
         local_port: 4000,
         server_port: 4000,
         open_to: OpenTo::ServerOnly,
+        program: None,
     };
     assert!(matches!(client.act("b", action), Outcome::Failed { .. }));
     let host_id = "added".into();

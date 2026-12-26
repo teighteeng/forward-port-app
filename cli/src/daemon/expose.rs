@@ -17,7 +17,7 @@ use super::link::{Job, Spec};
 use super::probe::{Behind, Expose, Forwarded, Here};
 use super::saved::shown;
 use super::{Asker, Daemon, log};
-use crate::proto::action::OpenTo;
+use crate::proto::action::{OpenTo, ShownProgram};
 use crate::proto::reply::Error;
 use crate::proto::state::{
     ClosedReason, Direction, PortUser, Refusal, Scan, Tunnel, TunnelStatus, WhoCanConnect,
@@ -147,9 +147,9 @@ impl Daemon {
     pub fn expose(
         &mut self,
         host_id: HostId,
-        local_port: u16,
-        server_port: u16,
+        (local_port, server_port): (u16, u16),
         open_to: OpenTo,
+        program: Option<ShownProgram>,
         asker: Asker,
     ) {
         let refuse = |error| failed(error, ForeignText::default());
@@ -183,11 +183,12 @@ impl Daemon {
             who_can_connect: WhoCanConnect::Nobody,
         };
         let id = self.add_tunnel(host_id, direction, local_port, server_port);
-        self.run_tunnel(id, true, None, asker);
+        let program = program.filter(|_| open_to == OpenTo::Anyone);
+        self.run_tunnel(id, true, program.map(Behind::from), asker);
     }
 
     /// Also remembered for the next time it opens.
-    pub fn allow_anyone(&mut self, id: TunnelId, asker: Asker) {
+    pub fn allow_anyone(&mut self, id: TunnelId, program: Option<ShownProgram>, asker: Asker) {
         let refuse = |error| failed(error, ForeignText::default());
         let Some(tunnel) = self.tunnel(&id).cloned() else {
             return self.reply(asker, refuse(Error::NotFound));
@@ -203,14 +204,24 @@ impl Daemon {
             let tunnel_id = Some(id);
             return self.reply(asker, refuse(Error::Refused { reason, tunnel_id }));
         }
+        if let (Some(program), Some(now)) = (&program, &tunnel.program)
+            && program.name.as_ref() != Some(now)
+        {
+            self.scan_this_machine(None);
+            let reason = ClosedReason::ProgramChanged;
+            let tunnel_id = Some(id);
+            return self.reply(asker, refuse(Error::Closed { reason, tunnel_id }));
+        }
+        let program = program.map(Behind::from);
         let seen = Tunnel {
+            program: (program.as_ref()).map_or(tunnel.program.clone(), |it| it.program.clone()),
             program_before: None,
             ..tunnel.clone()
         };
         if let Err(error) = self.save_agreement(&seen) {
             return self.reply(asker, refuse(error));
         }
-        let seen = shown(&seen);
+        let seen = program.or_else(|| shown(&seen));
         if let Some(tunnel) = self.tunnel(&id)
             && let Direction::Expose { asked_for, .. } = &mut tunnel.direction
         {
@@ -344,6 +355,10 @@ impl Daemon {
             return;
         };
         log("an exposed port stays closed until the user chooses");
+        if reason == ClosedReason::ProgramChanged {
+            // The list of ports still shows the one from before.
+            self.scan_this_machine(None);
+        }
         let leaves = !run.stop_askers.is_empty() || run.new;
         reply_all(&mut self.replies, run.stop_askers, &done());
         let error = Error::Closed {
