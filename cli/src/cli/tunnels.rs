@@ -4,13 +4,17 @@ use super::session::{Failure, Session, no_scan};
 use super::{print_json, say, status};
 use crate::proto::Outcome;
 use crate::proto::action::{Action, OpenTo};
-use crate::proto::state::{Host, ListeningPort, Scan, Tunnel, TunnelStatus};
+use crate::proto::state::{Connection, Host, ListeningPort, Scan, Tunnel, TunnelStatus};
 
 pub fn scan(session: &mut Session, name: &str, json: bool) -> Result<(), Failure> {
     let host_id = session.host_id(name)?;
-    session.act(Action::Connect {
-        host_id: host_id.clone(),
-    })?;
+    // To connect also opens the tunnels that wait for the user, and nobody has asked for that.
+    let is_connected = |host: &Host| matches!(host.connection, Connection::Connected { .. });
+    if !session.host(&host_id).is_some_and(is_connected) {
+        session.act(Action::Connect {
+            host_id: host_id.clone(),
+        })?;
+    }
     session.act(Action::Scan {
         host_id: Some(host_id.clone()),
     })?;
