@@ -8,7 +8,7 @@ struct MacCheckView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(MacCheck.title).fontWeight(.semibold)
-            Picker("Icon", selection: $model.status) {
+            Picker("Icon", selection: $model.status.afterUpdate) {
                 ForEach(MenuBarStatus.allCases, id: \.self) { status in
                     Text(status.name).tag(status)
                 }
