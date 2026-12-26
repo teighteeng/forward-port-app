@@ -75,7 +75,7 @@ struct HostDetailView: View {
 
     private var tabs: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Picker(HostDetail.tabsLabel, selection: $model.popover.page.side) {
+            Picker(HostDetail.tabsLabel, selection: $model.popover.page.side.afterUpdate) {
                 ForEach(host.tabs, id: \.side) { tab in
                     Text(tab.title).tag(tab.side)
                 }

@@ -6,6 +6,17 @@ import SwiftUI
 // Text fields set no style: `roundedBorder` is deprecated in macOS 27.3, and the default one
 // is "the recommended style based on the current platform".
 
+extension Binding where Value: Sendable {
+    /// For a segmented picker. SwiftUI sets its choice while it updates the views (seen on macOS
+    /// 27.3), and the model may not change then: "Publishing changes from within view updates".
+    @MainActor var afterUpdate: Binding<Value> {
+        let direct = self
+        return Binding(
+            get: { direct.wrappedValue },
+            set: { value in Task { @MainActor in direct.wrappedValue = value } })
+    }
+}
+
 /// A sign and a text, such as a tick and "Connected".
 struct StatusLineView: View {
     let line: StatusLine
