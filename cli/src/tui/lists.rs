@@ -1,6 +1,7 @@
 //! What the lists hold and in which order. The screen and the keys both ask here, so that a key
 //! always means the row that is drawn.
 
+use crate::proto::action::OpenTo;
 use crate::proto::state::{
     Connection, Direction, Host, ListeningPort, Scan, Tunnel, TunnelStatus, WhoCanConnect,
 };
@@ -47,6 +48,14 @@ pub fn host<'a>(state: &'a State, id: &HostId) -> Option<&'a Host> {
 /// anyone, whatever else the tunnel says.
 pub fn is_active(tunnel: &Tunnel) -> bool {
     tunnel.status != TunnelStatus::NotRunning || maybe_anyone(tunnel)
+}
+
+/// Whether the user has agreed to that, so that it does not ask again.
+pub fn asks_for_anyone(tunnel: &Tunnel) -> bool {
+    let Direction::Expose { asked_for, .. } = &tunnel.direction else {
+        return false;
+    };
+    *asked_for == OpenTo::Anyone
 }
 
 /// The first scan right after opening does not count: it ends within seconds.

@@ -464,6 +464,12 @@ fn tunnel_keys(app: &App, tunnel: &Tunnel, set: &mut KeySet) {
     let reconnect = Some(!tunnel.auto_reconnect);
     let reconnect = hint("a", "auto reconnect", change(None, reconnect));
 
+    // It was agreed to when the tunnel was made. Enter does not ask again, so its key says it.
+    let opens_to_anyone = lists::asks_for_anyone(tunnel);
+    let start_label = match opens_to_anyone {
+        true => "start, open to anyone",
+        false => "start",
+    };
     match &tunnel.status {
         TunnelStatus::Opening | TunnelStatus::Checking => return hints.push(stop(tunnel)),
         TunnelStatus::Open | TunnelStatus::Reconnecting => hints.extend([stop(tunnel), save]),
@@ -474,7 +480,11 @@ fn tunnel_keys(app: &App, tunnel: &Tunnel, set: &mut KeySet) {
             hints.extend([stop(tunnel), save]);
         }
         TunnelStatus::Refused { reason, .. } => {
-            hints.push(hint("enter", "retry", start));
+            let label = match opens_to_anyone {
+                true => "retry, open to anyone",
+                false => "retry",
+            };
+            hints.push(hint("enter", label, start));
             let has_other_port = matches!(
                 reason,
                 Refusal::LocalPortTaken { .. }
@@ -491,11 +501,11 @@ fn tunnel_keys(app: &App, tunnel: &Tunnel, set: &mut KeySet) {
             }
         }
         TunnelStatus::Stopped => {
-            hints.push(hint("enter", "start", start));
+            hints.push(hint("enter", start_label, start));
             hints.extend([other_port(), stop(tunnel), save]);
         }
         TunnelStatus::NotRunning => {
-            hints.push(hint("enter", "start", start));
+            hints.push(hint("enter", start_label, start));
             hints.push(other_port());
             // Only its port can still be open.
             if lists::is_active(tunnel) {

@@ -807,19 +807,27 @@ pub fn tunnel_notice(state: &State, tunnel: &Tunnel) -> Option<String> {
         ),
         TunnelStatus::Checking => Some("The port is open. Checking who can connect.".into()),
         TunnelStatus::Closed { reason } => Some(closed(reason, tunnel, &host)),
-        TunnelStatus::Refused { reason, .. } => Some(refusal(
-            reason,
-            tunnel.local_port,
-            tunnel.server_port,
-            &tunnel.host_id,
-            state,
-        )),
-        TunnelStatus::Open => return open(tunnel, &host),
-        TunnelStatus::Stopped if !tunnel.auto_reconnect && is_connected(state, tunnel) => {
-            Some("Its connection was lost, and it does not reconnect by itself.".into())
+        TunnelStatus::Refused { reason, .. } => {
+            let (local, server) = (tunnel.local_port, tunnel.server_port);
+            let refusal = refusal(reason, local, server, &tunnel.host_id, state);
+            Some(match opens_to_anyone("Trying again", tunnel, &host) {
+                None => refusal,
+                Some(again) => format!("{refusal} {again}"),
+            })
         }
-        TunnelStatus::NotRunning => opens_to_anyone(tunnel, &host),
-        TunnelStatus::Opening | TunnelStatus::Reconnecting | TunnelStatus::Stopped => None,
+        TunnelStatus::Open => return open(tunnel, &host),
+        TunnelStatus::Stopped => {
+            let start = opens_to_anyone("Starting it", tunnel, &host);
+            match !tunnel.auto_reconnect && is_connected(state, tunnel) {
+                false => start,
+                true => {
+                    let lost = "Its connection was lost, and it does not reconnect by itself.";
+                    Some(start.map_or(lost.into(), |start| format!("{lost} {start}")))
+                }
+            }
+        }
+        TunnelStatus::NotRunning => opens_to_anyone("Starting it", tunnel, &host),
+        TunnelStatus::Opening | TunnelStatus::Reconnecting => None,
     };
     // Whatever the tunnel does, an open port is never left out.
     if !lists::maybe_anyone(tunnel) {
@@ -837,18 +845,10 @@ fn is_connected(state: &State, tunnel: &Tunnel) -> bool {
 }
 
 /// It was agreed to when the tunnel was made, and starting it does not ask again.
-fn opens_to_anyone(tunnel: &Tunnel, host: &str) -> Option<String> {
-    let Direction::Expose {
-        asked_for: OpenTo::Anyone,
-        ..
-    } = tunnel.direction
-    else {
-        return None;
-    };
+fn opens_to_anyone(start: &str, tunnel: &Tunnel, host: &str) -> Option<String> {
     let port = tunnel.server_port;
-    Some(format!(
-        "Starting it opens port {port} on {host} to anyone."
-    ))
+    lists::asks_for_anyone(tunnel)
+        .then(|| format!("{start} opens port {port} on {host} to anyone."))
 }
 
 fn closed(reason: &ClosedReason, tunnel: &Tunnel, host: &str) -> String {
