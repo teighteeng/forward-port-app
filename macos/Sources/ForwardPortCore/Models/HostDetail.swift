@@ -429,40 +429,39 @@ public struct HostDetail: Equatable, Sendable {
         return Message(title, text, sshText: sshText, choices)
     }
 
-    /// Goes away with task 7 of the plan (login prompts). The button is "Log In…" then.
-    private static let cannotAskYet =
-        "This version of Forward Port cannot ask you yet. It can connect when ssh in Terminal logs "
-        + "in to this host without a question."
-    /// Goes away with task 11 (reconnect). The daemon says "dropped" after every drop until then,
-    /// whatever the settings are.
-    private static let noReconnectYet =
-        "This version of Forward Port does not reconnect by itself yet."
-
     /// In place of the ports, while the host is not connected.
     private static func connectionMessage(_ host: RemoteHost, _ tunnels: [Tunnel]) -> Message? {
-        // Connecting again does not start them.
+        // They open again with the next connection.
         let stopped = tunnels.filter { $0.status == .stopped }.count
         let restart =
             switch stopped {
             case 0: ""
-            case 1: " The tunnel is stopped until you start it again."
-            default: " The tunnels are stopped until you start them again."
+            case 1: " The tunnel is stopped until then."
+            default: " The tunnels are stopped until then."
             }
         switch host.connection {
         case .needsLogin:
             // The daemon says the same after a first try and after a drop. Only a stopped tunnel
             // proves that there was a connection, so without one nothing is said about a drop.
-            let start =
+            let text =
                 stopped == 0
-                ? "Connecting needs" : "The connection dropped, and reconnecting needs"
+                ? "Connecting needs your passphrase, a password, a code, or your OK for a new host "
+                    + "key. Log In… asks for it."
+                : "The connection dropped, and reconnecting needs your passphrase, password or a "
+                    + "code." + restart
             return Message(
-                "\(host.name) needs you to log in",
-                "\(start) your passphrase, a password, a code, or your OK for a new host key. "
-                    + cannotAskYet + restart,
-                [Choice("Try Again", .send(.connect(host.id)), isDefault: true)])
+                "\(host.name) needs you to log in", text,
+                [Choice("Log In…", .send(.connect(host.id)), isDefault: true)])
         case .dropped:
+            // The daemon says "dropped" only when automatic reconnect is off.
+            let whose =
+                switch stopped {
+                case 0: ""
+                case 1: " for this tunnel"
+                default: " for these tunnels"
+                }
             return Message(
-                "The connection dropped", noReconnectYet + restart,
+                "The connection dropped", "Automatic reconnect is off\(whose).",
                 [Choice("Reconnect", .send(.connect(host.id)), isDefault: true)])
         case .reconnecting:
             return Message(
