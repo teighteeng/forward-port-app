@@ -16,6 +16,7 @@ use serde::Serialize;
 use crate::NAME;
 use crate::paths::Paths;
 use crate::proto::action::OpenTo;
+use crate::proto::reply::{Error, own_words};
 use crate::proto::{ForeignText, Outcome};
 use session::{Failure, Session};
 
@@ -414,9 +415,15 @@ fn talk(paths: &Paths, command: Command, json: bool) -> ExitCode {
             fail(&message)
         }
         Err(Failure::Outcome(error, ssh_text)) => {
-            let message = session.explain(&error);
+            let own_words = match &error {
+                Error::Refused { reason, .. } => own_words(reason, &ssh_text),
+                _ => None,
+            };
             let said = ssh_text.lines().iter().map(|line| format!("\nssh: {line}"));
-            let message = message + &said.collect::<String>();
+            let message = match own_words {
+                Some(text) => format!("{text} Try again."),
+                None => session.explain(&error) + &said.collect::<String>(),
+            };
             if json {
                 print_json(&Outcome::Failed { error, ssh_text });
             }

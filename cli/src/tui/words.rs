@@ -11,7 +11,7 @@ use super::text::{cut_middle, width};
 use crate::NAME;
 use crate::client::Update;
 use crate::proto::action::OpenTo;
-use crate::proto::reply::Error;
+use crate::proto::reply::{Error, own_words};
 use crate::proto::state::{
     Answering, CannotTell, ClosedReason, ConnectFailure, Connection, Direction, DropCause,
     FileProblem, Host, ListeningPort, LoginShellProblem, PortUser, Reach, Refusal, Scan, Tunnel,
@@ -901,9 +901,12 @@ pub fn tunnel_notice(state: &State, tunnel: &Tunnel) -> Option<String> {
         ),
         TunnelStatus::Checking => Some("The port is open. Checking who can connect.".into()),
         TunnelStatus::Closed { reason } => Some(closed(reason, tunnel, &host)),
-        TunnelStatus::Refused { reason, .. } => {
+        TunnelStatus::Refused { reason, ssh_text } => {
             let (local, server) = (tunnel.local_port, tunnel.server_port);
-            let refusal = refusal(reason, local, server, &tunnel.host_id, state);
+            let refusal = match own_words(reason, ssh_text) {
+                Some(text) => text.to_string(),
+                None => refusal(reason, local, server, &tunnel.host_id, state),
+            };
             Some(match opens_to_anyone("Trying again", tunnel, &host) {
                 None => refusal,
                 Some(again) => format!("{refusal} {again}"),
@@ -1171,6 +1174,14 @@ pub fn failure(
     ssh_text: &ForeignText,
     state: &State,
 ) -> Option<Notice> {
+    if let Error::Refused {
+        reason,
+        tunnel_id: None,
+    } = error
+        && let Some(text) = own_words(reason, ssh_text)
+    {
+        return Some(Notice::new(text));
+    }
     let text = match error {
         Error::Refused { reason, tunnel_id } => match (action, tunnel_id) {
             (

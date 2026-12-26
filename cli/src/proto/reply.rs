@@ -100,3 +100,21 @@ pub enum ValueProblem {
     NotFound,
     NotAllowed,
 }
+
+const CANNOT_LOOK: &str =
+    "This machine could not be scanned, so Forward Port cannot tell which program has port";
+
+/// The daemon's own sentence, in `ssh_text` with [`Refusal::Other`]: a port that is to be open to
+/// anyone for one program did not open, because no scan could tell whether it is that one.
+pub fn cannot_look(local_port: u16) -> ForeignText {
+    ForeignText::new(&format!("{CANNOT_LOOK} {local_port}. Nothing was opened."))
+}
+
+/// That sentence. Clients show it as it is, and not as a quote of ssh.
+pub fn own_words<'a>(reason: &Refusal, ssh_text: &'a ForeignText) -> Option<&'a str> {
+    match ssh_text.lines() {
+        [line] if *reason == Refusal::Other => Some(line.as_str()),
+        _ => None,
+    }
+    .filter(|line| line.starts_with(CANNOT_LOOK))
+}

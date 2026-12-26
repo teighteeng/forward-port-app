@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use app::proto::action::{OpenTo, ShownProgram};
-use app::proto::reply::{Error, Field, ValueProblem};
+use app::proto::reply::{Error, Field, ValueProblem, cannot_look};
 use app::proto::state::{
     CannotTell, ClosedReason, ConnectFailure, Connection, Direction, FileProblem, Refusal, Scan,
     TunnelStatus, Warning, WhoCanConnect,
@@ -1129,6 +1129,42 @@ fn every_reply_to_an_expose_is_in_words() {
             .words_from(0)
             .contains("refused port 4000 and gave no reason")
     );
+}
+
+/// It is a sentence of the daemon, also beside a tunnel of the list, and no quote of ssh.
+#[test]
+fn a_program_that_nobody_can_see_is_said_in_words() {
+    let sentence = "This machine could not be scanned, so Forward Port cannot tell which program \
+                    has port 4000. Nothing was opened.";
+    let blind = |tunnel_id| Outcome::Failed {
+        error: Error::Refused {
+            reason: Refusal::Other,
+            tunnel_id,
+        },
+        ssh_text: cannot_look(4000),
+    };
+    let mut screen = after("state-main", "enter 2 down");
+    screen.answer(expose(4000, 4000, OpenTo::Anyone), blind(None));
+    let text = screen.words_from(0);
+    assert!(text.contains(sentence) && !text.contains("ssh:"), "{text}");
+
+    let mut state = fixture("state-main");
+    let tunnel = &mut state.tunnels[0];
+    tunnel.local_port = 4000;
+    tunnel.status = TunnelStatus::Refused {
+        reason: Refusal::Other,
+        ssh_text: cannot_look(4000),
+    };
+    let id = tunnel.id.clone();
+    let mut screen = Screen::new(state);
+    screen.keys("enter");
+    let start = Action::Start {
+        tunnel_id: id.clone(),
+    };
+    screen.answer(start, blind(Some(id)));
+    assert!(screen.app.notice.is_none());
+    let text = screen.words_from(28);
+    assert!(text.contains(sentence) && !text.contains("ssh:"), "{text}");
 }
 
 /// The user has moved the text, and the number is below the edge.

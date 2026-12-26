@@ -1,6 +1,7 @@
 //! The host that is open: its tunnels, and the ports of the server.
 
 use super::{Block, FilterLine, First, Layout, banner, out_of_sight, shortened, window};
+use crate::proto::reply::own_words;
 use crate::proto::state::{Connection, Host, Refusal, Scan, Tunnel, TunnelStatus};
 use crate::proto::{ClientId, State};
 use crate::tui::app::{App, Pane, Tab};
@@ -336,9 +337,10 @@ pub(super) fn row(state: &State, tunnel: &Tunnel, width: usize) -> TunnelRow {
         .map_or_else(Vec::new, |text| wrap(&text, width.saturating_sub(8)));
     // The other reasons say it in our words.
     if let TunnelStatus::Refused {
-        reason: Refusal::Other,
+        reason: reason @ Refusal::Other,
         ssh_text,
     } = &tunnel.status
+        && own_words(reason, ssh_text).is_none()
         && let Some(line) = ssh_text.lines().last()
     {
         let quote = wrap(&format!("ssh: {line}"), width.saturating_sub(8));

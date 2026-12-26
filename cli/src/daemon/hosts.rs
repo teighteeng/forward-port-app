@@ -1033,7 +1033,9 @@ impl Daemon {
                 spec.behind.clone_from(&watch.behind);
                 // With nobody there who waits, the daemon asks again later.
                 spec.waits_for_release = !run.new && !run.open_askers.is_empty();
-                spec.has_to_see = run.starting;
+                let is_for_one = watch.behind.as_ref().is_some_and(|it| it.program.is_some());
+                // The user has just agreed to one that they saw on the screen.
+                spec.has_to_see = run.starting || is_for_one && !run.open_askers.is_empty();
                 tunnel.status = TunnelStatus::Checking;
             } else if tunnel.status == TunnelStatus::Stopped {
                 tunnel.status = TunnelStatus::Reconnecting;
