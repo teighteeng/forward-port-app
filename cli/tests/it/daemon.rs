@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::{ErrorKind, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::process::{Command, Output, Stdio};
 use std::thread;
@@ -411,7 +412,6 @@ fn other_clients_wait_for_the_next_daemon_and_start_none() {
 
 #[test]
 fn a_daemon_that_cannot_start_says_why() {
-    use std::os::unix::fs::PermissionsExt;
     let home = StateDir::new();
     let dir = home.paths().state_dir;
     fs::create_dir(&dir).unwrap();
@@ -433,6 +433,30 @@ fn from_shell(home: &StateDir, script: &str) -> Command {
         .args(fwd.get_args())
         .stdin(Stdio::null());
     shell
+}
+
+/// Whatever the shell of the user allows for new files.
+#[test]
+fn nobody_else_may_use_a_file_of_the_daemon() {
+    let home = StateDir::new();
+    let started = from_shell(&home, "umask 0; exec \"$@\" status").output();
+    assert_works(&started.unwrap());
+    let mut folders = vec![home.paths().state_dir];
+    let mut names = vec![];
+    while let Some(folder) = folders.pop() {
+        for file in fs::read_dir(folder).unwrap().flatten() {
+            let kind = fs::symlink_metadata(file.path()).unwrap();
+            let mode = kind.permissions().mode();
+            assert_eq!(mode & 0o077, 0, "{mode:o} {:?}", file.path());
+            names.push(file.file_name());
+            if kind.is_dir() {
+                folders.push(file.path());
+            }
+        }
+    }
+    for name in ["daemon.sock", "daemon.lock", "daemon.log"] {
+        assert!(names.contains(&name.into()), "{names:?}");
+    }
 }
 
 /// No byte can be written: neither the first line nor the last ones.
