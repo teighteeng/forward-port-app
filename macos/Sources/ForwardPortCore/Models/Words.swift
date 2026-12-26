@@ -102,7 +102,21 @@ public struct Notice: Equatable, Sendable {
                 sshText: sshText)
         case .closed(_, nil):
             self.init("The server would open the port to anyone. Nothing is open.")
-        case .refused, .closed, .notConnected, .loginCancelled, .needsLogin:
+        case .refused(let refusal, let id?):
+            // The row of a refused tunnel says it itself.
+            guard let tunnel = state.tunnels.first(where: { $0.id == id }) else { return nil }
+            if case .refused = tunnel.status { return nil }
+            var (local, server) = (tunnel.localPort, tunnel.serverPort)
+            if case .changePort(_, let typed) = action {
+                if tunnel.isForward { local = typed } else { server = typed }
+            }
+            let host = state.host(tunnel.hostId)
+            self.init(
+                refusal.sentence(
+                    localPort: local, serverPort: server, host: host?.name ?? "the server",
+                    user: host?.target?.user, in: state),
+                sshText: sshText)
+        case .closed, .notConnected, .loginCancelled, .needsLogin:
             return nil
         case .loginElsewhere(_, let client):
             self.init("A login to this host is already open in \(client.place).")
@@ -123,8 +137,8 @@ public struct Notice: Equatable, Sendable {
             }
         case .notFound:
             self.init("That is no longer in the list.")
-        case .cannotSave where state.hostsFileProblem != nil:
-            self.init("Nothing was done. " + state.hostsFileProblem!.sentence)
+        case .cannotSave where action.fileProblem(in: state) != nil:
+            self.init("Nothing was done. " + action.fileProblem(in: state)!)
         case .cannotSave:
             self.init(
                 "Nothing was done, because Forward Port cannot write to its folder "
@@ -169,30 +183,67 @@ enum Words {
     }
 }
 
-extension HostsFileProblem {
-    /// The banner of the host list. The terminal version says nearly the same.
-    var sentence: String {
+/// The banners of the host list. The terminal version says nearly the same.
+extension FileProblem {
+    private static let update = "Run macos/fwd-install-app to update this app."
+
+    var hostsSentence: String {
         let what = "so added hosts are not listed and hidden hosts show again."
         return switch self {
         case .needsNewerBuild:
             "Your list of added hosts is from a newer version of Forward Port, \(what) It is "
-                + "safe. Run macos/fwd-install-app to update this app."
+                + "safe. \(Self.update)"
         case .damaged:
             "The file hosts.json in the state folder of Forward Port cannot be read, so the hosts "
                 + "you added are not listed and hidden hosts show again. It is left as it is."
         }
     }
 
-    /// Beside a control that is switched off because of it.
-    var reason: String {
+    /// Beside a host control that is switched off because of it.
+    var hostsReason: String {
         switch self {
         case .needsNewerBuild: "The list of added hosts is from a newer version."
         case .damaged: "The file hosts.json cannot be read."
         }
     }
+
+    /// The daemon only ever says damaged.
+    static let savedSentence =
+        "The file saved.json in the state folder of Forward Port could not be read, so the "
+        + "tunnels saved in it are not listed. A copy of it is kept when you save one."
+
+    static let savedTunnelsAreNewer =
+        "Your saved tunnels are from a newer version of Forward Port, so they are not listed. "
+        + "They are safe. \(update)"
+
+    var settingsSentence: String {
+        let what = "so Forward Port uses its default settings."
+        return switch self {
+        case .needsNewerBuild:
+            "Your settings are from a newer version of Forward Port, \(what) They are safe. "
+                + Self.update
+        case .damaged:
+            "The file settings.json in the state folder of Forward Port could not be read, "
+                + "\(what) A copy of it is kept when you change one."
+        }
+    }
 }
 
 extension DaemonAction {
+    /// Why the file that this action writes cannot be written, when the daemon has said so.
+    fileprivate func fileProblem(in state: DaemonState) -> String? {
+        switch self {
+        case .addHost, .removeHost, .hideHost: state.hostsFileProblem?.hostsSentence
+        case .changeSettings:
+            state.settingsFileProblem == .needsNewerBuild
+                ? state.settingsFileProblem?.settingsSentence : nil
+        case .start, .stop, .allowAnyone, .changePort, .changeTunnel:
+            state.warnings.contains(.savedTunnelsNeedNewerBuild)
+                ? FileProblem.savedTunnelsAreNewer : nil
+        default: nil
+        }
+    }
+
     /// The host that is to be hidden or shown.
     fileprivate func hides(in state: DaemonState) -> RemoteHost? {
         guard case .hideHost(let host, _) = self else { return nil }

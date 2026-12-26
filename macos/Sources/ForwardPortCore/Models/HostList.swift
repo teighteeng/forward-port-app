@@ -19,8 +19,8 @@ public struct HostList: Equatable, Sendable {
     public static let filterHint = "Filter hosts"
     /// Below the list.
     public static let addHost = Choice("Add Host…", .addHost)
-    static func addHost(_ problem: HostsFileProblem?) -> Choice {
-        Choice(addHost.title, addHost.command, why: problem?.reason)
+    static func addHost(_ problem: FileProblem?) -> Choice {
+        Choice(addHost.title, addHost.command, why: problem?.hostsReason)
     }
 
     public let banners: [Banner]
@@ -115,13 +115,14 @@ public struct HostList: Equatable, Sendable {
                         : "Your login shell could not be read. ")
                         + "Tools and keys that your shell profile sets up may be missing.")
             case .savedTunnelsNeedNewerBuild:
-                Banner(
-                    "Your saved tunnels are from a newer version of Forward Port, so they are "
-                        + "not listed. They are safe. Run macos/fwd-install-app to update this "
-                        + "app.")
+                Banner(FileProblem.savedTunnelsAreNewer)
             }
         }
-        if let problem = state.hostsFileProblem { banners.append(Banner(problem.sentence)) }
+        if let problem = state.hostsFileProblem { banners.append(Banner(problem.hostsSentence)) }
+        if state.savedFileProblem != nil { banners.append(Banner(FileProblem.savedSentence)) }
+        if let problem = state.settingsFileProblem {
+            banners.append(Banner(problem.settingsSentence))
+        }
         // One sentence for all hosts that dropped for the same reason.
         for (cause, what) in [
             (DropCause.networkChanged, "The network changed."), (.wokeUp, "This Mac woke up."),

@@ -9,7 +9,11 @@ public struct DaemonState: Equatable, Sendable, Decodable {
     public var settings: DaemonSettings
     public var warnings: [DaemonWarning]
     /// While it is there, hosts cannot be added or hidden.
-    public var hostsFileProblem: HostsFileProblem?
+    public var hostsFileProblem: FileProblem?
+    /// Only ever damaged: saved tunnels from a newer build are a warning.
+    public var savedFileProblem: FileProblem?
+    /// Then `settings` are the defaults.
+    public var settingsFileProblem: FileProblem?
 
     public func host(_ id: HostId) -> RemoteHost? {
         hosts.first { $0.id == id }
@@ -25,8 +29,8 @@ public struct DaemonSettings: Equatable, Sendable, Decodable {
     public var autoReconnect: Bool
 }
 
-/// Why the file of added and hidden hosts cannot be used.
-public enum HostsFileProblem: String, Sendable, Decodable {
+/// Why a file in the state folder cannot be used.
+public enum FileProblem: String, Sendable, Decodable {
     case needsNewerBuild = "needs_newer_build"
     case damaged
 

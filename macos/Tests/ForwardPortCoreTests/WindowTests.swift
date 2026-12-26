@@ -432,7 +432,8 @@ final class WindowTests: XCTestCase {
             (.needsLogin, "Cannot connect to atlas-staging", "ssh ended before"),
             (.cannotSave, "That did not work", "cannot write to its folder"),
             (.notFound, "That did not work", "no longer in the list"),
-            (.refused(.serverSaidNo, tunnelId: "t1"), "That did not work", "shows more about"),
+            (.refused(.serverSaidNo, tunnelId: "t1"), "That did not work", "refused port 5432"),
+            (.refused(.serverSaidNo, tunnelId: "gone"), "That did not work", "shows more about"),
         ] as [(ActionError, String, String)] {
             let (_, window) = try failedWindow(.notConnected, error)
             XCTAssertEqual(window.title, title)

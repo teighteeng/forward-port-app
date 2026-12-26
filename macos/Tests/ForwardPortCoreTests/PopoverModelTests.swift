@@ -329,7 +329,9 @@ final class PopoverModelTests: XCTestCase {
             }
             let notice = Notice(error, sshText: text, to: .connect("h1"), in: state)
             switch error {
-            case .notConnected, .loginCancelled, .needsLogin, .refused, .closed:
+            // Depends on the tunnel in the state: `SavedTunnelTests`.
+            case .refused: continue
+            case .notConnected, .loginCancelled, .needsLogin, .closed:
                 XCTAssertNil(notice, "\(error)")
             default:
                 said.append(try XCTUnwrap(notice, "\(error)").text)

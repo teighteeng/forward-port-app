@@ -59,8 +59,9 @@ final class ScreenTests: XCTestCase {
             "vite now uses port 5173 on this Mac, in place of node. Port 3000 \(rest)")
         XCTAssertEqual(
             try closed(nil, nil),
-            "Forward Port cannot see whether port 5173 on this Mac still belongs to the same "
-                + "program. Port 3000 \(rest)")
+            "Forward Port does not know which program port 5173 on this Mac is meant for. Port "
+                + "3000 on atlas-staging would be open to anyone, so it stays closed until you "
+                + "choose.")
     }
 
     // MARK: what holds on every screen
