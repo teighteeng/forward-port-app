@@ -943,7 +943,12 @@ impl Program {
             .spawn()
             .unwrap();
         let program = Program(child);
-        wait_until("the program listens", || ask(port).as_deref() == Some(name));
+        // It is this whole test program, and with many of them at once it starts slowly.
+        let started = Instant::now();
+        while ask(port).as_deref() != Some(name) {
+            assert!(started.elapsed() < PATIENCE, "{name} does not listen");
+            thread::sleep(Duration::from_millis(20));
+        }
         program
     }
 }
