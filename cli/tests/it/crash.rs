@@ -219,6 +219,48 @@ fn stop_all_waits_for_the_end_of_a_connection_from_before() {
     assert!(world.state().tunnels.is_empty());
 }
 
+/// Several connections that do not answer, and a list that comes too late: the first client after
+/// the crash waits 5 seconds and still gets its answer.
+#[test]
+fn old_connections_that_hang_do_not_hold_up_the_first_client() {
+    let names = ["two", "three"];
+    let world = World::with(Rig::start(), |config| {
+        let more = names.map(|name| config.replace("Host rig", &format!("Host {name}")));
+        format!("{config}\n{}", more.join("\n"))
+    });
+    world.forward(program("hello"));
+    let mut before = client(&world);
+    for name in names {
+        let host_id = name.into();
+        assert!(is_done(&before.act(name, Action::Connect { host_id })));
+        forward_from_any_port(&mut before, name, program("hello"));
+    }
+    let masters = world.home.masters();
+    assert_eq!(masters.len(), 3);
+    let slow = world.home.dir.join("slow-list");
+    fs::write(&slow, "").unwrap();
+    let path = with_ps(&world, &format!("[ -e {} ] && sleep 3", slow.display()));
+    world.home.kill_daemon_and_parent();
+    masters.iter().for_each(|&master| signal(master, "-STOP"));
+    let started = Instant::now();
+    let output = world.home.fwd(&["status"]).env("PATH", path).output();
+    let output = output.unwrap();
+    assert!(
+        output.status.success(),
+        "{:?}: {output:?}",
+        started.elapsed()
+    );
+    fs::remove_file(slow).unwrap();
+    let mut client = client(&world);
+    let state = client.wait_for_state(|state| {
+        let mut tunnels = state.tunnels.iter();
+        tunnels.all(|tunnel| tunnel.status == TunnelStatus::Open)
+    });
+    assert_eq!(state.tunnels.len(), 3);
+    assert!(!masters.iter().any(|&master| is_running(master)));
+    assert_as_shown(&world);
+}
+
 /// The daemon ends during a login, and nobody can list the processes for a while. The ssh of that
 /// login goes on and gets the socket before the one that the next daemon has started.
 #[test]

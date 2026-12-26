@@ -6,12 +6,14 @@
 //! not that one was about to open or to close.
 //!
 //! All this happens before the daemon handles its first event, so no client ever sees a state
-//! without a port that is open. A client waits 5 seconds for its welcome, which is enough: the
-//! only thing that takes time is a connection that hangs, and that gets 3.
+//! without a port that is open. A client waits 5 seconds for its welcome. That is enough for each
+//! thing that takes time here: a connection that hangs gets 3, and without a list of processes it
+//! is 2 for that list and 1 for all the old sockets together. What is left goes on afterwards.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -66,36 +68,36 @@ pub fn close_everything(paths: &Paths) {
         if std::mem::take(&mut is_first) {
             // What it says made the daemon crash, for all we know.
             journal::delete(paths);
-            return end_all_but(paths, &[]);
+            let ended = Folder::new(&paths.state_dir).end_others(&[]);
+            end_sockets_but(paths, &[]);
+            return ended;
         }
         Folder::new(&paths.state_dir).end_others(&[])
     });
 }
 
-/// Also takes their sockets away. Whether they have all ended for certain.
-fn end_all_but(paths: &Paths, kept: &[Arc<Master>]) -> bool {
-    let ended = Folder::new(&paths.state_dir).end_others(&pids_of(kept));
-    if !ended {
-        log("cannot tell whether every ssh of an earlier daemon has ended: trying again");
-    }
-    let Ok(files) = fs::read_dir(paths.sockets()) else {
-        return ended;
-    };
-    for file in files.flatten() {
-        let is_kept = |master: &Arc<Master>| file.file_name() == master.socket_name();
-        if kept.iter().any(is_kept) {
-            continue;
-        }
-        let socket = file.path();
-        if UnixStream::connect(&socket).is_ok() {
+/// Asks what still has a socket there to end, all at the same time, and takes the sockets away.
+fn end_sockets_but(paths: &Paths, kept: &[Arc<Master>]) {
+    let files = fs::read_dir(paths.sockets()).into_iter().flatten();
+    let is_kept = |name| kept.iter().any(|master| name == master.socket_name());
+    let others = files.flatten().filter(|file| !is_kept(file.file_name()));
+    let end = |socket: &Path| {
+        if UnixStream::connect(socket).is_ok() {
             // Its process is not in the list, or there was no list.
-            let mut command = ssh::control(&socket);
+            let mut command = ssh::control(socket);
             command.args(["-O", "exit"]).args(ssh::ANY_HOST);
             let _ = run(command, b"", EXIT_LIMIT);
         }
-        let _ = fs::remove_file(&socket);
-    }
-    ended
+        let _ = fs::remove_file(socket);
+    };
+    thread::scope(|scope| {
+        for file in others {
+            let started = thread::Builder::new().spawn_scoped(scope, move || end(&file.path()));
+            if let Err(e) = started {
+                log(&format!("cannot end an ssh of an earlier daemon: {e}"));
+            }
+        }
+    });
 }
 
 fn pids_of(masters: &[Arc<Master>]) -> Vec<u32> {
@@ -103,10 +105,11 @@ fn pids_of(masters: &[Arc<Master>]) -> Vec<u32> {
 }
 
 /// The connections to go on with.
-fn find_masters(paths: &Paths, session: &Session) -> Vec<(HostId, Arc<Master>)> {
-    let Some(rows) = processes::list() else {
-        return vec![];
-    };
+fn find_masters(
+    paths: &Paths,
+    session: &Session,
+    rows: &[processes::Row],
+) -> Vec<(HostId, Arc<Master>)> {
     let tunnels_of = |host: &HostId| -> Vec<&Entry> {
         let tunnels = session.tunnels.iter();
         tunnels.filter(|entry| entry.host_id == *host).collect()
@@ -118,7 +121,7 @@ fn find_masters(paths: &Paths, session: &Session) -> Vec<(HostId, Arc<Master>)> 
         if connection.probe.is_some() || !tunnels.iter().all(is_known) {
             return None;
         }
-        let master = Master::adopt(paths, &host.0, connection.pid, &rows)?;
+        let master = Master::adopt(paths, &host.0, connection.pid, rows)?;
         let is_there = |entry: &&Entry| {
             entry.phase != Phase::Open || entry.expose.is_some() || is_held(entry.local_port)
         };
@@ -165,9 +168,16 @@ impl Daemon {
                 Session::default()
             }
         };
-        let masters = find_masters(&self.paths, &session);
+        let rows = processes::list();
+        let masters = (rows.as_ref()).map(|rows| find_masters(&self.paths, &session, rows));
+        let masters = masters.unwrap_or_default();
         let kept: Vec<_> = masters.iter().map(|(_, master)| master.clone()).collect();
-        if !end_all_but(&self.paths, &kept) {
+        // Without a list now, another one would most likely come too late as well.
+        let folder = Folder::new(&self.paths.state_dir);
+        let ended = rows.is_some() && folder.end_others(&pids_of(&kept));
+        end_sockets_but(&self.paths, &kept);
+        if !ended {
+            log("cannot tell whether every ssh of an earlier daemon has ended: trying again");
             self.go_on_ending(pids_of(&kept));
         }
 
