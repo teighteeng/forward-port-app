@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::thread;
@@ -22,7 +23,7 @@ use crate::exposes::{
     open_ports, patient_program, server_port, stop, who, world, world_with_tool,
 };
 use crate::logins;
-use crate::rig::{HOST, Rig, StateDir, free_port, write_private};
+use crate::rig::{HOST, Relay, Rig, StateDir, free_port, write_private};
 use crate::tunnels::{World, ask, config_port, is_port_taken, is_running, program};
 
 /// Another test can take a free port before ssh does, then it is another one.
@@ -265,7 +266,9 @@ fn old_connections_that_hang_do_not_hold_up_the_first_client() {
 /// login goes on and gets the socket before the one that the next daemon has started.
 #[test]
 fn an_ssh_from_before_that_gets_the_socket_first_is_not_taken_for_ours() {
-    let world = World::new();
+    let rig = Rig::start();
+    let relay = Relay::before(&rig);
+    let world = World::with(rig, |config| relay.in_config(&config));
     let tunnel = world.forward(program("hello"));
     let first = world.master();
     let no_list = world.home.dir.join("no-list");
@@ -275,55 +278,41 @@ fn an_ssh_from_before_that_gets_the_socket_first_is_not_taken_for_ours() {
     signal(first, "-KILL");
     wait_until("the first ssh is gone", || !is_running(first));
 
-    // Both logins wait for the server.
-    let listener = format!("^sshd: .*{}/sshd_config.*listener", world.rig.dir.display());
-    let listener = processes(&["-f", &listener])[0].to_string();
-    let next_session = |other: Option<u32>| {
-        let started = Instant::now();
-        loop {
-            let found = processes(&["-P", &listener]);
-            if let Some(pid) = found.into_iter().find(|pid| Some(*pid) != other) {
-                signal(pid, "-STOP");
-                return pid;
-            }
-            assert!(started.elapsed() < PATIENCE, "no login");
-        }
-    };
+    // Both logins wait on their way to the server.
+    relay.hold(true);
     let started = world.home.fwd(&["status"]).env("PATH", &path).status();
     assert!(started.unwrap().success());
     let connect = || Action::Connect {
         host_id: HOST.into(),
     };
     client(&world).start("a", connect());
-    let old_session = next_session(None);
+    let old_login = relay.held();
     let old = world.master();
-    signal(world.home.daemons()[0], "-KILL");
+    // Its parent has to start the next one: only that one has no list either.
+    let before = world.home.daemons();
+    signal(before[0], "-KILL");
+    wait_until("the next daemon is there", || {
+        let now = world.home.daemons();
+        !now.is_empty() && now != before && UnixStream::connect(world.home.paths().socket()).is_ok()
+    });
     let mut user = client(&world);
     user.start("a", connect());
-    let session = next_session(Some(old_session));
+    let login = relay.held();
     assert_eq!(world.home.masters().len(), 2);
+    relay.hold(false);
 
-    signal(old_session, "-CONT");
+    relay.let_through(old_login);
     assert!(!is_done(&user.wait_for("a")));
     let state = user.state.clone().unwrap();
     assert_eq!(state.tunnels[0].status, TunnelStatus::Reconnecting);
     assert_as_shown(&world);
-    // Its ssh is gone already.
-    let _ = Command::new("kill")
-        .args(["-CONT", &session.to_string()])
-        .output();
+    drop(login);
     fs::remove_file(&no_list).unwrap();
     let state = user.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Open);
     assert_eq!(state.tunnels[0].id, tunnel.id);
     assert_eq!(ask(tunnel.local_port).as_deref(), Some("hello"));
     assert_ne!(world.master(), old);
     assert_as_shown(&world);
-}
-
-fn processes(pgrep: &[&str]) -> Vec<u32> {
-    let output = Command::new("pgrep").args(pgrep).output().unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
-    text.lines().map(|line| line.parse().unwrap()).collect()
 }
 
 /// A `PATH` with a `ps` that runs these shell lines first.

@@ -14,7 +14,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use app::paths::Paths;
 
+mod relay;
 mod state;
+pub use relay::Relay;
 pub use state::StateDir;
 
 /// The host name in the test config.
