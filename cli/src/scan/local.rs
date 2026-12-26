@@ -78,7 +78,12 @@ mod tests {
 
     #[test]
     fn a_port_in_use_is_taken_and_another_one_is_offered() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        // Not one that the system gives out by itself: another test could get it at the moment
+        // it is closed below.
+        let first = 20_000 + (std::process::id() % 12_000) as u16;
+        let mut ports = first..first + 1000;
+        let listener = ports.find_map(|port| TcpListener::bind(("127.0.0.1", port)).ok());
+        let listener = listener.unwrap();
         let port = listener.local_addr().unwrap().port();
         assert_eq!(check(port), LocalPort::Taken);
         let other = free_port(port).unwrap();

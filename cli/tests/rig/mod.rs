@@ -220,7 +220,17 @@ SetEnv HOME={dir}/home ZDOTDIR={dir}/home
     #[cfg(target_os = "linux")]
     pub fn start_server_again(&mut self, sshd_config: &str) {
         self.more_config = sshd_config.into();
-        self.start_sshd().expect("start sshd again");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        // While it was down, another program can have the port for a moment.
+        while let Err(text) = self.start_sshd() {
+            let is_in_use = text.contains("Address already in use");
+            assert!(
+                is_in_use && Instant::now() < deadline,
+                "start sshd again: {text}"
+            );
+            self.stop_server();
+            thread::sleep(Duration::from_millis(100));
+        }
     }
 
     #[cfg(target_os = "linux")]
