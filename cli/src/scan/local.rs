@@ -94,7 +94,12 @@ mod tests {
         };
         assert!(free_port.is_some());
         drop(listener);
-        assert_eq!(refusal(port), None);
+        // A program that another test starts at this moment has a copy of it until it runs.
+        let is_free = (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            refusal(port).is_none()
+        });
+        assert!(is_free);
     }
 
     /// On macOS only `answers` may see this one.
