@@ -40,6 +40,37 @@ fn wait_until_answers(world: &World, port: u16, program: &str) {
     }
 }
 
+/// While the connection is away, nothing had the port for a moment. What has it now can be another
+/// program, and without a name nobody could tell.
+#[test]
+fn a_program_without_a_name_that_was_gone_during_a_drop_is_another_one() {
+    let (mut world, here, mut client) = with_local_tool();
+    here.says("real \"$@\" | sed 's/users:.*//'");
+    let port = server_port();
+    let first = Program::start(&world, "first", port);
+    let tunnel = open(&mut client, port, OpenTo::Anyone);
+    assert_eq!(tunnel.program, None);
+    world.rig.stop_server();
+    client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Reconnecting);
+    drop(first);
+    assert!(is_done(&client.act("a", Action::Scan { host_id: None })));
+    let _second = Program::start(&world, "second", port);
+    assert!(is_done(&client.act("b", Action::Scan { host_id: None })));
+    world.rig.start_server_again(PUBLIC);
+    let started = Instant::now();
+    let reason = ClosedReason::ProgramChanged;
+    while world.state().tunnels[0].status
+        != (TunnelStatus::Closed {
+            reason: reason.clone(),
+        })
+    {
+        assert_eq!(ask(tunnel.server_port), None);
+        assert!(started.elapsed() < PATIENCE, "{:?}", world.state().tunnels);
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(ask(tunnel.server_port), None);
+}
+
 /// Else nothing would be scanned any more, and nobody would see another program.
 #[test]
 fn a_scan_that_panics_is_not_the_last_one() {
