@@ -100,6 +100,13 @@ public struct Notice: Equatable, Sendable {
                     localPort: ports.local, serverPort: ports.server,
                     host: host?.name ?? "the server", user: host?.target?.user, in: state),
                 sshText: sshText)
+        case .closed(.programChanged, let id):
+            var local = action.ports?.local
+            if let id { local = state.tunnels.first { $0.id == id }?.localPort }
+            guard let local else { return nil }
+            self.init(
+                "The program on port \(local) of this Mac is not the same any more. Nothing was "
+                    + "opened.")
         case .closed(_, nil):
             self.init("The server would open the port to anyone. Nothing is open.")
         case .refused(let refusal, let id?):
@@ -253,7 +260,7 @@ extension DaemonAction {
     fileprivate var ports: (host: HostId, local: UInt16, server: UInt16)? {
         switch self {
         case .forward(let host, let server, let local): (host, local, server)
-        case .expose(let host, let local, let server, _): (host, local, server)
+        case .expose(let host, let local, let server, _, _): (host, local, server)
         default: nil
         }
     }

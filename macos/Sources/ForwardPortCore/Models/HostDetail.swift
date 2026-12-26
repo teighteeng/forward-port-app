@@ -73,6 +73,8 @@ public struct HostDetail: Equatable, Sendable {
     public let login: String
     public let status: StatusLine
     public let menu: [MenuEntry]
+    /// About the host itself, whatever it does.
+    public let sameName: String?
     /// Above everything else: ssh waits for a security key.
     public let touch: Banner?
     /// Below the notes of a list that may miss ports.
@@ -167,6 +169,9 @@ public struct HostDetail: Equatable, Sendable {
         login = host.login
         status = host.status(clientId: clientId)
         menu = Self.menu(host, all, in: state)
+        sameName =
+            host.alsoInSshConfig == true
+            ? "Your SSH config also has a host \(host.name). This one is used here." : nil
         touch = host.touchKey.map { Banner(Words.touch($0)) }
         side = input.side
         scanAgain = .send(.scan(hostId))
