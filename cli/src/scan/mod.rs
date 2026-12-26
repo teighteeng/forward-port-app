@@ -7,6 +7,7 @@
 //! | `ss` | yes | those of the user | yes |
 //! | `netstat` on Linux | yes | those of the user | yes |
 //! | `netstat` on macOS and the BSDs | yes | none; `lsof` adds those of the user | yes |
+//! | `nettop` on macOS, where that `netstat` is blind | yes | none; `lsof` adds those of the user | not read |
 //! | `lsof` alone | those of the user | those of the user | those of the user |
 //!
 //! FreeBSD can be set to show a user only their own sockets. Its `netstat` then does not have
@@ -74,8 +75,9 @@ fn left_of_port(answer: &[Part], port: u16, ours: &[Label]) -> Option<Left> {
         Tool::Ss => rows_of(part, ss::row),
         Tool::LinuxNetstat => rows_of(part, netstat::linux_row),
         Tool::BsdNetstat => rows_of(part, netstat::bsd_row),
-        // The server's end of our ports belongs to sshd, which it may not show.
-        Tool::Lsof => return None,
+        // The server's end of our ports belongs to sshd, which it may not show. The other one is
+        // not asked for connections.
+        Tool::Lsof | Tool::Nettop => return None,
     };
     // It has those of every port, so at least our own connection has to be there.
     if part.tool != Tool::Ss && rows.is_empty() {
@@ -128,6 +130,11 @@ fn listening(answer: &[Part], now: u64) -> Scan {
                 rows::widen(&mut rows, &[]);
             }
             Tool::BsdNetstat => rows = rows_of(part, netstat::bsd_row),
+            Tool::Nettop if rows.is_empty() => {
+                rows = rows_of(part, netstat::nettop_row);
+                rows::widen(&mut rows, &[]);
+            }
+            Tool::Nettop => {}
             Tool::Lsof => {
                 let named = lsof::rows(part.lines.iter().map(String::as_str));
                 // It only adds names, so it does not make up for a netstat that sees nothing.
@@ -532,6 +539,24 @@ mod tests {
             ),
             // It shows only the sockets of the user.
             (vec![partial(part(Tool::BsdNetstat, &[bsd]))], true),
+            // The first one is blind, and the second one is not.
+            (
+                vec![
+                    part(Tool::BsdNetstat, &[]),
+                    part(Tool::Nettop, &["tcp4 127.0.0.1:80<->*:*,Listen,"]),
+                    part(Tool::Lsof, &mine),
+                ],
+                false,
+            ),
+            // Both are.
+            (
+                vec![
+                    part(Tool::BsdNetstat, &[]),
+                    part(Tool::Nettop, &[",state,"]),
+                    part(Tool::Lsof, &mine),
+                ],
+                true,
+            ),
             // The first one is blind.
             (
                 vec![part(Tool::BsdNetstat, &[]), part(Tool::Lsof, &mine)],
@@ -674,6 +699,15 @@ mod tests {
                 &[ss, netstat, lsof],
                 Ok(&[
                     (Tool::BsdNetstat, &["-anl -p tcp"]),
+                    (Tool::Lsof, &[FIELDS]),
+                ]),
+            ),
+            (
+                "Darwin",
+                &[netstat, ("nettop", "echo nettop"), lsof],
+                Ok(&[
+                    (Tool::BsdNetstat, &["-anl -p tcp"]),
+                    (Tool::Nettop, &["nettop"]),
                     (Tool::Lsof, &[FIELDS]),
                 ]),
             ),

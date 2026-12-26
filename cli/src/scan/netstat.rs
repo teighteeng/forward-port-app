@@ -1,6 +1,6 @@
 //! Reads what `netstat` prints. There are two forms that differ in how they write an address, a
 //! state and a program: the one of Linux (net-tools and BusyBox), and the one of macOS and the
-//! BSDs.
+//! BSDs. Also what the `nettop` of macOS prints, which writes an address almost like the second.
 
 use super::rows::{ALL_V4, ALL_V6, Phase, Row, address};
 use crate::proto::Label;
@@ -58,6 +58,31 @@ pub fn bsd_row(line: &str) -> Option<Row> {
     })
 }
 
+/// `tcp4 127.0.0.1:3000<->*:*,Listen,` or `tcp6 ::1.3000<->*.*,Listen,`. `None` for headings and
+/// for the line of each program. A socket for both kinds of address is shown as one for IPv6.
+pub fn nettop_row(line: &str) -> Option<Row> {
+    let (protocol, rest) = line.split_once(' ')?;
+    let (separator, all) = match protocol {
+        "tcp4" => (':', ALL_V4),
+        "tcp6" => ('.', ALL_V6),
+        _ => return None,
+    };
+    let (local, rest) = rest.split_once("<->")?;
+    let (host, port) = local.rsplit_once(separator).unwrap_or_default();
+    Some(Row {
+        phase: match rest.split(',').nth(1) {
+            Some("Listen") => Phase::Listening,
+            _ => Phase::Open,
+        },
+        port: port.parse().ok(),
+        addresses: match host {
+            "*" => vec![all],
+            _ => address(host).into_iter().collect(),
+        },
+        program: None,
+    })
+}
+
 fn phase(state: Option<&str>) -> Phase {
     match state {
         Some("LISTEN") => Phase::Listening,
@@ -108,6 +133,39 @@ tcp4       0      0  192.0.2.7.52147                               198.51.100.9.
 
     fn rows(text: &str, row: fn(&str) -> Option<Row>) -> Vec<Row> {
         text.lines().filter_map(row).collect()
+    }
+
+    /// From macOS 27.3, with names and addresses changed.
+    #[test]
+    fn reads_nettop() {
+        let text = "\
+,state,
+launchd.1,,
+tcp6 *.22<->*.*,Listen,
+tcp4 *:22<->*:*,Listen,
+Python.28778,,
+tcp4 127.0.0.1:62796<->127.0.0.1:62797,Established,
+tcp6 *.62792<->*.*,Listen,
+tcp6 ::1.62794<->*.*,Listen,
+tcp6 fe80::1%lo0.62795<->*.*,Listen,
+tcp4 127.0.0.1:62796<->*:*,Listen,
+";
+        let mut rows = rows(text, nettop_row);
+        assert_eq!(rows.len(), 7);
+        widen(&mut rows, &[]);
+        let (ports, is_complete) = ports(&rows);
+        assert!(is_complete);
+        let expected = [
+            "22 ::,0.0.0.0 ?",
+            "62792 ::,0.0.0.0 ?",
+            "62794 ::1 ?",
+            "62795 fe80::1 ?",
+            "62796 127.0.0.1 ?",
+        ];
+        assert_eq!(show(&ports), expected);
+        // Nobody can read it, so the scan may miss a port.
+        let row = nettop_row("tcp4 what<->*:*,Listen,").unwrap();
+        assert_eq!(row.port, None);
     }
 
     #[test]
