@@ -85,9 +85,11 @@ public struct LoginWindow: Equatable, Sendable {
         touch = login.failure == nil ? touchKey.map(Words.touch) : nil
         if let message = login.failure?.message {
             title = message.title
+            var opensMore = false
             // Only a connect opens the stopped tunnels, and only "Try Again" sends one.
             if !keyChanged, case .connect = login.failure?.action, let opens {
                 text = message.text + " " + opens
+                opensMore = true
             } else {
                 text = message.text
             }
@@ -101,12 +103,13 @@ public struct LoginWindow: Equatable, Sendable {
                     isEnabled: !login.isPaused)
                 : Choice("Try Again", .tryLoginAgain(login.id), isEnabled: !login.isPaused)
             // Also Close, or the Return after a password takes the reason away unread.
-            choices = [
+            let buttons = [
                 next,
                 Choice(
                     "Close", .close(.login(login.id)), isDefault: true,
                     isEnabled: !login.isPaused),
             ]
+            choices = opensMore ? buttons.connectingOpensToAnyone() : buttons
             return
         }
         let ask = login.prompt

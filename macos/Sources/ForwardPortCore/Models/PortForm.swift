@@ -246,7 +246,7 @@ public struct PortForm: Equatable, Sendable {
         self.isWarning = isWarning
         self.field = field
         self.confirm = confirm
-        self.confirmIsDefault = confirmIsDefault
+        self.confirmIsDefault = confirmIsDefault && Command.send(action).mayBeDefault
         self.action = action
         self.about = about
     }
