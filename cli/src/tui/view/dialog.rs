@@ -54,8 +54,8 @@ struct Content {
     title: String,
     is_warning: bool,
     lines: Vec<DialogLine>,
-    /// The line with the field that has the keys.
-    field: Option<usize>,
+    /// The line with the field that has the keys, and the last one of what is wrong with it.
+    field: Option<(usize, usize)>,
 }
 
 impl Content {
@@ -94,8 +94,13 @@ impl Content {
         self.wrapped(text, DialogLine::Strong);
     }
 
+    /// About the field with the keys, if it comes after it.
     fn problem(&mut self, text: Option<&str>) {
-        self.wrapped(text.unwrap_or_default(), DialogLine::Problem);
+        let Some(text) = text else { return };
+        self.wrapped(text, DialogLine::Problem);
+        if let Some((_, last)) = &mut self.field {
+            *last = self.lines.len() - 1;
+        }
     }
 
     fn blank(&mut self) {
@@ -104,7 +109,7 @@ impl Content {
 
     fn field(&mut self, label: &str, value: &str, width: usize, has_keys: bool) {
         if has_keys {
-            self.field = Some(self.lines.len());
+            self.field = Some((self.lines.len(), self.lines.len()));
         }
         let width = width.min(self.room().saturating_sub(cells(label) + 1));
         self.lines.push(DialogLine::Field {
@@ -129,7 +134,8 @@ impl Content {
         }
         let room = fits(keys.len());
         let field = self.field.filter(|_| app.follows_field);
-        first.dialog = window(first.dialog, field, self.lines.len(), room);
+        first.dialog = window(first.dialog, field.map(|it| it.1), self.lines.len(), room);
+        first.dialog = window(first.dialog, field.map(|it| it.0), self.lines.len(), room);
         let below = self.lines.len().saturating_sub(first.dialog + room);
         self.lines.truncate(first.dialog + room);
         self.lines.drain(..first.dialog);
@@ -240,8 +246,8 @@ fn login(state: &State, form: &LoginForm, wide: usize) -> Content {
     }
     let Some(ask) = question else {
         new_host_key(prompt, name, &mut content);
-        content.problem(form.problem);
-        if form.problem.is_some() {
+        for problem in form.problems() {
+            content.problem(Some(problem));
             content.blank();
         }
         return content;
@@ -250,8 +256,9 @@ fn login(state: &State, form: &LoginForm, wide: usize) -> Content {
     ask.quote.iter().for_each(|line| content.strong(line));
     content.blank();
     content.field(ask.field, "", 32, true);
+    form.problems()
+        .for_each(|problem| content.problem(Some(problem)));
     content.problem(prompt.wrong_answer.then_some(ask.wrong));
-    content.problem(form.problem);
     content.text(ask::NOTHING_SHOWS);
     content.blank();
     if !ask.warning.is_empty() {

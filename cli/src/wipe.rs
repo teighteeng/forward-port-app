@@ -3,9 +3,11 @@
 //! given back, whoever had it.
 //!
 //! Not covered: memory that a library keeps for its next use. Ours is wiped by hand with
-//! [`wipe`]. crossterm keeps the last bytes it has read from the terminal until as many others come:
-//! a pasted answer can stay there for as long as the screen is open. Typed letters come one by one
-//! and overwrite each other.
+//! [`wipe`]. crossterm never clears its own, in the program with the screen:
+//! - Its queue holds the last 128 events, so a typed answer is there letter by letter until so many
+//!   other keys have come.
+//! - Its buffer holds the last bytes from the terminal, so a pasted answer is there as one text until
+//!   as many other bytes come at once. That can be never.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::arch::asm;

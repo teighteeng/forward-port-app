@@ -13,6 +13,7 @@ pub mod keyboard;
 mod link;
 pub mod lists;
 pub mod login;
+pub mod seen;
 pub mod terminal;
 pub mod text;
 pub mod view;

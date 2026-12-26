@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use super::add_host::AddForm;
 use super::lists::{self, PortId};
 use super::login::LoginForm;
+use super::seen::Seen;
 use super::view::View;
 use super::words::{self, Down, Notice, ask};
 use crate::proto::reply::Error;
@@ -95,6 +96,14 @@ impl Filter {
     }
 }
 
+/// What a key does to a field.
+#[derive(Clone, Copy)]
+enum Edit {
+    Type(char),
+    Erase,
+    Empty,
+}
+
 /// A field for a port number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Number {
@@ -131,9 +140,13 @@ impl Number {
         }
     }
 
-    fn erase(&mut self) {
+    fn edit(&mut self, edit: Edit) {
+        match edit {
+            Edit::Type(c) => return self.push(c),
+            Edit::Erase => drop(self.text.pop()),
+            Edit::Empty => self.text.clear(),
+        }
         self.suggested = false;
-        self.text.pop();
     }
 
     fn port(&self) -> Option<u16> {
@@ -271,14 +284,18 @@ pub enum Command {
     ClearFilter,
     Type(Letter),
     Erase,
+    /// Takes everything out of the field.
+    Empty,
     /// So many fields on, or back.
     NextField(isize),
     Submit,
     /// The new host key is the right one.
     Trust,
     Cancel,
-    /// Move the text of a dialog that does not fit.
+    /// Move the text of a dialog that does not fit, by lines.
     Scroll(isize),
+    /// By as many lines as there are on the screen.
+    Page(isize),
 }
 
 /// What the program has to do.
@@ -312,6 +329,9 @@ pub struct App {
     pub dialog: Option<Dialog>,
     /// The first line of its text that is on the screen, see [`App::drawn`].
     pub scroll: usize,
+    /// So many lines of it are.
+    page: usize,
+    seen: Seen,
     /// The field with the keys stays in sight, until the user moves the text.
     pub follows_field: bool,
     /// Questions of logins that wait until nothing else has the keys. At most one per action.
@@ -343,6 +363,8 @@ impl Default for App {
             port_filter: Filter::default(),
             dialog: None,
             scroll: 0,
+            page: 0,
+            seen: Seen::default(),
             follows_field: true,
             waiting: vec![],
             notice: None,
@@ -520,6 +542,7 @@ impl App {
             Dialog::Login(form) if !form.is_new_host_key() => usize::MAX,
             _ => 0,
         };
+        self.seen = Seen::default();
         self.follows_field = true;
         self.dialog = Some(dialog);
     }
@@ -536,6 +559,7 @@ impl App {
     /// The program was stopped for a while, or is about to be. Nothing typed stays in memory that
     /// long.
     pub fn stopped(&mut self) {
+        self.seen = Seen::default();
         if let Some(Dialog::Login(form)) = &mut self.dialog {
             form.is_hidden();
         }
@@ -652,8 +676,13 @@ impl App {
                 None => form.is_hidden(),
             }
         }
-        if view.dialog.is_some() {
-            self.scroll = view.first.dialog;
+        match &view.dialog {
+            Some(dialog) => {
+                self.scroll = view.first.dialog;
+                self.page = dialog.lines.len();
+                self.seen.drawn(dialog, now);
+            }
+            None => self.seen = Seen::default(),
         }
     }
 
@@ -683,9 +712,17 @@ impl App {
                 self.stopped();
                 return vec![Effect::Suspend];
             }
-            Command::Scroll(step) => {
-                self.scroll = self.scroll.saturating_add_signed(step);
-                self.follows_field = false;
+            Command::Scroll(lines) => {
+                self.scroll_by(lines);
+                return vec![];
+            }
+            Command::Page(pages) => {
+                self.scroll_by(pages.saturating_mul(self.page.max(1) as isize));
+                return vec![];
+            }
+            // What is not on the screen yet comes first.
+            Command::Trust if !self.seen.is_all() => {
+                self.scroll = self.seen.lines;
                 return vec![];
             }
             command if matches!(self.dialog, Some(Dialog::Login(_))) => {
@@ -749,8 +786,9 @@ impl App {
                 *self.filter() = Filter::default();
                 self.filter_changed();
             }
-            Command::Type(letter) => self.edit(Some(letter.0)),
-            Command::Erase => self.edit(None),
+            Command::Type(letter) => self.edit(Edit::Type(letter.0)),
+            Command::Erase => self.edit(Edit::Erase),
+            Command::Empty => self.edit(Edit::Empty),
             // There are two.
             Command::NextField(_) => {
                 if let Some(Dialog::Port(form)) = &mut self.dialog {
@@ -777,7 +815,7 @@ impl App {
             // No name and no number has a line break, so the rest of it is what was meant.
             _ => {
                 let letters = text.reveal().chars().filter(|c| !c.is_control());
-                letters.for_each(|c| self.edit(Some(c)));
+                letters.for_each(|c| self.edit(Edit::Type(c)));
             }
         }
     }
@@ -794,8 +832,14 @@ impl App {
             }
             return vec![];
         }
-        self.follows_field = true;
-        let Some(answer) = form.perform(command, now) else {
+        // What it says about the answer can be out of sight.
+        if !std::mem::replace(&mut self.follows_field, true)
+            && command == Command::Submit
+            && form.problems().next().is_some()
+        {
+            return vec![];
+        }
+        let Some(answer) = form.perform(command, now, &self.seen) else {
             return vec![];
         };
         let id = form.prompt.id.clone();
@@ -956,24 +1000,26 @@ impl App {
         }
     }
 
-    /// Types a letter, or takes the last one away.
-    fn edit(&mut self, typed: Option<char>) {
+    fn scroll_by(&mut self, lines: isize) {
+        self.scroll = self.scroll.saturating_add_signed(lines);
+        self.follows_field = false;
+    }
+
+    fn edit(&mut self, edit: Edit) {
         if let Some(Dialog::Port(form)) = &mut self.dialog {
-            form.edit(|number| match typed {
-                Some(c) => number.push(c),
-                None => number.erase(),
-            });
+            form.edit(|number| number.edit(edit));
             return;
         }
         let filter = self.filter();
         if !filter.typing {
             return;
         }
-        match typed {
+        match edit {
             // No name is longer than what the lists can show.
-            Some(c) if filter.text.chars().count() < 60 => filter.text.push(c),
-            Some(_) => {}
-            None => drop(filter.text.pop()),
+            Edit::Type(c) if filter.text.chars().count() < 60 => filter.text.push(c),
+            Edit::Type(_) => {}
+            Edit::Erase => drop(filter.text.pop()),
+            Edit::Empty => filter.text.clear(),
         }
         self.filter_changed();
     }

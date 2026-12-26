@@ -571,6 +571,95 @@ fn a_host_that_needs_a_login_gets_one_with_enter() {
     ));
 }
 
+/// Below the edge of a small terminal nobody has compared the fingerprint.
+#[test]
+fn a_new_host_key_is_trusted_only_after_its_last_line() {
+    for size in [(40, 8), (60, 8), (66, 12), (80, 24)] {
+        let mut screen = logging_in();
+        screen.size = size;
+        screen.app.prompt(prompt("prompt-new-host-key"));
+        let mut has_seen = false;
+        for press in 0.. {
+            let view = screen.view();
+            let text = super::lines(&super::paint(&view, app::tui::draw::Colors::On)).join("\n");
+            has_seen |= text.contains("SHA256:");
+            screen.wait(Duration::from_millis(1100));
+            let is_at_the_end = view.dialog.unwrap().below == 0;
+            screen.keys("y");
+            let effects = screen.take_effects();
+            if is_at_the_end {
+                assert!(has_seen, "{size:?}");
+                assert_eq!(effects, answered("p1", Answer::TrustHostKey));
+                break;
+            }
+            // It shows the next part instead.
+            assert_eq!(effects, [], "{size:?}");
+            assert!(press < 10);
+        }
+    }
+    // Paging does not jump over a line either.
+    let mut screen = logging_in();
+    screen.size = (40, 8);
+    screen.app.prompt(prompt("prompt-new-host-key"));
+    let mut seen = vec![];
+    for _ in 0..12 {
+        let dialog = screen.view().dialog.unwrap();
+        for (place, _) in dialog.lines.iter().enumerate() {
+            seen.push(dialog.above + place);
+        }
+        screen.keys("pagedown");
+    }
+    seen.dedup();
+    assert!(seen.windows(2).all(|two| two[1] <= two[0] + 1), "{seen:?}");
+}
+
+#[test]
+fn ctrl_u_empties_the_field_and_ctrl_h_takes_one_letter() {
+    let mut screen = asked("prompt-key-passphrase");
+    screen.keys("oops! ctrl-u right! x! ctrl-h enter");
+    assert_eq!(screen.take_effects(), answered("p1", text("right")));
+    let mut screen = Screen::of("state-main");
+    screen.keys("a wrong! ctrl-u right! ctrl-h");
+    assert!(
+        screen
+            .dialog_words()
+            .contains("Name in the list righ Address")
+    );
+    screen.keys("esc / wrong! ctrl-u ma!");
+    assert_eq!(screen.app.host_filter.text, "ma");
+}
+
+/// The user goes on typing after the first letters were dropped, and sees no field that is too
+/// short.
+#[test]
+fn a_part_that_did_not_count_is_told_until_the_answer_goes() {
+    let mut screen = logging_in();
+    screen.app.prompt(prompt("prompt-key-passphrase"));
+    screen.view();
+    screen.keys("cor!");
+    screen.wait(Duration::from_millis(700));
+    screen.keys("rect!");
+    let words = screen.dialog_words();
+    assert!(
+        words.contains("Press ctrl-u, then type all of it"),
+        "{words}"
+    );
+    screen.keys("ctrl-u");
+    let words = screen.dialog_words();
+    assert!(!words.contains("do not count"), "{words}");
+    screen.keys("correct! enter");
+    assert_eq!(screen.take_effects(), answered("p1", text("correct")));
+
+    // The same after a stop.
+    let mut screen = asked("prompt-key-passphrase");
+    screen.keys("cor!");
+    screen.app.stopped();
+    screen.view();
+    screen.wait(Duration::from_secs(1));
+    screen.keys("rect!");
+    assert!(screen.dialog_words().contains("was thrown away"));
+}
+
 // Add and remove a host
 
 fn filled_in() -> Screen {

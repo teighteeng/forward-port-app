@@ -65,6 +65,11 @@ impl AddForm {
                 self.port_is_suggested &= FIELDS[self.on] != Field::Port;
                 self.texts[self.on].pop();
             }
+            Command::Empty => {
+                self.problem = None;
+                self.port_is_suggested &= FIELDS[self.on] != Field::Port;
+                self.texts[self.on].clear();
+            }
             Command::NextField(step) => {
                 let next = self.on as isize + step;
                 self.on = next.rem_euclid(FIELDS.len() as isize) as usize;

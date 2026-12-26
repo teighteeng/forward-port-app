@@ -7,6 +7,7 @@
 use std::time::{Duration, Instant};
 
 use super::app::Command;
+use super::seen::Seen;
 use super::words::ask;
 use crate::proto::prompt::Question;
 use crate::proto::{Answer, Prompt, Secret};
@@ -15,9 +16,6 @@ use crate::proto::{Answer, Prompt, Secret};
 /// the ones that follow them without a pause of this length.
 const PAUSE: Duration = Duration::from_millis(500);
 
-/// The same for an answer of one key.
-const TOO_SOON: Duration = Duration::from_secs(1);
-
 /// In bytes. ssh reads 1023 of an answer and leaves the rest out without a word.
 const LONGEST: usize = 1000;
 
@@ -25,11 +23,13 @@ const LONGEST: usize = 1000;
 pub struct LoginForm {
     pub prompt: Prompt,
     typed: Secret,
-    /// Since when it is on the screen.
-    shown: Option<Instant>,
+    is_shown: bool,
     /// The last key that did not count. Missing as soon as one has.
     early: Option<Instant>,
-    pub problem: Option<&'static str>,
+    /// A part of the answer can be missing. Nobody sees that in the field, so this stays until the
+    /// answer is sent or starts again.
+    missing: Option<&'static str>,
+    problem: Option<&'static str>,
     /// The answer is on its way. The dialog stays, so that no key gets to what is behind it.
     pub is_sent: bool,
 }
@@ -39,8 +39,9 @@ impl LoginForm {
         Self {
             prompt,
             typed: Secret::default(),
-            shown: None,
+            is_shown: false,
             early: None,
+            missing: None,
             problem: None,
             is_sent: false,
         }
@@ -52,30 +53,37 @@ impl LoginForm {
 
     /// It is on the screen now.
     pub fn is_drawn(&mut self, now: Instant) {
-        if self.shown.is_none() {
-            self.shown = Some(now);
+        if !std::mem::replace(&mut self.is_shown, true) {
             self.early = Some(now);
         }
     }
 
     /// The user cannot see the question for a while.
     pub fn is_hidden(&mut self) {
-        self.shown = None;
+        self.is_shown = false;
         if !self.typed.is_empty() {
             self.typed = Secret::default();
-            self.problem = Some(ask::FORGOTTEN);
+            self.missing = Some(ask::FORGOTTEN);
         }
+    }
+
+    pub fn problems(&self) -> impl Iterator<Item = &'static str> {
+        self.missing.into_iter().chain(self.problem)
     }
 
     /// Whether the user can have meant this question.
     fn counts(&mut self, now: Instant) -> bool {
-        if self.shown.is_none() {
+        if !self.is_shown {
             return false;
         }
         if let Some(early) = &mut self.early {
             if now.duration_since(*early) < PAUSE {
                 *early = now;
-                self.problem = Some(ask::TOO_EARLY);
+                if self.is_new_host_key() {
+                    self.problem = Some(ask::TOO_EARLY);
+                } else {
+                    self.missing = Some(ask::DROPPED);
+                }
                 return false;
             }
             self.early = None;
@@ -84,15 +92,12 @@ impl LoginForm {
     }
 
     /// The answer, if this was the key for it.
-    pub fn perform(&mut self, command: Command, now: Instant) -> Option<Answer> {
+    pub fn perform(&mut self, command: Command, now: Instant, seen: &Seen) -> Option<Answer> {
         if self.is_sent || !self.counts(now) {
             return None;
         }
         self.problem = None;
         let is_text = !self.is_new_host_key();
-        let is_too_soon = self
-            .shown
-            .is_none_or(|shown| now.duration_since(shown) < TOO_SOON);
         match command {
             Command::Type(letter) if is_text => {
                 match self.typed.reveal().len() + letter.0.len_utf8() > LONGEST {
@@ -100,11 +105,18 @@ impl LoginForm {
                     false => self.typed.push(letter.0),
                 }
             }
-            Command::Erase => self.typed.pop(),
-            Command::Submit if is_text => return self.submit(is_too_soon),
-            Command::Trust if !is_text => match is_too_soon {
-                true => self.problem = Some(ask::TOO_EARLY),
-                false => {
+            Command::Erase => {
+                self.typed.pop();
+                self.is_emptied();
+            }
+            Command::Empty => {
+                self.typed = Secret::default();
+                self.is_emptied();
+            }
+            Command::Submit if is_text => return self.submit(seen.is_read(now)),
+            Command::Trust if !is_text => match seen.is_read(now) {
+                false => self.problem = Some(ask::TOO_EARLY),
+                true => {
                     self.is_sent = true;
                     return Some(Answer::TrustHostKey);
                 }
@@ -113,6 +125,12 @@ impl LoginForm {
             _ => {}
         }
         None
+    }
+
+    fn is_emptied(&mut self) {
+        if self.typed.is_empty() {
+            self.missing = None;
+        }
     }
 
     /// All of it or nothing: nobody sees what is missing. It never sends the answer.
@@ -130,11 +148,11 @@ impl LoginForm {
         }
     }
 
-    fn submit(&mut self, is_too_soon: bool) -> Option<Answer> {
+    fn submit(&mut self, is_read: bool) -> Option<Answer> {
         if self.typed.is_empty() {
             // Only a server can want an empty line, for "press enter to continue".
             let may_be_empty = matches!(self.prompt.question, Question::ServerSays { .. });
-            if !may_be_empty || is_too_soon {
+            if !may_be_empty || !is_read {
                 self.problem = Some(match may_be_empty {
                     true => ask::TOO_EARLY,
                     false => ask::NOTHING_TYPED,

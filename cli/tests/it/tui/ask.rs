@@ -80,12 +80,23 @@ fn a_wrong_password_is_asked_again() {
     assert_eq!(pty.output().len(), before);
     pty.send("\r");
     for number in 1..3 {
-        read(&pty, "The server did not accept that");
-        assert_eq!(failed_passwords(&world), number);
-        pty.send(&format!("{TYPED}\r"));
-        pty.wait_for("Your answer is on its way");
+        pty.wait("the next question", |text| {
+            text.contains("The server did not accept that") && failed_passwords(&world) == number
+        });
+        read(&pty, "Nothing shows while you type");
+        pty.send(TYPED);
+        thread::sleep(Duration::from_millis(100));
+        // A busy machine can bring the keys together with the question.
+        while pty.text().contains("do not count") {
+            thread::sleep(Duration::from_millis(1100));
+            pty.send(&format!("\u{15}{TYPED}"));
+            thread::sleep(Duration::from_millis(100));
+        }
+        pty.send("\r");
     }
-    pty.wait_for("rig refused the login");
+    pty.wait("the refusal, without the dialog", |text| {
+        text.contains("rig refused the login") && !text.contains("Your answer is on its way")
+    });
     assert_eq!(failed_passwords(&world), 3);
     #[cfg(target_os = "linux")]
     assert_nowhere(&world, &pty, TYPED);
@@ -414,12 +425,23 @@ fn a_question_nobody_answers_says_so() {
     assert_killed_in_silence(&world);
 }
 
-/// All memory that this process can write to. `None` when the system does not let us read it.
+/// How a text is found in the memory of a process.
 #[cfg(target_os = "linux")]
-fn memory_has(pid: u32, wanted: &str) -> Option<bool> {
+#[derive(Debug, Default, PartialEq)]
+struct Traces {
+    as_text: bool,
+    /// Its letters, all with the same distance, as in a list of keys.
+    spread: bool,
+}
+
+/// In all memory that this process can write to. `None` when the system does not let us read it.
+#[cfg(target_os = "linux")]
+fn traces_in(pid: u32, wanted: &str) -> Option<Traces> {
     use std::io::{Read, Seek, SeekFrom};
     let maps = fs::read_to_string(format!("/proc/{pid}/maps")).unwrap();
     let mut memory = fs::File::open(format!("/proc/{pid}/mem")).ok()?;
+    let letters: Vec<_> = wanted.chars().map(|c| (c as u32).to_ne_bytes()).collect();
+    let mut traces = Traces::default();
     for line in maps.lines() {
         let mut words = line.split(' ');
         let (range, rights) = (words.next().unwrap(), words.next().unwrap());
@@ -439,18 +461,28 @@ fn memory_has(pid: u32, wanted: &str) -> Option<bool> {
             let (place, size) = (bytes.as_ptr().cast(), bytes.len());
             libc::memmem(place, size, wanted.as_ptr().cast(), wanted.len())
         };
-        if !found.is_null() {
-            return Some(true);
-        }
+        traces.as_text |= !found.is_null();
+        let words = bytes.as_chunks::<4>().0;
+        traces.spread |= (words.iter().enumerate())
+            .filter(|(_, word)| **word == letters[0])
+            .any(|(place, _)| {
+                (1..=16).any(|step| {
+                    let mut there = (0..).map(|n| words.get(place + n * step));
+                    letters
+                        .iter()
+                        .all(|letter| there.next().unwrap() == Some(letter))
+                })
+            });
     }
-    Some(false)
+    Some(traces)
 }
 
-/// Neither in the screen nor in the daemon, as soon as ssh has it. Only what is started here can
-/// be looked at, so this test starts the daemon itself.
+/// As soon as ssh has a typed answer, the daemon has no trace of it, and the screen has it nowhere as
+/// a text. The keys themselves are still in the queue of crossterm, see `wipe.rs`: this test says
+/// whether it finds them. Only what is started here can be looked at, so it starts the daemon.
 #[cfg(target_os = "linux")]
 #[test]
-fn an_answer_does_not_stay_in_memory() {
+fn a_typed_answer_is_not_kept_as_a_text() {
     let world = locked_world();
     let log = world.rig.dir.join("daemon-output");
     let file = fs::File::create(log).unwrap();
@@ -468,8 +500,8 @@ fn an_answer_does_not_stay_in_memory() {
         thread::sleep(Duration::from_millis(5));
     }
     thread::sleep(Duration::from_millis(200));
-    match memory_has(pty.pid(), TYPED) {
-        Some(has_it) => assert!(has_it, "this test would find nothing"),
+    match traces_in(pty.pid(), TYPED) {
+        Some(traces) => assert!(traces.as_text, "this test would find nothing"),
         None => {
             eprintln!("NOT TESTED: this system lets nobody read the memory of a process");
             let _ = daemon.kill();
@@ -479,9 +511,14 @@ fn an_answer_does_not_stay_in_memory() {
     }
     pty.send("\r");
     pty.wait_for("connected,");
-    assert_eq!(memory_has(pty.pid(), TYPED), Some(false), "the screen");
+    let screen = traces_in(pty.pid(), TYPED).unwrap();
+    assert!(!screen.as_text);
+    eprintln!(
+        "the keys are still in the screen's memory: {}",
+        screen.spread
+    );
     let worker = world.home.daemons()[0];
-    assert_eq!(memory_has(worker, TYPED), Some(false), "the daemon");
+    assert_eq!(traces_in(worker, TYPED), Some(Traces::default()));
     let limits = fs::read_to_string(format!("/proc/{}/limits", pty.pid())).unwrap();
     let core = limits.lines().find(|l| l.starts_with("Max core file size"));
     let numbers: Vec<_> = core.unwrap().split_whitespace().skip(4).take(2).collect();

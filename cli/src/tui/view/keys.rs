@@ -138,8 +138,8 @@ pub(super) fn scroll() -> Hint {
         key: "pgup/pgdn",
         label: "scroll",
         commands: vec![
-            (KeyCode::PageUp, Command::Scroll(-5)),
-            (KeyCode::PageDown, Command::Scroll(5)),
+            (KeyCode::PageUp, Command::Page(-1)),
+            (KeyCode::PageDown, Command::Page(1)),
         ],
     }
 }

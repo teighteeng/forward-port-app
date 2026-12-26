@@ -11,11 +11,13 @@ use crate::tui::text::cut_middle;
 
 pub const NOTHING_SHOWS: &str = "Nothing shows while you type. Used once and not saved.";
 
-pub const TOO_EARLY: &str = "! Keys from before this question do not count. Wait a second, then \
-                             answer it.";
+pub const TOO_EARLY: &str = "! That key came too early. Read the question, then answer it.";
+
+pub const DROPPED: &str =
+    "! Keys from before this question do not count. Press ctrl-u, then type all of it.";
 
 pub const FORGOTTEN: &str =
-    "! What you had typed was thrown away, because the question was gone. Type it again.";
+    "! What you had typed was thrown away, because the question was gone. Type all of it.";
 
 pub const SEVERAL_LINES: &str =
     "! The pasted text has a line break or a control character, so none of it was used.";

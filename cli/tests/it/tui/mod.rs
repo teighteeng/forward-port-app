@@ -7,6 +7,7 @@ mod keys;
 mod login;
 mod odd_data;
 mod pty;
+mod review;
 mod screens;
 mod session;
 mod surprises;
@@ -132,7 +133,10 @@ impl Screen {
 
     /// While the user still sees this view.
     pub fn press_on(&mut self, view: &View, code: KeyCode) {
-        let key = KeyEvent::new(code, KeyModifiers::NONE);
+        self.press_key(view, KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn press_key(&mut self, view: &View, key: KeyEvent) {
         if let Some(command) = keyboard::command(view, key) {
             let effects = self.app.perform(command, self.now);
             self.effects.extend(effects);
@@ -147,6 +151,12 @@ impl Screen {
                 letters.chars().for_each(|c| self.press(KeyCode::Char(c)));
                 continue;
             }
+            if let Some(letter) = word.strip_prefix("ctrl-") {
+                let code = KeyCode::Char(letter.parse().unwrap());
+                let view = self.view();
+                self.press_key(&view, KeyEvent::new(code, KeyModifiers::CONTROL));
+                continue;
+            }
             let (word, times) = word.split_once('*').unwrap_or((word, "1"));
             let code = match word {
                 "up" => KeyCode::Up,
@@ -157,6 +167,8 @@ impl Screen {
                 "backtab" => KeyCode::BackTab,
                 "backspace" => KeyCode::Backspace,
                 "end" => KeyCode::End,
+                "pageup" => KeyCode::PageUp,
+                "pagedown" => KeyCode::PageDown,
                 "home" => KeyCode::Home,
                 _ => KeyCode::Char(word.parse().unwrap_or_else(|_| panic!("no key {word}"))),
             };

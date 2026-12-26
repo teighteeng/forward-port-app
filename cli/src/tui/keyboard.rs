@@ -14,6 +14,9 @@ pub fn command(view: &View, key: KeyEvent) -> Option<Command> {
         return match (key.modifiers, key.code) {
             (KeyModifiers::CONTROL, KeyCode::Char('c')) => Some(Command::Quit),
             (KeyModifiers::CONTROL, KeyCode::Char('z')) => Some(Command::Suspend),
+            // As in every line of a terminal.
+            (KeyModifiers::CONTROL, KeyCode::Char('u')) if view.typing => Some(Command::Empty),
+            (KeyModifiers::CONTROL, KeyCode::Char('h')) if view.typing => Some(Command::Erase),
             _ => None,
         };
     }
