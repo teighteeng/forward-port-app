@@ -27,7 +27,8 @@ use super::{Daemon, Event, claim, log};
 use crate::paths::Paths;
 use crate::proto::action::OpenTo;
 use crate::proto::state::{
-    Answering, ClosedReason, Connection, Direction, Tunnel, TunnelStatus, WhoCanConnect,
+    Answering, ClosedReason, Connection, Direction, FileProblem, Tunnel, TunnelStatus,
+    WhoCanConnect,
 };
 use crate::proto::{HostId, TunnelId};
 use crate::scan::local::is_held;
@@ -155,8 +156,13 @@ impl Daemon {
     }
 
     pub fn recover(&mut self, found: Found) {
-        let boot = journal::this_boot();
+        let boot = super::this_boot(&self.paths);
         let session = match found {
+            // That build knows more about these tunnels than this one.
+            _ if self.saved.problem() == Some(FileProblem::NeedsNewerBuild) => {
+                log("saved.json is from a newer build: every connection from before is closed");
+                Session::default()
+            }
             Found::Session(session) => session,
             Found::Nothing => Session::default(),
             Found::NeedsNewerBuild => {
@@ -205,6 +211,8 @@ impl Daemon {
             is_kept
         });
 
+        let started = self.list_saved(boot.as_ref(), &mut tunnels);
+
         let mut waiting: Vec<_> = (tunnels.iter())
             .map(|entry| entry.host_id.clone())
             .filter(|host| !is_adopted(host))
@@ -231,6 +239,8 @@ impl Daemon {
             connections,
             tunnels,
         });
+        // After the journal: in a crash right now, they still start.
+        self.save_start(&started);
         if !masters.is_empty() {
             log(&format!("going on with {} connections", masters.len()));
         }
@@ -243,8 +253,12 @@ impl Daemon {
             }
         }
         for host_id in waiting {
-            if !self.links.contains_key(&host_id) {
-                self.bring_back(&host_id);
+            if self.links.contains_key(&host_id) || self.is_retrying(&host_id) {
+                continue;
+            }
+            match self.has_wanted_tunnel(&host_id) {
+                true => self.bring_back(&host_id),
+                false => self.host(&host_id).connection = self.at_rest(&host_id),
             }
         }
     }
@@ -288,10 +302,23 @@ impl Daemon {
     fn restore(&mut self, entry: &Entry) -> (bool, Option<Opened>) {
         self.ensure_host(&entry.host_id);
         let is_open = entry.phase == Phase::Open;
+        let saved = self.saved.get(&entry.id);
+        let is_saved = saved.is_some();
+        let (auto_reconnect, start_at_login) = match saved {
+            Some(saved) => (saved.auto_reconnect, saved.start_at_login),
+            None => (entry.auto_reconnect.unwrap_or(true), false),
+        };
+        // That file is written first when the user picks another port.
+        let (local_port, server_port) = match saved.filter(|_| !is_open) {
+            Some(saved) => (saved.local_port, saved.server_port),
+            None => (entry.local_port, entry.server_port),
+        };
+        let is_held = !is_open && !auto_reconnect && !entry.starting;
         let forwarded = Forwarded::new(entry.argument.clone());
         let mut opened = None;
         let mut status = match is_open {
             true => TunnelStatus::Open,
+            false if is_held => TunnelStatus::Stopped,
             false => TunnelStatus::Reconnecting,
         };
         let (direction, program) = match &entry.expose {
@@ -311,15 +338,15 @@ impl Daemon {
             id: entry.id.clone(),
             host_id: entry.host_id.clone(),
             direction,
-            local_port: entry.local_port,
-            server_port: entry.server_port,
+            local_port,
+            server_port,
             status: status.clone(),
             answering: Answering::NotChecked,
             program,
             program_before: None,
-            saved: false,
-            auto_reconnect: self.state.settings.auto_reconnect,
-            start_at_login: false,
+            saved: is_saved,
+            auto_reconnect,
+            start_at_login,
             needs_look: false,
         };
         let run = match &entry.expose {
@@ -331,15 +358,15 @@ impl Daemon {
                     })
                 });
                 let spec = Forward {
-                    local_port: entry.local_port,
+                    local_port,
                     address: entry.address,
-                    server_port: entry.server_port,
+                    server_port,
                 };
                 Some(Run::restored(Spec::Forward(spec), None, is_open))
             }
             Some(expose) => {
-                let (spec, mut watch) = Self::plan_expose(&tunnel, expose.open_to);
-                watch.behind.clone_from(&expose.behind);
+                let behind = expose.behind.clone();
+                let (spec, mut watch) = Self::plan_expose(&tunnel, expose.open_to, behind);
                 let has_no_name = (expose.behind.as_ref()).is_some_and(|it| it.program.is_none());
                 if is_open {
                     let stopped = watch.stopped.clone();
@@ -365,7 +392,8 @@ impl Daemon {
         };
         self.state.tunnels.push(Tunnel { status, ..tunnel });
         let runs = run.is_some();
-        if let Some(run) = run {
+        if let Some(mut run) = run {
+            (run.held, run.starting) = (is_held, entry.starting);
             self.runs.insert(entry.id.clone(), run);
         }
         (runs, opened)

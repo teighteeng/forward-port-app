@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io::{self, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf, absolute};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -92,6 +93,15 @@ impl Paths {
         self.state_dir.join("session.json")
     }
 
+    /// The saved tunnels, see [`crate::daemon`].
+    pub fn saved_file(&self) -> PathBuf {
+        self.state_dir.join("saved.json")
+    }
+
+    pub fn settings_file(&self) -> PathBuf {
+        self.state_dir.join("settings.json")
+    }
+
     /// One control socket for each host.
     pub fn sockets(&self) -> PathBuf {
         self.state_dir.join("s")
@@ -122,13 +132,34 @@ fn is_unfinished(name: &str) -> bool {
         return false;
     };
     let configs = ["ssh_config", LOGIN_SSH_CONFIG, UNASKED_SSH_CONFIG];
-    let is_ours = ["session", "hosts"].contains(&file) || configs.contains(&file);
+    let lists = ["session", "hosts", "saved", "settings"];
+    let is_ours = lists.contains(&file) || configs.contains(&file);
     is_ours && is_number(pid) && is_number(count)
 }
 
-/// In one step, so that nobody ever reads half of it and a crash leaves the old one.
+/// In one step, so that nobody ever reads half of it and a crash leaves the old one. When this
+/// returns, the new one is also there after a power cut. After an error it can be either.
 pub fn replace_file(file: &Path, text: &[u8]) -> io::Result<()> {
-    replace(file, text, true)
+    replace(file, text, true)?;
+    file.parent().map_or(Ok(()), sync_folder)
+}
+
+/// Until then, the new name of a file in it is only in memory.
+pub fn sync_folder(folder: &Path) -> io::Result<()> {
+    let folder = fs::File::open(folder)?;
+    let synced = folder.sync_all().or_else(|_| {
+        // On macOS that asks for more than some file systems can do.
+        // SAFETY: the folder is open, and the call touches no memory of ours.
+        match unsafe { libc::fsync(folder.as_raw_fd()) } {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
+    });
+    match synced {
+        // Some have nothing to write for a folder, and say it like this.
+        Err(e) if e.kind() == io::ErrorKind::InvalidInput => Ok(()),
+        synced => synced,
+    }
 }
 
 /// The same without waiting for the disk: the new one is there after a crash of this program, but
@@ -174,6 +205,8 @@ mod tests {
         for name in [
             "session.12.0",
             "hosts.12.345",
+            "saved.12.0",
+            "settings.12.0",
             "ssh_config_login.1.2",
             "ssh_config_unasked.1.2",
         ] {
@@ -185,6 +218,8 @@ mod tests {
             "session.12.",
             "session.12.x",
             "session.json.12.0",
+            "saved.json",
+            "saved.damaged-1798200000.json",
             "library.1.2",
             "daemon.lock",
         ] {

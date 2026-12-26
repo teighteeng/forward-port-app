@@ -1,5 +1,6 @@
 //! Commands and their `--json` output.
 
+mod saved;
 mod self_check;
 mod session;
 mod status;
@@ -32,9 +33,20 @@ fn usage() -> String {
   stop <local port | tunnel id>      close one tunnel
   stop --all                         close all tunnels and connections
 
+  saved                              the saved tunnels, which stay in the list when closed
+  save <local port | tunnel id>      save a tunnel
+  start <local port | tunnel id>     open one that is not open
+  forget <local port | tunnel id>    do not save it any more; an open one stays open
+
+  settings                           the settings
+  settings scan-every <seconds>      how often the ports are read, 5 to 3600
+  settings auto-reconnect <on|off>   whether new tunnels open again after a lost connection
+
   --anyone --yes with expose: open it to anyone who can reach the server, also when nobody
-                 can tell who that is
-  --json         one JSON object: the state, the host, the tunnel, or how it ended
+                 can tell who that is. With start: the same, for a tunnel that was closed
+                 because of that, or because another program has its port
+  --json         one JSON object: the state, the host, the tunnel, the list or settings, or
+                 how it ended
   --self-check   check that this machine is ready
   --version      version and build number
   -h, --help     this help
@@ -77,6 +89,22 @@ enum Command {
         which: String,
     },
     StopAll,
+    Saved,
+    Save {
+        which: String,
+    },
+    Forget {
+        which: String,
+    },
+    Start {
+        which: String,
+        open_to: OpenTo,
+    },
+    /// What is missing stays as it is.
+    Settings {
+        scan_every: Option<u32>,
+        auto_reconnect: Option<bool>,
+    },
 }
 
 /// The options that belong to one command.
@@ -134,8 +162,40 @@ impl Command {
             ["stop", which] => Self::Stop {
                 which: which.into(),
             },
+            ["saved"] => Self::Saved,
+            ["save", which] => Self::Save {
+                which: which.into(),
+            },
+            ["forget", which] => Self::Forget {
+                which: which.into(),
+            },
+            ["start", which] => Self::Start {
+                which: which.into(),
+                open_to,
+            },
+            ["settings"] => Self::Settings {
+                scan_every: None,
+                auto_reconnect: None,
+            },
+            ["settings", "scan-every", seconds] => Self::Settings {
+                scan_every: Some(
+                    (seconds.parse())
+                        .map_err(|_| format!("{seconds} is not a number of seconds"))?,
+                ),
+                auto_reconnect: None,
+            },
+            ["settings", "auto-reconnect", value @ ("on" | "off")] => Self::Settings {
+                scan_every: None,
+                auto_reconnect: Some(value == "on"),
+            },
+            ["settings", ..] => {
+                return Err(
+                    "settings takes scan-every <seconds> or auto-reconnect <on|off>".into(),
+                );
+            }
             [
-                "status" | "scan" | "forward" | "expose" | "stop" | "daemon" | "worker",
+                "status" | "scan" | "forward" | "expose" | "stop" | "saved" | "save" | "forget"
+                | "start" | "daemon" | "worker",
                 ..,
             ] => {
                 return Err(format!("wrong number of words after {}", words[0]));
@@ -145,8 +205,8 @@ impl Command {
         if flags.all {
             return Err("--all belongs to stop, without a port".into());
         }
-        if flags.anyone && !matches!(command, Self::Expose { .. }) {
-            return Err("--anyone belongs to expose".into());
+        if flags.anyone && !matches!(command, Self::Expose { .. } | Self::Start { .. }) {
+            return Err("--anyone belongs to expose or start".into());
         }
         Ok(command)
     }
@@ -252,6 +312,17 @@ fn talk(paths: &Paths, command: Command, json: bool) -> ExitCode {
         } => tunnels::expose(&mut session, host, *local, *server, *open_to, json),
         Command::Stop { which } => tunnels::stop(&mut session, which, json),
         Command::StopAll => tunnels::stop_all(&mut session, json),
+        Command::Saved => {
+            saved::print(&session, json);
+            Ok(())
+        }
+        Command::Save { which } => saved::save(&mut session, which, json),
+        Command::Forget { which } => saved::forget(&mut session, which, json),
+        Command::Start { which, open_to } => tunnels::start(&mut session, which, *open_to, json),
+        Command::Settings {
+            scan_every,
+            auto_reconnect,
+        } => saved::settings(&mut session, *scan_every, *auto_reconnect, json),
         Command::Status
         | Command::Screen
         | Command::SelfCheck

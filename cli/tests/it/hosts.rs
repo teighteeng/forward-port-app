@@ -527,11 +527,8 @@ fn a_hosts_file_of_a_newer_build_is_left_alone() {
     home.paths().make_state_dir().unwrap();
     let file = home.paths().hosts_file();
     for (text, problem) in [
-        (
-            r#"{"version":99,"hosts":[]}"#,
-            HostsFileProblem::NeedsNewerBuild,
-        ),
-        ("{", HostsFileProblem::Damaged),
+        (r#"{"version":99,"hosts":[]}"#, FileProblem::NeedsNewerBuild),
+        ("{", FileProblem::Damaged),
     ] {
         fs::write(&file, text).unwrap();
         let mut client = screen(&home);

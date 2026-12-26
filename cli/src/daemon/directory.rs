@@ -21,7 +21,7 @@ use super::{Asker, Daemon, Event, log};
 use crate::paths::Paths;
 use crate::proto::reply::{Error, Field, ValueProblem};
 use crate::proto::state::{
-    Connection, Host, HostSource, HostsFileProblem, Reach, Scan, Tunnel, TunnelStatus,
+    Connection, FileProblem, Host, HostSource, Reach, Scan, Tunnel, TunnelStatus,
 };
 use crate::proto::{ClientKind, ForeignText, HostId, Label, Outcome};
 use crate::ssh::added::{AddedHost, HostsFile};
@@ -48,7 +48,7 @@ const MAX_JUMPS: usize = 16;
 #[derive(Default)]
 pub struct Directory {
     /// What was there at the last look, to notice a change.
-    seen: Option<(u64, Result<HostsFile, HostsFileProblem>)>,
+    seen: Option<(u64, Result<HostsFile, FileProblem>)>,
     /// Empty when it cannot be used.
     file: HostsFile,
     /// Reading the settings of a host runs commands of the config, so only the ones that the
@@ -164,7 +164,7 @@ impl Daemon {
         let problem = file.as_ref().err().copied();
         if problem.is_some() && problem != self.state.hosts_file_problem {
             log(match problem {
-                Some(HostsFileProblem::NeedsNewerBuild) => {
+                Some(FileProblem::NeedsNewerBuild) => {
                     "hosts.json is from a newer build: left alone, added hosts are not listed"
                 }
                 _ => "hosts.json cannot be read: left alone, added hosts are not listed",
@@ -569,11 +569,21 @@ impl Daemon {
         }
         file.added.retain(|host| host.name != id.0);
         file.hidden.remove(&id.0);
+        // The tunnels first: if this ends in between, none is left for another host that gets the
+        // same name later.
+        let removed = match self.saved.remove_host(id) {
+            Ok(removed) => removed,
+            Err(error) => return refuse(error),
+        };
         if let Err(error) = self.save(file) {
+            self.saved.bring_back(removed);
             return refuse(error);
         }
-        // Ones that ended. Without the host they can never start again.
-        self.remove_tunnels_of(id);
+        // Without the host they can never start again.
+        for tunnel in self.tunnels_that_run(id) {
+            self.runs.remove(&tunnel);
+        }
+        self.state.tunnels.retain(|tunnel| tunnel.host_id != *id);
         self.drop_gone_hosts();
         done()
     }

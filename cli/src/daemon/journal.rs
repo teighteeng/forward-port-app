@@ -27,7 +27,7 @@ use super::probe::Behind;
 use super::{Daemon, log};
 use crate::paths::{Paths, replace_file_fast};
 use crate::proto::action::OpenTo;
-use crate::proto::state::TunnelStatus;
+use crate::proto::state::{Direction, Tunnel, TunnelStatus};
 use crate::proto::{HostId, Label, TunnelId};
 
 /// Raise it when an older build could not read the file or would not know that something is open.
@@ -66,7 +66,8 @@ pub struct Entry {
     pub id: TunnelId,
     pub host_id: HostId,
     pub phase: Phase,
-    /// It was open before, so the user has seen it and wants it back.
+    /// It was open before, so the user has seen it and wants it back, or it is a saved one that
+    /// starts at login.
     pub was_open: bool,
     pub local_port: u16,
     pub server_port: u16,
@@ -78,6 +79,40 @@ pub struct Entry {
     /// Missing for a forward.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expose: Option<Exposed>,
+    /// Its own setting. Missing when an older build wrote it, and then it counts as yes. For a
+    /// saved tunnel, `saved.json` has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_reconnect: Option<bool>,
+    /// It starts at login and was not open since, see [`super::hosts::Run::starting`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starting: bool,
+}
+
+impl Entry {
+    /// Of a saved one that starts at login. ssh has not been asked for anything yet.
+    pub fn waiting(tunnel: &Tunnel, behind: Option<Behind>) -> Self {
+        let exposed = |open_to| Exposed {
+            open_to,
+            behind,
+            ours: vec![],
+        };
+        Self {
+            id: tunnel.id.clone(),
+            host_id: tunnel.host_id.clone(),
+            phase: Phase::Waiting,
+            was_open: true,
+            local_port: tunnel.local_port,
+            server_port: tunnel.server_port,
+            argument: String::new(),
+            address: None,
+            expose: match tunnel.direction {
+                Direction::Forward => None,
+                Direction::Expose { asked_for, .. } => Some(exposed(asked_for)),
+            },
+            auto_reconnect: Some(tunnel.auto_reconnect),
+            starting: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -263,8 +298,12 @@ impl Journal {
             let mut tunnels = session.tunnels.iter_mut();
             match tunnels.find(|it| it.id == entry.id) {
                 Some(before) => {
-                    let was_open = before.was_open;
-                    *before = Entry { was_open, ..entry };
+                    *before = Entry {
+                        was_open: before.was_open,
+                        auto_reconnect: before.auto_reconnect,
+                        starting: before.starting,
+                        ..entry
+                    };
                 }
                 None => session.tunnels.push(entry),
             }
@@ -298,10 +337,11 @@ impl Daemon {
                 let Some(run) = self.runs.get(&entry.id) else {
                     return false;
                 };
-                entry.was_open = !run.new;
+                (entry.was_open, entry.starting) = (!run.new, run.starting);
                 let mut tunnels = self.state.tunnels.iter();
-                let is_open =
-                    tunnels.any(|it| it.id == entry.id && it.status == TunnelStatus::Open);
+                let tunnel = tunnels.find(|it| it.id == entry.id);
+                let is_open = tunnel.is_some_and(|it| it.status == TunnelStatus::Open);
+                entry.auto_reconnect = tunnel.map(|it| it.auto_reconnect);
                 let closing = |watch: &Watch| watch.closing.is_some();
                 if !run.sent {
                     entry.phase = Phase::Waiting;
@@ -309,6 +349,12 @@ impl Daemon {
                     entry.phase = Phase::Closing;
                 } else if is_open {
                     entry.phase = Phase::Open;
+                }
+                // Its port can have changed since. Also when it is sent: until its job starts, this
+                // entry is still the one from before.
+                if let (Phase::Waiting, Some(tunnel)) = (entry.phase, tunnel) {
+                    entry.local_port = tunnel.local_port;
+                    entry.server_port = tunnel.server_port;
                 }
                 // Before that, the watch does not know it yet.
                 if let (Phase::Open, Some(exposed), Some(watch)) =
@@ -364,6 +410,8 @@ mod tests {
             argument: "localhost:3001:[::1]:3000".into(),
             address: Some("::1".parse().unwrap()),
             expose,
+            auto_reconnect: Some(false),
+            starting: false,
         }
     }
 
@@ -401,6 +449,12 @@ mod tests {
         };
         let ours = text(VERSION);
         assert_eq!(parse(ours.as_bytes()), Found::Session(session()));
+        // From a build that did not have the setting yet.
+        let older = ours.replace(",\"auto_reconnect\":false", "");
+        let Found::Session(read) = parse(older.as_bytes()) else {
+            panic!("{older}");
+        };
+        assert!(read.tunnels.iter().all(|it| it.auto_reconnect.is_none()));
         let newer = text(VERSION + 1);
         assert_eq!(parse(newer.as_bytes()), Found::NeedsNewerBuild);
         // Even if nothing else in it makes sense here.

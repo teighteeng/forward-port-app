@@ -13,6 +13,7 @@ use super::check::Test;
 use super::expose::{Watch, set_who};
 use super::link::{self, Forward, Job, Report, Reporter, Spec};
 use super::login::Login;
+use super::probe::Behind;
 use super::{Asker, Daemon, Event, log};
 use crate::proto::action::OpenTo;
 use crate::proto::reply::Error;
@@ -30,6 +31,9 @@ const CLOSE_LIMIT: Duration = Duration::from_secs(2);
 
 /// For a "stop all" to be sure that nothing of an earlier daemon is left.
 const LEFTOVERS_LIMIT: Duration = Duration::from_secs(10);
+
+/// The longest time between two looks at what is behind a port that is open to anyone.
+const PUBLIC_CHECK: Duration = Duration::from_secs(10);
 
 const CANCELLED: Error = Error::LoginCancelled { timed_out: None };
 
@@ -154,6 +158,12 @@ pub struct Run {
     pub stop_askers: Vec<Asker>,
     /// Only of an expose.
     pub watch: Option<Watch>,
+    /// It starts at login and was not open since. Until then it comes back whatever its setting
+    /// says: the network can need longer than the start of the system.
+    pub starting: bool,
+    /// Its connection was lost, and it does not come back by itself. It waits until the user
+    /// connects or starts it, also when the connection comes back for another tunnel.
+    pub held: bool,
 }
 
 impl Run {
@@ -169,7 +179,19 @@ impl Run {
             open_askers: vec![],
             stop_askers: vec![],
             watch,
+            starting: false,
+            held: false,
         }
+    }
+
+    /// Now.
+    pub fn is_open(&mut self) {
+        (self.new, self.starting, self.tries, self.ended) = (false, false, 0, 0);
+    }
+
+    /// Nobody has asked ssh for it yet, and nothing speaks against that.
+    pub fn is_due(&self, now: Instant) -> bool {
+        !self.sent && !self.held && self.due.is_none_or(|due| due <= now)
     }
 }
 
@@ -209,21 +231,43 @@ impl Daemon {
         self.state.tunnels.iter_mut().find(|t| t.id == *id)
     }
 
-    pub fn remove_tunnel(&mut self, id: &TunnelId) {
+    /// It does not run any more, and its port is closed. A saved one stays in the list, any other
+    /// one leaves it.
+    pub fn end_tunnel(&mut self, id: &TunnelId) {
         self.runs.remove(id);
-        self.state.tunnels.retain(|tunnel| tunnel.id != *id);
+        let Some(tunnel) = self.tunnel(id).cloned() else {
+            return;
+        };
+        if tunnel.saved {
+            // What it is for, and not what has the port right now.
+            let agreed = self.agreed(&tunnel).and_then(|behind| behind.program);
+            if let Some(tunnel) = self.tunnel(id) {
+                shut(tunnel, TunnelStatus::NotRunning);
+                if tunnel.direction != Direction::Forward {
+                    (tunnel.program, tunnel.program_before) = (agreed, None);
+                }
+            }
+        } else {
+            self.state.tunnels.retain(|tunnel| tunnel.id != *id);
+        }
+        self.may_rest(&tunnel.host_id);
     }
 
-    /// All of a host, for when it goes or is disconnected. None of them may be open any more.
-    ///
-    /// For the task that builds saved tunnels (plan, task 12): when the host is removed, they
-    /// have to leave `saved.json` too. When it is only disconnected, the saved ones have to stay
-    /// in the list as `not_running`.
-    pub fn remove_tunnels_of(&mut self, host: &HostId) {
-        for tunnel in self.tunnels_that_run(host) {
-            self.runs.remove(&tunnel);
+    /// When its last tunnel has waited for the user and does not any more, a host is not `dropped`.
+    fn may_rest(&mut self, id: &HostId) {
+        let is_dropped = |host: &Host| host.connection == Connection::Dropped;
+        let mut hosts = self.state.hosts.iter();
+        if hosts.any(|host| host.id == *id && is_dropped(host)) {
+            self.host(id).connection = self.at_rest(id);
         }
-        self.state.tunnels.retain(|tunnel| tunnel.host_id != *host);
+    }
+
+    /// All of a host. None of them may be open any more.
+    fn end_tunnels_of(&mut self, host: &HostId) {
+        let tunnels = self.state.tunnels.iter();
+        let tunnels = tunnels.filter(|tunnel| tunnel.host_id == *host);
+        let tunnels: Vec<_> = tunnels.map(|tunnel| tunnel.id.clone()).collect();
+        tunnels.iter().for_each(|id| self.end_tunnel(id));
     }
 
     pub fn shut_tunnel(&mut self, id: &TunnelId, status: TunnelStatus) {
@@ -243,8 +287,17 @@ impl Daemon {
         if !self.knows(&host_id) {
             return self.reply(asker, failed(Error::NotFound, ForeignText::default()));
         }
+        let elsewhere = self.login_elsewhere(&host_id, &asker.0);
+        for tunnel in self.tunnels_that_run(&host_id) {
+            if let Some(run) = self.runs.get_mut(&tunnel).filter(|_| elsewhere.is_none()) {
+                run.held = false;
+            }
+        }
         match self.links.get_mut(&host_id) {
-            Some(link) if link.connected => self.reply(asker, done()),
+            Some(link) if link.connected => {
+                self.send_waiting_tunnels(&host_id);
+                self.reply(asker, done());
+            }
             Some(link) => match link.login_elsewhere(&asker.0) {
                 Some(error) => self.reply(asker, failed(error, ForeignText::default())),
                 None => link.askers.push(asker),
@@ -352,7 +405,7 @@ impl Daemon {
             closing.extend(self.masters.of(&id.0));
             let cancelled = failed(CANCELLED, ForeignText::default());
             self.end_link(&id, Connection::NotConnected, &cancelled);
-            self.remove_tunnels_of(&id);
+            self.end_tunnels_of(&id);
         }
         // Else a crash right now would bring them back.
         self.write_journal();
@@ -416,7 +469,7 @@ impl Daemon {
         if let Some(error) = self.login_elsewhere(&host_id, &asker.0) {
             return self.reply(asker, refuse(error));
         }
-        if let Some(reason) = self.used_by_tunnel(local_port) {
+        if let Some(reason) = self.used_by_tunnel(local_port, None) {
             let error = Error::Refused {
                 reason,
                 tunnel_id: None,
@@ -424,7 +477,7 @@ impl Daemon {
             return self.reply(asker, refuse(error));
         }
         let id = self.add_tunnel(host_id, Direction::Forward, local_port, server_port);
-        self.run_tunnel(id, true, asker);
+        self.run_tunnel(id, true, None, asker);
     }
 
     /// To the list only.
@@ -435,8 +488,14 @@ impl Daemon {
         local_port: u16,
         server_port: u16,
     ) -> TunnelId {
-        self.last_number += 1;
-        let id = TunnelId(format!("{}-{}", self.tunnel_prefix, self.last_number));
+        // A saved one can be from a time when the clock said the same.
+        let id = loop {
+            self.last_number += 1;
+            let id = TunnelId(format!("{}-{}", self.tunnel_prefix, self.last_number));
+            if self.tunnel(&id).is_none() {
+                break id;
+            }
+        };
         self.state.tunnels.push(Tunnel {
             id: id.clone(),
             host_id,
@@ -461,8 +520,8 @@ impl Daemon {
         let Some(tunnel) = self.tunnel(&id) else {
             return self.reply(asker, refuse(Error::NotFound));
         };
-        let (local_port, server_port) = (tunnel.local_port, tunnel.server_port);
-        let (host_id, direction) = (tunnel.host_id.clone(), tunnel.direction.clone());
+        let tunnel = tunnel.clone();
+        let host_id = tunnel.host_id.clone();
         // A closed one waits for the user to choose, and this is not a choice.
         let is_closed = matches!(tunnel.status, TunnelStatus::Closed { .. });
         let is_stopped = tunnel.status == TunnelStatus::Stopped;
@@ -475,57 +534,117 @@ impl Daemon {
         // It still knows the program that the user agreed to.
         if let Some(run) = self.runs.get_mut(&id) {
             run.open_askers.push(asker.clone());
+            (run.held, run.starting) = (false, false);
             self.shut_tunnel(&id, TunnelStatus::Opening);
             return self.open_when_connected(&host_id, asker);
         }
-        let taken = match direction {
-            Direction::Forward => self.used_by_tunnel(local_port),
-            Direction::Expose { .. } => self.exposed_by_tunnel(&host_id, server_port),
-        };
-        if let Some(reason) = taken {
-            let error = Error::Refused {
-                reason,
-                tunnel_id: Some(id),
-            };
-            return self.reply(asker, refuse(error));
+        if let Some(reason) = self.port_of_another(&tunnel) {
+            return self.refuse_port_of_another(id, reason, asker);
         }
-        self.run_tunnel(id, false, asker);
+        // Else a "start" would open the port for a program that nobody has agreed to.
+        let behind = self.agreed(&tunnel);
+        self.run_tunnel(id, false, behind, asker);
     }
 
-    /// For a tunnel that is in the list and does not run. Connects its host if needed.
-    pub fn run_tunnel(&mut self, id: TunnelId, new: bool, asker: Asker) {
+    /// Opens a tunnel that is not open on another port, and keeps that one.
+    pub fn change_port(&mut self, id: TunnelId, port: u16, asker: Asker) {
+        let refuse = |error| failed(error, ForeignText::default());
+        let Some(mut tunnel) = self.tunnel(&id).cloned() else {
+            return self.reply(asker, refuse(Error::NotFound));
+        };
+        // A closed one waits for another choice of the user.
+        let is_possible = matches!(
+            tunnel.status,
+            TunnelStatus::Refused { .. } | TunnelStatus::Stopped | TunnelStatus::NotRunning
+        );
+        if port == 0 || !is_possible {
+            return self.reply(asker, refuse(Error::NotPossible));
+        }
+        if let Some(error) = self.login_elsewhere(&tunnel.host_id, &asker.0) {
+            return self.reply(asker, refuse(error));
+        }
+        match tunnel.direction {
+            Direction::Forward => tunnel.local_port = port,
+            Direction::Expose { .. } => tunnel.server_port = port,
+        }
+        let taken = self.port_of_another(&tunnel);
+        let behind = self.agreed(&tunnel);
+        if let Err(error) = self.save_ports(&tunnel) {
+            return self.reply(asker, refuse(error));
+        }
+        self.runs.remove(&id);
+        if let Some(before) = self.tunnel(&id) {
+            *before = tunnel;
+        }
+        match taken {
+            Some(reason) => self.refuse_port_of_another(id, reason, asker),
+            None => self.run_tunnel(id, false, behind, asker),
+        }
+    }
+
+    /// For a tunnel that does not run. It stays in the list and says why.
+    fn refuse_port_of_another(&mut self, id: TunnelId, reason: Refusal, asker: Asker) {
+        let ssh_text = ForeignText::default();
+        let status = TunnelStatus::Refused {
+            reason: reason.clone(),
+            ssh_text: ssh_text.clone(),
+        };
+        self.shut_tunnel(&id, status);
+        if let Some(host_id) = self.tunnel(&id).map(|tunnel| tunnel.host_id.clone()) {
+            self.may_rest(&host_id);
+        }
+        let tunnel_id = Some(id);
+        self.reply(
+            asker,
+            failed(Error::Refused { reason, tunnel_id }, ssh_text),
+        );
+    }
+
+    /// Whether another tunnel runs on the port that this one would open.
+    pub fn port_of_another(&self, tunnel: &Tunnel) -> Option<Refusal> {
+        let itself = Some(&tunnel.id);
+        match tunnel.direction {
+            Direction::Forward => self.used_by_tunnel(tunnel.local_port, itself),
+            Direction::Expose { .. } => {
+                self.exposed_by_tunnel(&tunnel.host_id, tunnel.server_port, itself)
+            }
+        }
+    }
+
+    /// For a tunnel that is in the list and does not run. Connects its host if needed. `behind` is
+    /// the program that the user has agreed to, for an expose.
+    pub fn run_tunnel(&mut self, id: TunnelId, new: bool, behind: Option<Behind>, asker: Asker) {
         let tunnel = self.tunnel(&id).expect("the caller found it");
         shut(tunnel, TunnelStatus::Opening);
         let tunnel = tunnel.clone();
-        let (host_id, server_port) = (tunnel.host_id.clone(), tunnel.server_port);
-        let (spec, watch) = match tunnel.direction {
+        let (spec, watch) = self.plan(&tunnel, behind);
+        let run = Run {
+            new,
+            open_askers: vec![asker.clone()],
+            ..Run::restored(spec, watch, false)
+        };
+        self.runs.insert(id, run);
+        self.open_when_connected(&tunnel.host_id, asker);
+    }
+
+    /// The job for ssh, and what to remember.
+    pub fn plan(&mut self, tunnel: &Tunnel, behind: Option<Behind>) -> (Spec, Option<Watch>) {
+        match tunnel.direction {
             Direction::Expose { asked_for, .. } => {
-                let (spec, watch) = Self::plan_expose(&tunnel, asked_for);
+                let (spec, watch) = Self::plan_expose(tunnel, asked_for, behind);
                 (spec, Some(watch))
             }
             Direction::Forward => {
+                let server_port = tunnel.server_port;
+                let scan = &self.host(&tunnel.host_id).scan;
                 let spec = Forward {
                     local_port: tunnel.local_port,
-                    address: scan::reached_by(&self.host(&host_id).scan, server_port)
-                        .map(|(_, address)| address),
+                    address: scan::reached_by(scan, server_port).map(|(_, address)| address),
                     server_port,
                 };
                 (Spec::Forward(spec), None)
             }
-        };
-        let run = Run {
-            spec,
-            sent: false,
-            tries: 0,
-            due: None,
-            ended: 0,
-            new,
-            open_askers: vec![asker.clone()],
-            stop_askers: vec![],
-            watch,
-        };
-        self.runs.insert(id, run);
-        self.open_when_connected(&host_id, asker);
+        }
     }
 
     fn open_when_connected(&mut self, host_id: &HostId, asker: Asker) {
@@ -536,9 +655,10 @@ impl Daemon {
         }
     }
 
-    fn used_by_tunnel(&self, local_port: u16) -> Option<Refusal> {
+    fn used_by_tunnel(&self, local_port: u16, but: Option<&TunnelId>) -> Option<Refusal> {
         let user = self.state.tunnels.iter().find(|tunnel| {
-            tunnel.direction == Direction::Forward
+            Some(&tunnel.id) != but
+                && tunnel.direction == Direction::Forward
                 && tunnel.local_port == local_port
                 && self.runs.contains_key(&tunnel.id)
         })?;
@@ -556,14 +676,14 @@ impl Daemon {
         };
         let host_id = tunnel.host_id.clone();
         let Some(run) = self.runs.get_mut(&id) else {
-            self.remove_tunnel(&id);
+            self.end_tunnel(&id);
             return self.reply(asker, done());
         };
         let cancelled = failed(CANCELLED, ForeignText::default());
         let open_askers = std::mem::take(&mut run.open_askers);
         reply_all(&mut self.replies, open_askers, &cancelled);
         if !run.sent {
-            self.remove_tunnel(&id);
+            self.end_tunnel(&id);
             self.cancel_login_without_action(&host_id);
             return self.reply(asker, done());
         }
@@ -753,15 +873,20 @@ impl Daemon {
         due.iter().for_each(|id| self.scan_host(id, None));
         let screens = self.clients.values().any(|c| c.kind != ClientKind::Command);
         let is_wanted = screens || self.exposes_something();
+        // The setting is about lists. This is what closes a port when its program changes.
+        let every = match self.exposes_to_anyone() {
+            true => every.min(PUBLIC_CHECK),
+            false => every,
+        };
         if is_wanted && self.local_scans.is_due(every) && self.state.local_scan != Scan::NoTool {
             self.scan_this_machine(None);
         }
     }
 
     pub fn is_watched(&self, id: &HostId) -> bool {
+        let runs = |id| self.runs.get(id).is_some_and(|run| !run.held);
         self.clients.values().any(|c| c.shows.as_ref() == Some(id))
-            || (self.state.tunnels.iter())
-                .any(|tunnel| tunnel.host_id == *id && self.runs.contains_key(&tunnel.id))
+            || (self.state.tunnels.iter()).any(|tunnel| tunnel.host_id == *id && runs(&tunnel.id))
     }
 
     // Reports
@@ -887,11 +1012,8 @@ impl Daemon {
         let only_asked = self.is_handing_over();
         let mut unknown = Vec::new();
         for tunnel in self.state.tunnels.iter_mut().filter(|t| t.host_id == *id) {
-            let is_due = |run: &&mut Run| {
-                !run.sent
-                    && run.due.is_none_or(|due| due <= now)
-                    && !(only_asked && run.open_askers.is_empty())
-            };
+            let is_due =
+                |run: &&mut Run| run.is_due(now) && !(only_asked && run.open_askers.is_empty());
             let Some(run) = self.runs.get_mut(&tunnel.id).filter(is_due) else {
                 continue;
             };
@@ -906,6 +1028,7 @@ impl Daemon {
                 spec.behind.clone_from(&watch.behind);
                 // With nobody there who waits, the daemon asks again later.
                 spec.waits_for_release = !run.new && !run.open_askers.is_empty();
+                spec.has_to_see = run.starting;
                 tunnel.status = TunnelStatus::Checking;
             } else if tunnel.status == TunnelStatus::Stopped {
                 tunnel.status = TunnelStatus::Reconnecting;
@@ -1012,7 +1135,7 @@ impl Daemon {
         let Some(run) = self.runs.get_mut(id) else {
             return;
         };
-        (run.new, run.tries, run.ended) = (false, 0, 0);
+        run.is_open();
         let outcome = Outcome::Done {
             tunnel_id: Some(id.clone()),
             host_id: None,
@@ -1040,7 +1163,7 @@ impl Daemon {
         let outcome = failed(error, ssh_text.clone());
         reply_all(&mut self.replies, run.open_askers, &outcome);
         if leaves {
-            self.remove_tunnel(id);
+            self.end_tunnel(id);
         } else if let Some(tunnel) = self.tunnel(id) {
             shut(tunnel, TunnelStatus::Refused { reason, ssh_text });
         }
@@ -1057,7 +1180,7 @@ impl Daemon {
         }
         let stop_askers = std::mem::take(&mut run.stop_askers);
         reply_all(&mut self.replies, stop_askers, &done());
-        self.remove_tunnel(id);
+        self.end_tunnel(id);
     }
 }
 

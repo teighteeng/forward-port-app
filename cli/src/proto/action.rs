@@ -61,13 +61,14 @@ pub enum Action {
     AllowAnyone {
         tunnel_id: TunnelId,
     },
-    /// Try again on another port: the local one of a forward, the server's of an expose.
+    /// Try again on another port: the local one of a forward, the server's of an expose. For a
+    /// tunnel that is refused, stopped or not running.
     ChangePort {
         tunnel_id: TunnelId,
         port: u16,
     },
     /// A field that is left out stays as it is. `saved: false` on a tunnel that is not
-    /// running removes it.
+    /// running removes it. Only a saved one can start at login, so `saved: false` ends that too.
     ChangeTunnel {
         tunnel_id: TunnelId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,7 +98,7 @@ pub enum Action {
         host_id: HostId,
         hidden: bool,
     },
-    /// A field that is left out stays as it is.
+    /// A field that is left out stays as it is. The scan time can be 5 to 3600 seconds.
     ChangeSettings {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scan_every_seconds: Option<u32>,

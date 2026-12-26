@@ -15,6 +15,7 @@ use super::hosts::{Probe, Run, done, failed, reply_all, shut};
 use super::journal::Exposed;
 use super::link::{Job, Spec};
 use super::probe::{Behind, Expose, Forwarded, Here};
+use super::saved::shown;
 use super::{Asker, Daemon, log};
 use crate::proto::action::OpenTo;
 use crate::proto::reply::Error;
@@ -161,7 +162,7 @@ impl Daemon {
         if let Some(error) = self.login_elsewhere(&host_id, &asker.0) {
             return self.reply(asker, refuse(error));
         }
-        if let Some(reason) = self.exposed_by_tunnel(&host_id, server_port) {
+        if let Some(reason) = self.exposed_by_tunnel(&host_id, server_port, None) {
             let error = Error::Refused {
                 reason,
                 tunnel_id: None,
@@ -182,26 +183,34 @@ impl Daemon {
             who_can_connect: WhoCanConnect::Nobody,
         };
         let id = self.add_tunnel(host_id, direction, local_port, server_port);
-        self.run_tunnel(id, true, asker);
+        self.run_tunnel(id, true, None, asker);
     }
 
     /// Also remembered for the next time it opens.
     pub fn allow_anyone(&mut self, id: TunnelId, asker: Asker) {
         let refuse = |error| failed(error, ForeignText::default());
-        let Some(tunnel) = self.tunnel(&id) else {
+        let Some(tunnel) = self.tunnel(&id).cloned() else {
             return self.reply(asker, refuse(Error::NotFound));
         };
-        let (host_id, server_port) = (tunnel.host_id.clone(), tunnel.server_port);
+        let host_id = tunnel.host_id.clone();
         if !matches!(tunnel.status, TunnelStatus::Closed { .. }) || self.runs.contains_key(&id) {
             return self.reply(asker, refuse(Error::NotPossible));
         }
         if let Some(error) = self.login_elsewhere(&host_id, &asker.0) {
             return self.reply(asker, refuse(error));
         }
-        if let Some(reason) = self.exposed_by_tunnel(&host_id, server_port) {
+        if let Some(reason) = self.port_of_another(&tunnel) {
             let tunnel_id = Some(id);
             return self.reply(asker, refuse(Error::Refused { reason, tunnel_id }));
         }
+        let seen = Tunnel {
+            program_before: None,
+            ..tunnel.clone()
+        };
+        if let Err(error) = self.save_agreement(&seen) {
+            return self.reply(asker, refuse(error));
+        }
+        let seen = shown(&seen);
         if let Some(tunnel) = self.tunnel(&id)
             && let Direction::Expose { asked_for, .. } = &mut tunnel.direction
         {
@@ -210,13 +219,19 @@ impl Daemon {
             // now, it is asked again.
             tunnel.program_before = None;
         }
-        self.run_tunnel(id, false, asker);
+        self.run_tunnel(id, false, seen, asker);
     }
 
-    /// Another tunnel that has this port of the server.
-    pub fn exposed_by_tunnel(&self, host_id: &HostId, server_port: u16) -> Option<Refusal> {
+    /// A tunnel, `but` not this one, that has this port of the server.
+    pub fn exposed_by_tunnel(
+        &self,
+        host_id: &HostId,
+        server_port: u16,
+        but: Option<&TunnelId>,
+    ) -> Option<Refusal> {
         let user = self.state.tunnels.iter().find(|tunnel| {
-            matches!(tunnel.direction, Direction::Expose { .. })
+            Some(&tunnel.id) != but
+                && matches!(tunnel.direction, Direction::Expose { .. })
                 && tunnel.host_id == *host_id
                 && tunnel.server_port == server_port
                 && self.runs.contains_key(&tunnel.id)
@@ -228,19 +243,17 @@ impl Daemon {
         })
     }
 
-    /// The job and what to remember for an expose that is about to run.
-    pub fn plan_expose(tunnel: &Tunnel, open_to: OpenTo) -> (Spec, Watch) {
-        // Else a "start" would open the port for a program that nobody has agreed to.
-        let program = (tunnel.program_before.as_ref()).or(tunnel.program.as_ref());
-        let watch = Watch::new(program.map(|program| Behind {
-            program: Some(program.clone()),
-        }));
+    /// The job and what to remember for an expose that is about to run, for the program that the
+    /// user has agreed to.
+    pub fn plan_expose(tunnel: &Tunnel, open_to: OpenTo, behind: Option<Behind>) -> (Spec, Watch) {
+        let watch = Watch::new(behind);
         let spec = Expose {
             local_port: tunnel.local_port,
             server_port: tunnel.server_port,
             open_to,
             behind: None,
             waits_for_release: false,
+            has_to_see: false,
             stopped: watch.stopped.clone(),
         };
         (Spec::Expose(spec), watch)
@@ -298,7 +311,7 @@ impl Daemon {
         let Some(run) = self.runs.get_mut(id) else {
             return;
         };
-        (run.new, run.tries, run.ended) = (false, 0, 0);
+        run.is_open();
         let Some(watch) = &mut run.watch else { return };
         watch.since = Some(since);
         watch.address = here.address;
@@ -340,7 +353,7 @@ impl Daemon {
         let outcome = failed(error, ForeignText::default());
         reply_all(&mut self.replies, run.open_askers, &outcome);
         if leaves {
-            return self.remove_tunnel(id);
+            return self.end_tunnel(id);
         }
         let exposed = run.watch.and_then(|watch| watch.behind);
         if let Some(tunnel) = self.tunnel(id) {
@@ -469,6 +482,22 @@ impl Daemon {
     /// This machine is scanned for them, also without a screen.
     pub fn exposes_something(&self) -> bool {
         self.runs.values().any(|run| run.watch.is_some())
+    }
+
+    /// Whether another program could get a port that is open to anyone, or that opens to anyone
+    /// again with its connection.
+    pub fn exposes_to_anyone(&self) -> bool {
+        self.state.tunnels.iter().any(|tunnel| {
+            let is_asked = matches!(
+                tunnel.direction,
+                Direction::Expose {
+                    asked_for: OpenTo::Anyone,
+                    ..
+                }
+            );
+            is_asked && self.runs.contains_key(&tunnel.id)
+                || who(tunnel).is_some_and(WhoCanConnect::maybe_anyone)
+        })
     }
 }
 

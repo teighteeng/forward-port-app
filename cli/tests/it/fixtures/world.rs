@@ -214,6 +214,8 @@ pub fn state(hosts: Vec<Host>, tunnels: Vec<Tunnel>) -> State {
         },
         warnings: vec![],
         hosts_file_problem: None,
+        saved_file_problem: None,
+        settings_file_problem: None,
     }
 }
 

@@ -375,6 +375,8 @@ fn forward(
         argument: argument.clone(),
         address: spec.address,
         expose: None,
+        auto_reconnect: None,
+        starting: false,
     });
     written.map_err(|text| refused(Refusal::Other, &text))?;
     let ask = || master.control(&["-O", "forward", "-L", &argument]);

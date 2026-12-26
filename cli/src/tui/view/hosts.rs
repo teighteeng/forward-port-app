@@ -57,6 +57,8 @@ pub(super) fn build(app: &App, width: usize, height: usize, first: &mut First) -
         // Beside a host there is no room for whole sentences.
         let mut texts: Vec<_> = state.warnings.iter().map(words::warning).collect();
         texts.extend(state.hosts_file_problem.map(words::hosts_file));
+        texts.extend(state.saved_file_problem.map(|_| words::saved_file()));
+        texts.extend(state.settings_file_problem.map(words::settings_file));
         texts.extend(words::reconnecting(state));
         pane.banner = banner(&texts, width.saturating_sub(6), room / 2);
         if !pane.banner.is_empty() {

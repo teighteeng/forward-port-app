@@ -258,7 +258,7 @@ impl Daemon {
             }
             away.extend(gone);
             match run.new {
-                true => self.remove_tunnel(&tunnel),
+                true => self.end_tunnel(&tunnel),
                 false => self.shut_tunnel(&tunnel, TunnelStatus::Stopped),
             }
         }
