@@ -1,6 +1,7 @@
 //! The connection to the daemon: what the screen says when it ends, and what it forgets.
 
 use super::{Screen, fixture};
+use app::client::Update;
 use app::proto::reply::Error;
 use app::proto::state::Connection;
 use app::proto::{Action, ActionId, Answer, ClientId, DaemonMessage, HostId, Outcome, PromptId};
@@ -29,14 +30,19 @@ fn an_old_state_goes_with_its_connection() {
 #[test]
 fn only_a_final_end_waits_for_the_user() {
     let mut screen = Screen::of("state-main");
-    for down in [Down::Starting, Down::Handover, Down::Lost] {
+    for down in [
+        Down::Starting,
+        Down::WaitingToTakeOver,
+        Down::Handover,
+        Down::Lost,
+    ] {
         screen.app.went_down(down);
         assert!(!screen.text().contains("r try again"));
         assert_eq!(screen.keys("r").take_effects(), []);
     }
-    screen.app.went_down(Down::UpdateNeeded {
-        daemon_is_older: false,
-    });
+    screen
+        .app
+        .went_down(Down::UpdateNeeded(Update::UseTheNewerOne));
     assert!(screen.text().contains("Update needed"));
     assert!(screen.text().contains("r try again"));
     // Twice would start two connections.

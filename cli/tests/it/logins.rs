@@ -78,7 +78,7 @@ fn wait_for_questions(world: &World, count: usize) {
 }
 
 /// Reads on until a question comes.
-fn prompt(client: &mut Raw) -> Prompt {
+pub fn prompt(client: &mut Raw) -> Prompt {
     loop {
         match client.read() {
             Some(DaemonMessage::State(state)) => client.state = Some(state),
@@ -96,7 +96,7 @@ pub fn ask(client: &mut Raw, name: &str) -> Prompt {
     prompt
 }
 
-fn answer(client: &mut Raw, prompt: &Prompt, answer: Answer) {
+pub fn answer(client: &mut Raw, prompt: &Prompt, answer: Answer) {
     let prompt_id = prompt.id.clone();
     client.send(&ClientMessage::Answer { prompt_id, answer });
 }

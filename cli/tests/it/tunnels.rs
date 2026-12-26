@@ -16,6 +16,7 @@ use app::proto::{
     ClientKind, ClosingReason, DaemonMessage, Hello, HostId, Outcome, PROTOCOL, State, TunnelId,
 };
 use app::ssh::master::{Failure, Master, Masters};
+use app::ssh::way::Way;
 
 use crate::client::{Raw, is_done, signal, wait_until};
 use crate::rig::{HOST, Rig, StateDir, free_port, write_private};
@@ -479,29 +480,6 @@ fn a_stop_works_while_the_master_hangs() {
 }
 
 #[test]
-fn a_lost_connection_stops_its_tunnels_and_they_can_start_again() {
-    let world = World::new();
-    let tunnel = world.forward(program("hello"));
-    let mut client = Raw::join(&world.home);
-    signal(world.master(), "-KILL");
-    let state = client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Stopped);
-    assert_eq!(state.hosts[0].connection, Connection::Dropped);
-    assert_eq!(state.hosts[0].scan, Scan::NotScanned);
-    assert!(state.tunnels[0].needs_look);
-    assert_eq!(ask(tunnel.local_port), None);
-
-    let start = Action::Start {
-        tunnel_id: tunnel.id.clone(),
-    };
-    let started = client.act("a1", start);
-    assert!(is_done(&started), "{started:?}");
-    let state = client.state.take().unwrap();
-    assert_eq!(state.tunnels[0].status, TunnelStatus::Open);
-    assert_eq!(state.tunnels[0].id, tunnel.id);
-    assert_eq!(ask(tunnel.local_port).as_deref(), Some("hello"));
-}
-
-#[test]
 fn a_local_port_that_is_taken_is_explained() {
     let world = World::new();
     let busy = program("mine").to_string();
@@ -782,7 +760,7 @@ fn a_panic_closes_the_connections() {
         let mut masters = Masters::default();
         let master = Master::new(&paths, HOST);
         masters.add(master.clone());
-        assert_eq!(master.start(&[], || {}), Ok(()));
+        assert_eq!(master.start(&Way::default(), || {}), Ok(()));
         pid = master.pid().unwrap();
         assert!(is_running(pid));
         panic!("on purpose");
@@ -793,7 +771,10 @@ fn a_panic_closes_the_connections() {
     // One that is closed before it starts never starts.
     let master = Master::new(&paths, HOST);
     master.begin_close();
-    assert_eq!(master.start(&[], || {}), Err(Failure::Cancelled));
+    assert_eq!(
+        master.start(&Way::default(), || {}),
+        Err(Failure::Cancelled)
+    );
 }
 
 /// Connected like a program under Ctrl-Z, while the state keeps changing.

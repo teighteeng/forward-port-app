@@ -118,9 +118,8 @@ const CASES: &[Case] = &[
         "state-network-changed",
         "enter",
     ),
-    // The messages of these two say what does not work yet, until tasks 11 and 7. They are in
-    // `screens.txt`.
-    top("Dropped, automatic reconnect off", "state-dropped", "enter"),
+    case("Dropped, automatic reconnect off", "state-dropped", "enter"),
+    // Its message says what does not work yet, until task 13. It is in `screens.txt`.
     top(
         "Needs login after a failed reconnect",
         "state-needs-login",

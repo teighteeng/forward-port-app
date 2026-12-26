@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use app::proto::action::{Action, OpenTo};
 use app::proto::reply::Error;
 use app::proto::state::*;
-use app::proto::{ClientKind, ClosingReason, Outcome, PROTOCOL, State};
+use app::proto::{ClientKind, ClosingReason, DaemonMessage, Outcome, PROTOCOL, State};
 use serde_json::{Value, json};
 
 use crate::client::{Raw, is_done, signal, wait_until};
@@ -26,7 +26,7 @@ use crate::rig::{HOST, Rig, StateDir, free_port, write_private};
 use crate::tunnels::{World, ask, config_port, is_port_taken, is_running, program};
 
 /// Another test can take a free port before ssh does, then it is another one.
-fn forward_from_any_port(client: &mut Raw, host: &str, server_port: u16) -> u16 {
+pub fn forward_from_any_port(client: &mut Raw, host: &str, server_port: u16) -> u16 {
     for _ in 0..5 {
         let local_port = free_port();
         let action = Action::Forward {
@@ -83,7 +83,7 @@ fn shown(state: &State) -> (BTreeSet<u16>, BTreeSet<u16>) {
 }
 
 /// The server closes the ports of a connection a moment after its end.
-fn assert_as_shown(world: &World) {
+pub fn assert_as_shown(world: &World) {
     let mut last = None;
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
@@ -135,12 +135,12 @@ fn crash(world: &World, killed: Killed) -> Raw {
     client(world)
 }
 
-fn is_connected(state: &State) -> bool {
+pub fn is_connected(state: &State) -> bool {
     let host = state.hosts.iter().find(|host| host.id == HOST.into());
     host.is_some_and(|host| matches!(host.connection, Connection::Connected { .. }))
 }
 
-fn journal(world: &World) -> Value {
+pub fn journal(world: &World) -> Value {
     let text = fs::read(world.home.paths().session_file()).unwrap();
     serde_json::from_slice(&text).unwrap()
 }
@@ -199,36 +199,163 @@ fn a_forward_stays_open() {
 /// daemon does not know the port from before, which is open to anyone.
 #[test]
 fn a_connection_that_cannot_be_found_at_first_ends_later() {
-    start_with_a_late_list(false);
+    comes_back_after_a_late_list(false);
 }
 
 /// Nor does its ssh answer, until the daemon has given up on that too.
 #[test]
 fn a_connection_that_does_not_answer_either_ends_later() {
-    start_with_a_late_list(true);
+    comes_back_after_a_late_list(true);
 }
 
-fn start_with_a_late_list(stopped: bool) {
+/// It never says that all is closed while that is not sure.
+#[test]
+fn stop_all_waits_for_the_end_of_a_connection_from_before() {
+    let (world, _, master) = start_with_a_late_list(true);
+    assert!(is_running(master));
+    world.ok(&["stop", "--all"]);
+    assert!(!is_running(master));
+    wait_until("the port is closed", || open_ports(&world).is_empty());
+    assert!(world.state().tunnels.is_empty());
+}
+
+/// Several connections that do not answer, and a list that comes too late: the first client after
+/// the crash waits 5 seconds and still gets its answer.
+#[test]
+fn old_connections_that_hang_do_not_hold_up_the_first_client() {
+    let names = ["two", "three"];
+    let world = World::with(Rig::start(), |config| {
+        let more = names.map(|name| config.replace("Host rig", &format!("Host {name}")));
+        format!("{config}\n{}", more.join("\n"))
+    });
+    world.forward(program("hello"));
+    let mut before = client(&world);
+    for name in names {
+        let host_id = name.into();
+        assert!(is_done(&before.act(name, Action::Connect { host_id })));
+        forward_from_any_port(&mut before, name, program("hello"));
+    }
+    let masters = world.home.masters();
+    assert_eq!(masters.len(), 3);
+    let slow = world.home.dir.join("slow-list");
+    fs::write(&slow, "").unwrap();
+    let path = with_ps(&world, &format!("[ -e {} ] && sleep 3", slow.display()));
+    world.home.kill_daemon_and_parent();
+    masters.iter().for_each(|&master| signal(master, "-STOP"));
+    let started = Instant::now();
+    let output = world.home.fwd(&["status"]).env("PATH", path).output();
+    let output = output.unwrap();
+    assert!(
+        output.status.success(),
+        "{:?}: {output:?}",
+        started.elapsed()
+    );
+    fs::remove_file(slow).unwrap();
+    let mut client = client(&world);
+    let state = client.wait_for_state(|state| {
+        let mut tunnels = state.tunnels.iter();
+        tunnels.all(|tunnel| tunnel.status == TunnelStatus::Open)
+    });
+    assert_eq!(state.tunnels.len(), 3);
+    assert!(!masters.iter().any(|&master| is_running(master)));
+    assert_as_shown(&world);
+}
+
+/// The daemon ends during a login, and nobody can list the processes for a while. The ssh of that
+/// login goes on and gets the socket before the one that the next daemon has started.
+#[test]
+fn an_ssh_from_before_that_gets_the_socket_first_is_not_taken_for_ours() {
+    let world = World::new();
+    let tunnel = world.forward(program("hello"));
+    let first = world.master();
+    let no_list = world.home.dir.join("no-list");
+    fs::write(&no_list, "").unwrap();
+    let path = with_ps(&world, &format!("[ -e {} ] && exit 1", no_list.display()));
+    world.home.kill_daemon_and_parent();
+    signal(first, "-KILL");
+    wait_until("the first ssh is gone", || !is_running(first));
+
+    // Both logins wait for the server.
+    let listener = format!("^sshd: .*{}/sshd_config.*listener", world.rig.dir.display());
+    let listener = processes(&["-f", &listener])[0].to_string();
+    let next_session = |other: Option<u32>| {
+        let started = Instant::now();
+        loop {
+            let found = processes(&["-P", &listener]);
+            if let Some(pid) = found.into_iter().find(|pid| Some(*pid) != other) {
+                signal(pid, "-STOP");
+                return pid;
+            }
+            assert!(started.elapsed() < PATIENCE, "no login");
+        }
+    };
+    let started = world.home.fwd(&["status"]).env("PATH", &path).status();
+    assert!(started.unwrap().success());
+    let connect = || Action::Connect {
+        host_id: HOST.into(),
+    };
+    client(&world).start("a", connect());
+    let old_session = next_session(None);
+    let old = world.master();
+    signal(world.home.daemons()[0], "-KILL");
+    let mut user = client(&world);
+    user.start("a", connect());
+    let session = next_session(Some(old_session));
+    assert_eq!(world.home.masters().len(), 2);
+
+    signal(old_session, "-CONT");
+    assert!(!is_done(&user.wait_for("a")));
+    let state = user.state.clone().unwrap();
+    assert_eq!(state.tunnels[0].status, TunnelStatus::Reconnecting);
+    assert_as_shown(&world);
+    // Its ssh is gone already.
+    let _ = Command::new("kill")
+        .args(["-CONT", &session.to_string()])
+        .output();
+    fs::remove_file(&no_list).unwrap();
+    let state = user.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Open);
+    assert_eq!(state.tunnels[0].id, tunnel.id);
+    assert_eq!(ask(tunnel.local_port).as_deref(), Some("hello"));
+    assert_ne!(world.master(), old);
+    assert_as_shown(&world);
+}
+
+fn processes(pgrep: &[&str]) -> Vec<u32> {
+    let output = Command::new("pgrep").args(pgrep).output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.lines().map(|line| line.parse().unwrap()).collect()
+}
+
+/// A `PATH` with a `ps` that runs these shell lines first.
+fn with_ps(world: &World, lines: &str) -> String {
+    let bin = world.home.dir.join("slow");
+    fs::create_dir(&bin).unwrap();
+    let script = format!("#!/bin/sh\n{lines}\nexec /usr/bin/ps \"$@\"\n");
+    write_private(&bin.join("ps"), &script);
+    fs::set_permissions(bin.join("ps"), fs::Permissions::from_mode(0o700)).unwrap();
+    format!("{}:/usr/bin:/bin", bin.display())
+}
+
+/// Right after the start, with an expose of the daemon before it and the ssh that has its port.
+fn start_with_a_late_list(stopped: bool) -> (World, Tunnel, u32) {
     let world = world(PUBLIC);
     let mut before = client(&world);
     let tunnel = open(&mut before, program("hello"), OpenTo::Anyone);
     let master = world.master();
-    let bin = world.home.dir.join("slow");
-    fs::create_dir(&bin).unwrap();
-    let count = bin.join("count");
-    let script = format!(
-        "#!/bin/sh\necho >>{0}\n[ $(wc -l <{0}) -le 4 ] && sleep 3\nexec /usr/bin/ps \"$@\"\n",
-        count.display()
-    );
-    write_private(&bin.join("ps"), &script);
-    fs::set_permissions(bin.join("ps"), fs::Permissions::from_mode(0o700)).unwrap();
+    let count = world.home.dir.join("count");
+    let late = "echo >>COUNT\n[ $(wc -l <COUNT) -le 4 ] && sleep 3";
+    let path = with_ps(&world, &late.replace("COUNT", &count.display().to_string()));
     world.home.kill_daemon_and_parent();
     if stopped {
         signal(master, "-STOP");
     }
-    let path = format!("{}:/usr/bin:/bin", bin.display());
     let started = world.home.fwd(&["status"]).env("PATH", path).status();
     assert!(started.unwrap().success());
+    (world, tunnel, master)
+}
+
+fn comes_back_after_a_late_list(stopped: bool) {
+    let (world, tunnel, master) = start_with_a_late_list(stopped);
     if stopped {
         assert!(is_running(master) && open_ports(&world).contains(&tunnel.server_port));
         signal(master, "-CONT");
@@ -240,27 +367,26 @@ fn start_with_a_late_list(stopped: bool) {
     }
     assert!(!is_running(master));
     assert_as_shown(&world);
-    // A connection of this daemon was not touched.
-    assert!(is_done(&client(&world).act(
-        "connect",
-        Action::Connect {
-            host_id: HOST.into()
-        }
-    )));
+    // It comes back when the port is free again, with the same answer about who can connect.
+    let mut client = client(&world);
+    let state = client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Open);
+    assert_eq!(state.tunnels[0].server_port, tunnel.server_port);
+    assert_eq!(who(&state.tunnels[0]), WhoCanConnect::Anyone);
     assert_as_shown(&world);
 }
 
 /// Its end is noticed, although it is not a child of this daemon.
 #[test]
-fn an_adopted_connection_that_drops_is_shown() {
+fn an_adopted_connection_that_drops_comes_back() {
     let world = World::new();
     let tunnel = world.forward(program("hello"));
     let mut client = crash(&world, Killed::ParentToo);
     client.wait_for_state(is_connected);
     signal(world.master(), "-KILL");
     let state = client.wait_for_state(|state| !is_connected(state));
-    assert_eq!(state.tunnels[0].status, TunnelStatus::Stopped);
+    assert_eq!(state.tunnels[0].status, TunnelStatus::Reconnecting);
     assert_eq!(state.tunnels[0].id, tunnel.id);
+    client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Open);
     assert_as_shown(&world);
 }
 
@@ -775,7 +901,11 @@ fn a_daemon_without_a_parent_hands_over_to_a_new_one() {
     let mut before = client(&world);
     let parent = world.home.parents()[0];
     signal(parent, "-KILL");
-    before.wait_closed(ClosingReason::Handover);
+    // Not a word about a handover: should the new one fail, this client starts one itself.
+    while let Some(message) = before.read() {
+        assert!(matches!(message, DaemonMessage::State(_)), "{message:?}");
+    }
+    world.ok(&["status"]);
     wait_until("there is a new one", || {
         let (daemons, parents) = (world.home.daemons(), world.home.parents());
         daemons.len() == 1 && daemons[0] != daemon && parents.len() == 1 && parents[0] != parent

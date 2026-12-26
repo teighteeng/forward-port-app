@@ -36,6 +36,8 @@ pub struct Login {
     answered: Vec<(u32, String)>,
     /// When each ssh asked for the first time.
     asked: BTreeMap<u32, Instant>,
+    /// The next login will most likely ask again. Not after a question about a new host key.
+    pub needs_somebody: bool,
 }
 
 struct Touch {
@@ -69,6 +71,7 @@ impl Login {
             touch: None,
             answered: vec![],
             asked: BTreeMap::new(),
+            needs_somebody: false,
         }
     }
 
@@ -98,6 +101,12 @@ impl Link {
             client_id: login.who.0.clone(),
             client: login.kind,
         })
+    }
+
+    /// A user is in the middle of this login.
+    pub fn asks_somebody(&self) -> bool {
+        let login = self.login.as_ref();
+        login.is_some_and(|login| login.has_asked() || login.touch.is_some())
     }
 
     fn update_the_clock(&self) {
@@ -146,6 +155,7 @@ impl Daemon {
         let start = *login.asked.entry(process).or_insert_with(Instant::now);
         let until = start + LOGIN_LIMIT;
         if asked.kind == "none" {
+            login.needs_somebody = true;
             login.touch = Some(Touch {
                 number,
                 until,
@@ -202,7 +212,9 @@ impl Daemon {
         };
         let waits = |login: &Login| {
             self.clients.contains_key(&login.who.0)
-                && (link.askers.contains(&login.who) || self.opens_tunnel_for(&login.who))
+                && (link.askers.contains(&login.who)
+                    || link.stopper.as_ref() == Some(&login.who)
+                    || self.opens_tunnel_for(&login.who))
         };
         link.login.as_ref().is_some_and(waits)
     }
@@ -245,9 +257,7 @@ impl Daemon {
                 continue;
             }
             away.extend(gone);
-            let new = run.new;
-            self.runs.remove(&tunnel);
-            match new {
+            match run.new {
                 true => self.remove_tunnel(&tunnel),
                 false => self.shut_tunnel(&tunnel, TunnelStatus::Stopped),
             }
@@ -288,6 +298,7 @@ impl Daemon {
             }
         };
         if let Some(open) = login.questions.pop_front() {
+            login.needs_somebody |= !asks_for_key;
             login.answered.push((open.process, open.text));
             open.helper.answer(answer);
         }

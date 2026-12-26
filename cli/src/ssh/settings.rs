@@ -29,6 +29,8 @@ pub struct Settings {
     pub global_known_hosts: String,
     /// As in `ConnectTimeout`.
     pub connect_timeout: String,
+    /// Its ssh can go through one that the user has started.
+    pub shares_connection: bool,
 }
 
 /// One host of `ProxyJump`. What is left out there comes from the host's own settings.
@@ -72,6 +74,7 @@ fn parse(text: &str) -> Option<Settings> {
         user_known_hosts: one("userknownhostsfile").unwrap_or_default(),
         global_known_hosts: one("globalknownhostsfile").unwrap_or_default(),
         connect_timeout: one("connecttimeout").unwrap_or_else(|| "none".into()),
+        shares_connection: one("controlpath").is_some_and(|path| path != "none"),
     })
 }
 

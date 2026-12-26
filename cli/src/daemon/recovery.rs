@@ -6,26 +6,28 @@
 //! not that one was about to open or to close.
 //!
 //! All this happens before the daemon handles its first event, so no client ever sees a state
-//! without a port that is open. A client waits 5 seconds for its welcome, which is enough: the
-//! only thing that takes time is a connection that hangs, and that gets 3.
+//! without a port that is open. A client waits 5 seconds for its welcome. That is enough for each
+//! thing that takes time here: a connection that hangs gets 3, and without a list of processes it
+//! is 2 for that list and 1 for all the old sockets together. What is left goes on afterwards.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::expose::Watch;
 use super::hosts::{Link, Run};
 use super::journal::{self, Entry, Found, Phase, Session};
-use super::link::{self, Forward, OpenForward, Opened, Reporter, Spec};
+use super::link::{self, Forward, OpenForward, Opened, Spec};
 use super::probe::{self, Forwarded};
-use super::{Daemon, claim, log};
+use super::{Daemon, Event, claim, log};
 use crate::paths::Paths;
 use crate::proto::action::OpenTo;
 use crate::proto::state::{
-    Answering, ClosedReason, Connection, Direction, DropCause, Tunnel, TunnelStatus, WhoCanConnect,
+    Answering, ClosedReason, Connection, Direction, Tunnel, TunnelStatus, WhoCanConnect,
 };
 use crate::proto::{HostId, TunnelId};
 use crate::scan::local::is_held;
@@ -66,59 +68,48 @@ pub fn close_everything(paths: &Paths) {
         if std::mem::take(&mut is_first) {
             // What it says made the daemon crash, for all we know.
             journal::delete(paths);
-            return end_all_but(paths, &[]);
+            let ended = Folder::new(&paths.state_dir).end_others(&[]);
+            end_sockets_but(paths, &[]);
+            return ended;
         }
         Folder::new(&paths.state_dir).end_others(&[])
     });
 }
 
-/// Also takes their sockets away. Whether they have all ended for certain.
-fn end_all_but(paths: &Paths, kept: &[Arc<Master>]) -> bool {
-    let ended = Folder::new(&paths.state_dir).end_others(&pids_of(kept));
-    if !ended {
-        log("cannot tell whether every ssh of an earlier daemon has ended: trying again");
-    }
-    let Ok(files) = fs::read_dir(paths.sockets()) else {
-        return ended;
-    };
-    for file in files.flatten() {
-        let is_kept = |master: &Arc<Master>| file.file_name() == master.socket_name();
-        if kept.iter().any(is_kept) {
-            continue;
-        }
-        let socket = file.path();
-        if UnixStream::connect(&socket).is_ok() {
+/// Asks what still has a socket there to end, all at the same time, and takes the sockets away.
+fn end_sockets_but(paths: &Paths, kept: &[Arc<Master>]) {
+    let files = fs::read_dir(paths.sockets()).into_iter().flatten();
+    let is_kept = |name| kept.iter().any(|master| name == master.socket_name());
+    let others = files.flatten().filter(|file| !is_kept(file.file_name()));
+    let end = |socket: &Path| {
+        if UnixStream::connect(socket).is_ok() {
             // Its process is not in the list, or there was no list.
-            let mut command = ssh::control(&socket);
+            let mut command = ssh::control(socket);
             command.args(["-O", "exit"]).args(ssh::ANY_HOST);
             let _ = run(command, b"", EXIT_LIMIT);
         }
-        let _ = fs::remove_file(&socket);
-    }
-    ended
+        let _ = fs::remove_file(socket);
+    };
+    thread::scope(|scope| {
+        for file in others {
+            let started = thread::Builder::new().spawn_scoped(scope, move || end(&file.path()));
+            if let Err(e) = started {
+                log(&format!("cannot end an ssh of an earlier daemon: {e}"));
+            }
+        }
+    });
 }
 
 fn pids_of(masters: &[Arc<Master>]) -> Vec<u32> {
     masters.iter().filter_map(|master| master.pid()).collect()
 }
 
-/// While the daemon does its work: what it starts meanwhile is left alone.
-fn go_on_ending(paths: &Paths, kept: Vec<u32>) {
-    let folder = Folder::new(&paths.state_dir);
-    let started = thread::Builder::new().spawn(move || {
-        until_done(|| folder.end_others(&kept));
-        log("every ssh of an earlier daemon has ended");
-    });
-    if let Err(e) = started {
-        log(&format!("cannot try again: {e}"));
-    }
-}
-
 /// The connections to go on with.
-fn find_masters(paths: &Paths, session: &Session) -> Vec<(HostId, Arc<Master>)> {
-    let Some(rows) = processes::list() else {
-        return vec![];
-    };
+fn find_masters(
+    paths: &Paths,
+    session: &Session,
+    rows: &[processes::Row],
+) -> Vec<(HostId, Arc<Master>)> {
     let tunnels_of = |host: &HostId| -> Vec<&Entry> {
         let tunnels = session.tunnels.iter();
         tunnels.filter(|entry| entry.host_id == *host).collect()
@@ -130,7 +121,7 @@ fn find_masters(paths: &Paths, session: &Session) -> Vec<(HostId, Arc<Master>)> 
         if connection.probe.is_some() || !tunnels.iter().all(is_known) {
             return None;
         }
-        let master = Master::adopt(paths, &host.0, connection.pid, &rows)?;
+        let master = Master::adopt(paths, &host.0, connection.pid, rows)?;
         let is_there = |entry: &&Entry| {
             entry.phase != Phase::Open || entry.expose.is_some() || is_held(entry.local_port)
         };
@@ -147,6 +138,22 @@ fn find_masters(paths: &Paths, session: &Session) -> Vec<(HostId, Arc<Master>)> 
 }
 
 impl Daemon {
+    /// While the daemon does its work: what it starts meanwhile is left alone. Nothing comes back
+    /// before the end of this, or it would find its own old port taken.
+    fn go_on_ending(&mut self, kept: Vec<u32>) {
+        let folder = Folder::new(&self.paths.state_dir);
+        let events = self.events.clone();
+        let started = thread::Builder::new().spawn(move || {
+            until_done(|| folder.end_others(&kept));
+            log("every ssh of an earlier daemon has ended");
+            let _ = events.send(Event::LeftoversGone);
+        });
+        match started {
+            Ok(_) => self.leftovers_since = Some(Instant::now()),
+            Err(e) => log(&format!("cannot try again: {e}")),
+        }
+    }
+
     pub fn recover(&mut self, found: Found) {
         let boot = journal::this_boot();
         let session = match found {
@@ -161,10 +168,17 @@ impl Daemon {
                 Session::default()
             }
         };
-        let masters = find_masters(&self.paths, &session);
+        let rows = processes::list();
+        let masters = (rows.as_ref()).map(|rows| find_masters(&self.paths, &session, rows));
+        let masters = masters.unwrap_or_default();
         let kept: Vec<_> = masters.iter().map(|(_, master)| master.clone()).collect();
-        if !end_all_but(&self.paths, &kept) {
-            go_on_ending(&self.paths, pids_of(&kept));
+        // Without a list now, another one would most likely come too late as well.
+        let folder = Folder::new(&self.paths.state_dir);
+        let ended = rows.is_some() && folder.end_others(&pids_of(&kept));
+        end_sockets_but(&self.paths, &kept);
+        if !ended {
+            log("cannot tell whether every ssh of an earlier daemon has ended: trying again");
+            self.go_on_ending(pids_of(&kept));
         }
 
         // After a restart of the system, the user starts again too.
@@ -197,14 +211,18 @@ impl Daemon {
             .collect();
         waiting.dedup();
         let mut connections = Vec::new();
-        let mut numbers = Vec::new();
+        let mut links = Vec::new();
         for (host_id, master) in &masters {
+            let mut before = session.connections.iter();
+            let before = before.find(|it| it.host_id == *host_id);
+            let needs_somebody = before.and_then(|it| it.needs_somebody).unwrap_or(true);
             self.last_number += 1;
-            numbers.push(self.last_number);
+            links.push((self.last_number, needs_somebody));
             connections.push(journal::Connection {
                 host_id: host_id.clone(),
                 pid: master.pid().unwrap_or(0),
                 probe: None,
+                needs_somebody: Some(needs_somebody),
                 number: self.last_number,
             });
         }
@@ -216,20 +234,17 @@ impl Daemon {
         if !masters.is_empty() {
             log(&format!("going on with {} connections", masters.len()));
         }
-        for ((host_id, master), number) in masters.into_iter().zip(numbers) {
+        for ((host_id, master), (number, needs_somebody)) in masters.into_iter().zip(links) {
             let open = open.remove(&host_id).unwrap_or_default();
             if !self.adopt(&host_id, master, number, open) {
                 waiting.push(host_id);
+            } else if let Some(link) = self.links.get_mut(&host_id) {
+                link.needs_somebody = needs_somebody;
             }
         }
         for host_id in waiting {
             if !self.links.contains_key(&host_id) {
-                log("connecting again for the tunnels from before");
-                let connection = Connection::Reconnecting {
-                    attempt: 1,
-                    cause: DropCause::ConnectionLost,
-                };
-                self.start_link(&host_id, connection, vec![], None);
+                self.bring_back(&host_id);
             }
         }
     }
@@ -243,12 +258,7 @@ impl Daemon {
         open: Vec<(TunnelId, Opened)>,
     ) -> bool {
         self.ensure_host(host_id);
-        let reporter = Reporter {
-            events: self.events.clone(),
-            host_id: host_id.clone(),
-            number,
-            journal: self.journal.clone(),
-        };
+        let reporter = self.new_reporter(host_id, number);
         let ids: Vec<_> = open.iter().map(|(id, _)| id.clone()).collect();
         match link::adopt(master.clone(), open, reporter) {
             Ok(jobs) => {

@@ -4,6 +4,7 @@
 use std::fmt::Write;
 
 use super::{Screen, message};
+use app::client::Update;
 use app::proto::DaemonMessage;
 use app::tui::app::App;
 use app::tui::view;
@@ -35,7 +36,6 @@ const SCREENS: &[(&str, &str, &str)] = &[
     ("Expose, confirming", "state-expose-confirming", "enter"),
     ("From a newer daemon", "state-from-newer-daemon", "enter"),
     ("Hosts dropped", "state-hosts-dropped", "enter"),
-    ("Dropped", "state-dropped", "enter"),
     ("Several problems", "state-problems", "enter tab*2"),
     ("No tunnels", "state-no-tunnels", "enter"),
     ("Host key changed", "state-host-key-changed", "down enter"),
@@ -61,13 +61,14 @@ const SCREENS: &[(&str, &str, &str)] = &[
 
 const DOWN: &[Down] = &[
     Down::Starting,
+    Down::WaitingToTakeOver,
     Down::Handover,
     Down::Lost,
     Down::Ended,
     Down::KeepsEnding,
-    Down::UpdateNeeded {
-        daemon_is_older: false,
-    },
+    Down::UpdateNeeded(Update::UseTheNewerOne),
+    Down::UpdateNeeded(Update::InstallApp),
+    Down::UpdateNeeded(Update::BuildWithScript),
     Down::Unreadable,
     Down::StateTooLong,
 ];

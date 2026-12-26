@@ -4,6 +4,7 @@
 use super::lists;
 use super::text::cut_middle;
 use crate::NAME;
+use crate::client::Update;
 use crate::proto::action::OpenTo;
 use crate::proto::reply::Error;
 use crate::proto::state::{
@@ -70,6 +71,8 @@ impl Notice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Down {
     Starting,
+    /// This build is newer than the daemon, and a login is open in that one.
+    WaitingToTakeOver,
     /// A newer build takes over.
     Handover,
     /// It ended without a word. A new one is being started.
@@ -77,10 +80,7 @@ pub enum Down {
     /// It ended because it was told to.
     Ended,
     KeepsEnding,
-    UpdateNeeded {
-        /// Else this build is the older one.
-        daemon_is_older: bool,
-    },
+    UpdateNeeded(Update),
     /// One of the two cannot read what the other one sends.
     Unreadable,
     StateTooLong,
@@ -90,7 +90,10 @@ pub enum Down {
 impl Down {
     /// Whether nothing more happens until the user asks for it.
     pub fn is_final(&self) -> bool {
-        !matches!(self, Self::Starting | Self::Handover | Self::Lost)
+        !matches!(
+            self,
+            Self::Starting | Self::WaitingToTakeOver | Self::Handover | Self::Lost
+        )
     }
 
     pub fn message(&self) -> Message {
@@ -99,6 +102,11 @@ impl Down {
             Self::Starting => message(
                 "Starting",
                 "Forward Port is starting its background program.",
+            ),
+            Self::WaitingToTakeOver => message(
+                "Waiting for a login to end",
+                "An older version is still running, and a login is open in it. This one takes \
+                 over when that login is done.",
             ),
             Self::Handover => message(
                 "Changing to a newer version",
@@ -120,18 +128,18 @@ impl Down {
                      the state folder, usually ~/.local/state/{NAME}/log."
                 ),
             ),
-            Self::UpdateNeeded { daemon_is_older } => message(
+            Self::UpdateNeeded(update) => message(
                 "Update needed",
-                match (daemon_is_older, cfg!(target_os = "macos")) {
-                    (false, _) => format!(
+                match update {
+                    Update::UseTheNewerOne => format!(
                         "A newer version of Forward Port is running, and this {NAME} is too old \
                          to talk to it. Use the newer {NAME}. {open}"
                     ),
-                    (true, true) => format!(
+                    Update::InstallApp => format!(
                         "The background program is older than this {NAME}. Run \
-                         {NAME}-install-app to update the menu bar app. {open}"
+                         macos/{NAME}-install-app to update the menu bar app. {open}"
                     ),
-                    (true, false) => format!(
+                    Update::BuildWithScript => format!(
                         "The background program is older than this {NAME}. Only a build made by \
                          cli/{NAME} can replace it. {open}"
                     ),
@@ -370,19 +378,15 @@ pub fn hosts_file(problem: HostsFileProblem) -> String {
 const CANNOT_ASK_YET: &str = "This version of Forward Port cannot ask you yet. It can connect \
                               when ssh in a terminal logs in to this host without a question.";
 
-/// Goes away with the reconnects (plan, task 11). Until then the daemon says "dropped" after
-/// every drop, whatever the settings are.
-const NO_RECONNECT_YET: &str = "This version of Forward Port does not reconnect by itself yet.";
-
 /// In place of the ports, while the host has none to show. `stopped` is how many of its tunnels
 /// are stopped.
 pub fn connection(host: &Host, stopped: usize, client: Option<&ClientId>) -> Option<Message> {
     let name = label(&host.name);
-    // Connecting again does not start them.
-    let restart = match stopped {
+    // They open again with the connection.
+    let until_then = match stopped {
         0 => "",
-        1 => " The tunnel is stopped until you start it again.",
-        _ => " The tunnels are stopped until you start them again.",
+        1 => " The tunnel is stopped until then.",
+        _ => " The tunnels are stopped until then.",
     };
     Some(match &host.connection {
         Connection::Connected { .. } => return None,
@@ -424,13 +428,14 @@ pub fn connection(host: &Host, stopped: usize, client: Option<&ClientId>) -> Opt
                 format!("{name} needs you to log in"),
                 format!(
                     "{start} your passphrase, a password, a code, or your OK for a new host key. \
-                     {CANNOT_ASK_YET}{restart}"
+                     {CANNOT_ASK_YET}{until_then}"
                 ),
             )
         }
+        // Not sent as long as nobody can turn it off (plan, task 12).
         Connection::Dropped => message(
             "The connection dropped",
-            format!("{NO_RECONNECT_YET}{restart}"),
+            "Automatic reconnect is off for these tunnels.",
         ),
         Connection::Failed { reason, ssh_text } => Message {
             // The design has none here, and the sentence says it all.
