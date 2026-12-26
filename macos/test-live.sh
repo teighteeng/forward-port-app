@@ -14,10 +14,10 @@ die() { printf 'test-live: %s\n' "$*" >&2; exit 1; }
 command -v docker >/dev/null 2>&1 || die "docker not found"
 
 # It also builds when it must. The answer looks like: fwd 0.1.0 (build 1766650000)
-answer="$("$ROOT/bin/fwd" --version)" || die "bin/fwd did not build"
+answer="$("$ROOT/cli/fwd" --version)" || die "cli/fwd did not build"
 build="$(printf '%s\n' "$answer" | sed -n 's/^.* (build \([0-9]*\))$/\1/p')"
 [ "${build:-0}" -gt 0 ] || die "cannot read a build number from: $answer"
-program="$ROOT/target/$(uname -s)-$(uname -m)/release/${answer%% *}"
+program="$ROOT/cli/target/$(uname -s)-$(uname -m)/release/${answer%% *}"
 
 cleanup() {
   [ -z "$daemon_pid" ] || { kill "$daemon_pid" && wait "$daemon_pid"; } 2>/dev/null
@@ -25,8 +25,10 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-mkdir -p "$ROOT/target" && LIVE="$(mktemp -d "$ROOT/target/live.XXXXXX")" || die "cannot write to target/"
-mkdir -m 700 "$LIVE/state" "$LIVE/home" && : >"$LIVE/ssh_config" || die "cannot write to target/"
+mkdir -p "$ROOT/macos/target" && LIVE="$(mktemp -d "$ROOT/macos/target/live.XXXXXX")" ||
+  die "cannot write to macos/target/"
+mkdir -m 700 "$LIVE/state" "$LIVE/home" && : >"$LIVE/ssh_config" ||
+  die "cannot write to macos/target/"
 
 start_daemon() {
   HOME="$LIVE/home" "$program" --state-dir "$LIVE/state" --ssh-config "$LIVE/ssh_config" daemon &
@@ -37,7 +39,7 @@ start_daemon
 docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp \
   -e FWD_LIVE_STATE="/live/state" -e FWD_LIVE_BUILD="$build" -e FWD_LIVE_START=/live/start \
   -v "$ROOT:/repo" -v "$LIVE:/live" -w /repo/macos "$IMAGE" \
-  swift test --scratch-path /repo/target/swift-linux --filter LiveTests &
+  swift test --scratch-path /repo/macos/target/swift-linux --filter LiveTests &
 test_pid=$!
 while kill -0 "$test_pid" 2>/dev/null; do
   if [ -e "$LIVE/start" ]; then

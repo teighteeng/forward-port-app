@@ -78,13 +78,29 @@ public enum Command: Equatable, Sendable {
     case quitNow
 }
 
+extension Command {
+    /// Whether a button with this command may be the one that Return presses. What opens a port to
+    /// anyone, or trusts a server, takes a click. For a connect see `Choice.opensToAnyone`.
+    var mayBeDefault: Bool {
+        switch self {
+        case .send(.allowAnyone), .send(.expose(_, _, _, .anyone, _)), .trustHostKey: false
+        default: true
+        }
+    }
+}
+
 public struct Choice: Equatable, Sendable {
     public let title: String
     /// What VoiceOver reads when the title alone does not say enough.
     public let label: String
     public let command: Command
-    /// The one that Return presses. At most one on a screen, see `ReturnKey`.
-    public fileprivate(set) var isDefault: Bool
+    /// The one that Return presses, where it may. At most one on a screen, see `ReturnKey`.
+    public var isDefault: Bool { asksForReturn && mayBeDefault }
+    /// The one rule for every button.
+    var mayBeDefault: Bool { !opensToAnyone && command.mayBeDefault }
+    fileprivate var asksForReturn: Bool
+    /// What it connects also opens a port to anyone, which only the state can tell.
+    var opensToAnyone = false
     /// False for a moment in a window that has just changed, see `PopoverModel.pauseSeconds`,
     /// and with `why`.
     public let isEnabled: Bool
@@ -103,9 +119,23 @@ public struct Choice: Equatable, Sendable {
         self.title = title
         self.label = label ?? title
         self.command = command
-        self.isDefault = isDefault
+        asksForReturn = isDefault
         self.isEnabled = isEnabled && why == nil
         self.why = why
+    }
+}
+
+extension [Choice] {
+    /// Marks the buttons that connect a host whose stopped tunnels open to anyone with it.
+    func connectingOpensToAnyone() -> [Choice] {
+        map { choice in
+            var choice = choice
+            switch choice.command {
+            case .send(.connect), .tryLoginAgain: choice.opensToAnyone = true
+            default: break
+            }
+            return choice
+        }
     }
 }
 
@@ -125,7 +155,7 @@ struct ReturnKey {
     mutating func give(to choices: [Choice]) -> [Choice] {
         choices.map { choice in
             var choice = choice
-            if choice.isDefault { choice.isDefault = take() }
+            if choice.isDefault { choice.asksForReturn = take() }
             return choice
         }
     }
@@ -146,9 +176,9 @@ public enum MenuEntry: Equatable, Sendable {
 /// Takes the place of a list.
 public struct Message: Equatable, Sendable {
     public let title: String
-    public let text: String
+    public internal(set) var text: String
     /// What ssh or a server wrote. Shown as a quote, apart from our own words.
-    public let sshText: [String]
+    public internal(set) var sshText: [String]
     public internal(set) var choices: [Choice]
 
     init(_ title: String, _ text: String, sshText: [String] = [], _ choices: [Choice] = []) {
@@ -156,6 +186,12 @@ public struct Message: Equatable, Sendable {
         self.text = text
         self.sshText = sshText
         self.choices = choices
+    }
+
+    /// Connecting with a button below also opens a port to anyone.
+    mutating func warnOfConnecting(_ opens: String) {
+        text += " " + opens
+        choices = choices.connectingOpensToAnyone()
     }
 
     public static let sshTextTitle = "ssh says:"

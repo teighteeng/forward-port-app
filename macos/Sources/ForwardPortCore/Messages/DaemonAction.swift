@@ -1,4 +1,4 @@
-/// What the app asks the daemon to do. `src/proto/action.rs` says what each one means.
+/// What the app asks the daemon to do. `cli/src/proto/action.rs` says what each one means.
 public enum DaemonAction: Equatable, Sendable, Encodable {
     case connect(HostId)
     case disconnect(HostId)
@@ -7,10 +7,12 @@ public enum DaemonAction: Equatable, Sendable, Encodable {
     case showHost(HostId?, showsList: Bool = false)
     case scan(HostId?)
     case forward(HostId, serverPort: UInt16, localPort: UInt16)
-    case expose(HostId, localPort: UInt16, serverPort: UInt16, openTo: OpenTo)
+    /// `program` only with `anyone`: what the user was shown on the local port.
+    case expose(
+        HostId, localPort: UInt16, serverPort: UInt16, openTo: OpenTo, program: ShownProgram? = nil)
     case start(TunnelId)
     case stop(TunnelId)
-    case allowAnyone(TunnelId)
+    case allowAnyone(TunnelId, program: ShownProgram? = nil)
     /// The local port of a forward, the server's of an expose.
     case changePort(TunnelId, port: UInt16)
     /// `saved: false` on a tunnel that is not running removes it.
@@ -51,21 +53,23 @@ public enum DaemonAction: Equatable, Sendable, Encodable {
             try put("hostId", host)
             try put("serverPort", serverPort)
             try put("localPort", localPort)
-        case .expose(let host, let localPort, let serverPort, let openTo):
+        case .expose(let host, let localPort, let serverPort, let openTo, let program):
             try type("expose")
             try put("hostId", host)
             try put("localPort", localPort)
             try put("serverPort", serverPort)
             try put("openTo", openTo)
+            try put("program", program)
         case .start(let tunnel):
             try type("start")
             try put("tunnelId", tunnel)
         case .stop(let tunnel):
             try type("stop")
             try put("tunnelId", tunnel)
-        case .allowAnyone(let tunnel):
+        case .allowAnyone(let tunnel, let program):
             try type("allow_anyone")
             try put("tunnelId", tunnel)
+            try put("program", program)
         case .changePort(let tunnel, let port):
             try type("change_port")
             try put("tunnelId", tunnel)
@@ -100,6 +104,16 @@ public enum DaemonAction: Equatable, Sendable, Encodable {
             try put("path", path)
             try put("sshAuthSock", sshAuthSock)
         }
+    }
+}
+
+/// A program as the user saw it. Without a name when the name is not visible. No value at all
+/// says that nothing listens: then the daemon opens for whatever comes.
+public struct ShownProgram: Hashable, Sendable, Encodable {
+    public var name: String?
+
+    public init(name: String? = nil) {
+        self.name = name
     }
 }
 

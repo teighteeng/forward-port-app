@@ -53,7 +53,7 @@ them will look: click the gear, then Sample Data.
 
 ## Every try starts with the installer
 
-`bin/fwd-install-app` builds the app and puts a copy of the terminal program `fwd` in it, so
+`macos/fwd-install-app` builds the app and puts a copy of the terminal program `fwd` in it, so
 both are the same build. The check below runs it for you. For any other try, run it yourself
 first, and do not start the app from Xcode.
 

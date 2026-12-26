@@ -122,14 +122,14 @@ final class WindowTests: XCTestCase {
 
     func testOnlySshsOwnQuestionGetsThePassphraseWindow() throws {
         let (_, key) = try asked("prompt-key-passphrase")
-        XCTAssertEqual(key.title, "Unlock your key for deploy@atlas-staging")
+        XCTAssertEqual(key.title.plain, "Unlock your key for deploy@atlas-staging")
         XCTAssertNil(key.quote)
         XCTAssertEqual(key.field, "Passphrase")
         XCTAssertEqual(key.send, "Unlock")
 
         // The same question, but written by the server.
         let (_, fake) = try asked("prompt-server-imitates")
-        XCTAssertEqual(fake.title, "Log in to deploy@atlas-staging")
+        XCTAssertEqual(fake.title.plain, "Log in to deploy@atlas-staging")
         XCTAssertEqual(
             fake.quote?.lines, ["Enter passphrase for key '/home/deploy/.ssh/id_ed25519':"])
         XCTAssertEqual(fake.field, "Your answer")
@@ -155,7 +155,7 @@ final class WindowTests: XCTestCase {
             XCTAssertEqual(window.quote?.isLong, lines.count == 40)
             XCTAssertEqual(window.quote?.title, "The server says:")
             XCTAssertEqual(
-                window.warning,
+                window.warning?.plain,
                 "This question comes from atlas-staging, so never answer with the passphrase of a "
                     + "key.")
             XCTAssertTrue(window.canSend(isEmpty: true), "an empty answer can be right")
@@ -164,12 +164,12 @@ final class WindowTests: XCTestCase {
 
     func testSshsPasswordQuestionNamesTheServerItGoesTo() throws {
         let (_, window) = try asked("prompt-jump-host-password")
-        XCTAssertEqual(window.title, "Password for jump@edge-gate")
+        XCTAssertEqual(window.title.plain, "Password for jump@edge-gate")
         XCTAssertEqual(
-            window.text,
+            window.text.plain,
             "edge-gate asks for the password of jump. This login is needed on the way to "
                 + "maple-db.")
-        XCTAssertTrue(window.warning?.contains("goes to edge-gate") == true)
+        XCTAssertTrue(window.warning?.plain.contains("goes to edge-gate") == true)
         XCTAssertNil(window.quote)
         XCTAssertFalse(window.canSend(isEmpty: true))
         XCTAssertTrue(window.canSend(isEmpty: false))
@@ -177,7 +177,7 @@ final class WindowTests: XCTestCase {
 
     func testANewHostKeyIsNeverTrustedByReturn() throws {
         var (model, window) = try asked("prompt-new-host-key")
-        XCTAssertEqual(window.title, "First connection to deploy@atlas-staging")
+        XCTAssertEqual(window.title.plain, "First connection to deploy@atlas-staging")
         XCTAssertNil(window.field)
         XCTAssertNil(window.send)
         XCTAssertEqual(window.choices.map(\.title), ["Trust and Connect", "Cancel"])
@@ -414,7 +414,7 @@ final class WindowTests: XCTestCase {
         let changed = try XCTUnwrap(Fixtures.state("state-host-key-changed").host("h1"))
         var (model, window) = try failedWindow(
             changed.connection, .notConnected(.hostKeyChanged), ["x"])
-        XCTAssertEqual(window.title, "The host key of atlas-staging changed")
+        XCTAssertEqual(window.title.plain, "The host key of atlas-staging changed")
         XCTAssertEqual(window.choices.map(\.title), ["Show Details…", "Close"])
         XCTAssertEqual(window.choices.map(\.isDefault), [false, true])
         XCTAssertEqual(model.perform(window.choices[0].command), [.bringToFront(.keyChange)])
@@ -432,16 +432,17 @@ final class WindowTests: XCTestCase {
             (.needsLogin, "Cannot connect to atlas-staging", "ssh ended before"),
             (.cannotSave, "That did not work", "cannot write to its folder"),
             (.notFound, "That did not work", "no longer in the list"),
-            (.refused(.serverSaidNo, tunnelId: "t1"), "That did not work", "shows more about"),
+            (.refused(.serverSaidNo, tunnelId: "t1"), "That did not work", "refused port 5432"),
+            (.refused(.serverSaidNo, tunnelId: "gone"), "That did not work", "shows more about"),
         ] as [(ActionError, String, String)] {
             let (_, window) = try failedWindow(.notConnected, error)
-            XCTAssertEqual(window.title, title)
+            XCTAssertEqual(window.title.plain, title)
             XCTAssertTrue(window.text.contains(words), window.text)
         }
         // The login has worked, so nothing may say that it has not.
         let (_, window) = try failedWindow(.connected(responseMs: 1), .other, ["x"])
         XCTAssertEqual(window.title, "That did not work")
-        XCTAssertEqual(window.text, "The menu bar window shows more about atlas-staging.")
+        XCTAssertEqual(window.text.plain, "The menu bar window shows more about atlas-staging.")
         // Nobody to ask again.
         var (model, _) = try failedWindow(.notConnected, .other)
         _ = model.handle(.link(.reconnecting(.lost)))
@@ -490,9 +491,9 @@ final class WindowTests: XCTestCase {
             guard case .message(let message) = model.hostDetail?.body else { return nil }
             return message.title
         }
-        XCTAssertEqual(title(), "Connecting to atlas-staging", "no window to show yet")
+        XCTAssertEqual(title()?.plain, "Connecting to atlas-staging", "no window to show yet")
         _ = model.handle(.prompt(try prompt("prompt-code")))
-        XCTAssertEqual(title(), "atlas-staging is waiting for you")
+        XCTAssertEqual(title()?.plain, "atlas-staging is waiting for you")
         XCTAssertEqual(model.perform(.showLogin("h1")), [.bringToFront(.login(1))])
         XCTAssertEqual(model.perform(.showLogin("h2")), [])
     }
@@ -679,7 +680,7 @@ final class WindowTests: XCTestCase {
         let window = try XCTUnwrap(model.quitWindow)
         XCTAssertEqual(window.title, "Quit Forward Port with 4 active tunnels?")
         XCTAssertEqual(
-            window.text,
+            window.text.plain,
             "3 tunnels go to atlas-staging and 1 to pine-metrics. If you keep them running, no "
                 + "menu bar icon shows them. The terminal version still does.")
         XCTAssertEqual(window.warnings, [])
@@ -698,7 +699,7 @@ final class WindowTests: XCTestCase {
         var model = try connected("state-open-to-anyone")
         _ = model.quit()
         XCTAssertEqual(
-            model.quitWindow?.warnings,
+            model.quitWindow?.warnings.map(\.plain),
             ["Port 3000 on atlas-staging is open to anyone who can reach it."])
         for (name, state) in try Fixtures.states() {
             let open = state.tunnels.filter {
@@ -843,7 +844,7 @@ final class WindowTests: XCTestCase {
             _ = model.perform(.showHost(prompt.hostId))
             if sample.title == "Login failed" {
                 let window = try XCTUnwrap(model.loginWindow(1))
-                XCTAssertEqual(window.title, "atlas-staging refused the login")
+                XCTAssertEqual(window.title.plain, "atlas-staging refused the login")
                 XCTAssertEqual(window.quote?.lines.count, 1)
                 XCTAssertEqual(model.perform(.tryLoginAgain(1)), [])
                 XCTAssertEqual(model.notice, .sampleOnly)

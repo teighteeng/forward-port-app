@@ -19,8 +19,8 @@ public struct HostList: Equatable, Sendable {
     public static let filterHint = "Filter hosts"
     /// Below the list.
     public static let addHost = Choice("Add Host…", .addHost)
-    static func addHost(_ problem: HostsFileProblem?) -> Choice {
-        Choice(addHost.title, addHost.command, why: problem?.reason)
+    static func addHost(_ problem: FileProblem?) -> Choice {
+        Choice(addHost.title, addHost.command, why: problem?.hostsReason)
     }
 
     public let banners: [Banner]
@@ -115,12 +115,14 @@ public struct HostList: Equatable, Sendable {
                         : "Your login shell could not be read. ")
                         + "Tools and keys that your shell profile sets up may be missing.")
             case .savedTunnelsNeedNewerBuild:
-                Banner(
-                    "Your saved tunnels are from a newer version of Forward Port, so they are "
-                        + "not listed. They are safe. Run bin/fwd-install-app to update this app.")
+                Banner(FileProblem.savedTunnelsAreNewer)
             }
         }
-        if let problem = state.hostsFileProblem { banners.append(Banner(problem.sentence)) }
+        if let problem = state.hostsFileProblem { banners.append(Banner(problem.hostsSentence)) }
+        if state.savedFileProblem != nil { banners.append(Banner(FileProblem.savedSentence)) }
+        if let problem = state.settingsFileProblem {
+            banners.append(Banner(problem.settingsSentence))
+        }
         // One sentence for all hosts that dropped for the same reason.
         for (cause, what) in [
             (DropCause.networkChanged, "The network changed."), (.wokeUp, "This Mac woke up."),
@@ -151,7 +153,7 @@ extension HostList.Row {
             let ports = active.map { "\($0.localPort)" }.joined(separator: ", ")
             detail = (1...3).contains(active.count) ? "\(number): \(ports)" : number
         default:
-            detail = host.target?.jumpHost.map { "Through \($0)" } ?? host.login
+            detail = host.target?.jumpHost.map { "Through \($0.isolated)" } ?? host.login
         }
 
         var problems = active.filter(\.isProblem)

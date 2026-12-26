@@ -3,7 +3,7 @@ import Foundation
 /// Where the app finds the daemon: the program inside the app, and the state folder that it
 /// shares with the terminal version.
 public struct DaemonPlace: Equatable, Sendable {
-    /// Also the name in `Cargo.toml`.
+    /// Also the name in `cli/Cargo.toml`.
     static let name = "fwd"
 
     public var program: String
@@ -14,7 +14,7 @@ public struct DaemonPlace: Equatable, Sendable {
         self.stateFolder = stateFolder
     }
 
-    /// The same folder as in `src/paths.rs`.
+    /// The same folder as in `cli/src/paths.rs`.
     public init(app: URL, home: String) {
         program = app.appendingPathComponent("Contents/Helpers/\(Self.name)").path
         stateFolder = home + "/.local/state/" + Self.name

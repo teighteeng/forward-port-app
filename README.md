@@ -1,24 +1,28 @@
 # Forward Port App
 
 `fwd` forwards and exposes ports over SSH: a terminal screen, commands and a macOS menu
-bar app on one shared background process. For the owner only, local git only.
+bar app on one shared background process. Built for one person's own use; not yet run on a Mac.
 
-**State:** `fwd` opens a terminal screen (80x24) that lists the hosts of your SSH config, connects with a key after you press enter, scans the server's ports, and opens and stops forwards. It reads files that the config includes and shows each host's user and address. The background process can add, remove and hide hosts (kept in `hosts.json` in its state folder, never in your SSH config); the Mac app has the windows for that, the terminal screen not yet. Logins that ask a question (password, passphrase, code, new host key) work through the Mac app's windows; the terminal screen still cancels them. `fwd expose <host> <port>` sends a port of this machine to the server and checks who can connect there; the terminal screen shows such ports but cannot start one yet, and the Mac app can start one, but this has never run on a Mac. Servers without `ss` are scanned with `netstat` or `lsof`. Not yet: settings, saved tunnels, narrow terminals. The Mac menu bar app has every screen but has never been compiled; try it with `macos/mac-check.sh --quick` (see [docs/mac-check/README.md](docs/mac-check/README.md)). The plan is in
+`cli/` is the Rust program: the terminal screen, the commands, and also the background process
+that the Mac app uses. `macos/` is the menu bar app, `fixtures/` holds sample messages that the
+tests of both read, and `docs/` has the design and the plan.
+
+**State:** `fwd` opens a terminal screen (from 40x12) that lists the hosts of your SSH config and those you add, connects, asks for a passphrase, password, code or a new host key, scans the server's ports, and opens and stops forwards. From this machine's ports it sends a port to the server, for the server only or for anyone, after a question that names the program behind it. Lost connections and their tunnels come back by themselves. Tunnels can be saved, and settings changed. The same works as commands with `--json`. All of it has been tested on Linux only. The Mac menu bar app has every screen but has never been compiled and nothing has run on a Mac; try it with `macos/mac-check.sh --quick` (see [docs/mac-check/README.md](docs/mac-check/README.md)), and see the list of what nobody has checked on a Mac at the end of [docs/review/final-review-2026-12-26.md](docs/review/final-review-2026-12-26.md). The plan is in
 [docs/structure-plan.md](docs/structure-plan.md).
 
 ## Run
 
 ```
-bin/fwd --self-check
+cli/fwd --self-check
 ```
 
-`bin/fwd` builds for this machine on first use and whenever the sources changed (a
+`cli/fwd` builds for this machine on first use and whenever the sources changed (a
 checksum, because Drive sync keeps file times), then runs the program. It needs `cargo`.
 
 ## Test
 
 ```
-cargo test
+cd cli && cargo test --no-fail-fast
 ```
 
 The tests need `ssh`, `ssh-keygen` and `/usr/sbin/sshd`. They start their own `sshd` as a

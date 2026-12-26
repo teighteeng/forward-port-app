@@ -46,6 +46,8 @@ public struct SettingsWindow: Equatable, Sendable {
         public static let hiddenTitle = "Hidden hosts"
         public static let noneHidden = "None. You can hide a host from the menu on its page."
 
+        /// Why the two settings are the defaults.
+        public let fileWarning: String?
         public let scanTimes: [ScanTime]
         public let scanEvery: Int
         public let canChangeScan: Bool
@@ -91,7 +93,8 @@ public struct SettingsWindow: Equatable, Sendable {
         case .off where waiting > 0:
             loginWarning =
                 "\(count(waiting, "saved tunnel")) \(waiting == 1 ? "is" : "are") set to start at "
-                + "login. \(waiting == 1 ? "It does" : "They do") so only when this is on."
+                + "login. With this off, \(waiting == 1 ? "it starts" : "they start") when you "
+                + "first open Forward Port after a restart."
             loginChoice = nil
         case .on, .off, nil: (loginWarning, loginChoice) = (nil, nil)
         }
@@ -107,23 +110,26 @@ public struct SettingsWindow: Equatable, Sendable {
             }
             let scan = newScan ?? state.settings.scanEverySeconds
             let times = Set([5, 10, 30, 60, state.settings.scanEverySeconds, scan])
+            // A file from a newer build is never written over.
+            let isLocked = state.settingsFileProblem == .needsNewerBuild
             return Daemon(
+                fileWarning: state.settingsFileProblem?.settingsSentence,
                 scanTimes: times.sorted().map(ScanTime.init), scanEvery: scan,
-                canChangeScan: newScan == nil,
+                canChangeScan: newScan == nil && !isLocked,
                 reconnect: Switch(
                     title: "Reconnect dropped tunnels",
                     note: "Used for new tunnels. A saved tunnel can have its own setting.",
                     isOn: newReconnect ?? state.settings.autoReconnect,
-                    isEnabled: newReconnect == nil),
+                    isEnabled: newReconnect == nil && !isLocked),
                 hidden: state.hosts.filter(\.hidden).map { host in
                     let show = DaemonAction.hideHost(host.id, hidden: false)
                     return Hidden(
                         id: host.id, name: host.name,
                         show: Choice(
-                            "Show", label: "Show \(host.name) in the list", .change(show),
+                            "Show", label: "Show \(host.name.isolated) in the list", .change(show),
                             isEnabled: !pending.contains(show)))
                 },
-                noHidden: state.hostsFileProblem?.sentence ?? Daemon.noneHidden)
+                noHidden: state.hostsFileProblem?.hostsSentence ?? Daemon.noneHidden)
         }
     }
 

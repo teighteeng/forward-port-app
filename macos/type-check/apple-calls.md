@@ -389,7 +389,7 @@ Apple has no pages with Swift signatures for these, so they were compared with [
 | [`CFBundleIdentifier`](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleidentifier), [`CFBundleVersion`](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion) | OK. One integer is allowed as a version |
 | `SMAppService.mainApp` | Needs no key in Info.plist. No page says so in words; the page of `register()` names none |
 | `NSPrincipalClass` | Not needed: `main()` starts `NSApplication` itself |
-| `bin/fwd-install-app`, `macos/mac-check.sh` | Both parse in Bash 3.2.57. `fwd-install-app` ran twice from start to end there, with stand-ins for the Mac's tools. No option that only GNU has: `readlink -f` (macOS 12.3), `plutil ... raw` (macOS 12), `mktemp -d`, `pgrep -U -f`, `ps -o command= -p`, `sed -E -f`, `id -F` are all fine. The bracket patterns were read against Apple's own `sed` source |
+| `macos/fwd-install-app`, `macos/mac-check.sh` | Both parse in Bash 3.2.57. `fwd-install-app` ran twice from start to end there, with stand-ins for the Mac's tools. No option that only GNU has: `readlink -f` (macOS 12.3), `plutil ... raw` (macOS 12), `mktemp -d`, `pgrep -U -f`, `ps -o command= -p`, `sed -E -f`, `id -F` are all fine. The bracket patterns were read against Apple's own `sed` source |
 
 ## Not confirmed on any page
 

@@ -136,24 +136,24 @@ final class PopoverModelTests: XCTestCase {
         for (fixture, text, confirm) in [
             (
                 "reply-would-open-to-anyone",
-                "atlas-staging would open port 4000 to anyone. Nothing is open yet.",
+                "atlas-staging would open port 4000 to anyone. It leads to python3 on port 4000 on this Mac. Nothing is open yet.",
                 "Open to Anyone"
             ),
             (
                 "reply-cannot-tell",
                 "The scan cannot tell who could connect to port 4000 on atlas-staging. It may "
-                    + "be open to anyone. Nothing is open yet.", "Open Anyway"
+                    + "be open to anyone. It leads to python3 on port 4000 on this Mac. Nothing is open yet.", "Open Anyway"
             ),
             (
                 "reply-cannot-tell-no-scan",
                 "atlas-staging cannot be scanned, so the app cannot check who could connect to "
-                    + "port 4000 there. It may be open to anyone. Nothing is open yet.",
+                    + "port 4000 there. It may be open to anyone. It leads to python3 on port 4000 on this Mac. Nothing is open yet.",
                 "Open Anyway"
             ),
         ] {
             var model = try exposed(fixture)
             let form = try XCTUnwrap(model.page.form, fixture)
-            XCTAssertEqual(form.text, text)
+            XCTAssertEqual(form.text.plain, text)
             XCTAssertEqual(form.confirm, confirm)
             XCTAssertFalse(form.confirmIsDefault, "Return must cancel")
             XCTAssertNil(form.field)
@@ -165,7 +165,8 @@ final class PopoverModelTests: XCTestCase {
                 model.confirmForm(),
                 [
                     .send(
-                        .expose("h1", localPort: 4000, serverPort: 4000, openTo: .anyone))
+                        .expose(
+                            "h1", localPort: 4000, serverPort: 4000, openTo: .anyone, program: ShownProgram(name: "python3")))
                 ])
             XCTAssertNil(model.page.form)
         }
@@ -194,7 +195,7 @@ final class PopoverModelTests: XCTestCase {
             let (error, ssh) = try Fixtures.error(fixture)
             _ = model.handle(.reply("a1", .failed(error, sshText: ssh)))
             let form = try XCTUnwrap(model.page.form, fixture)
-            XCTAssertEqual(form.text, text)
+            XCTAssertEqual(form.text.plain, text)
             XCTAssertEqual(form.field, .init(label: "Local port", value: free))
             XCTAssertEqual(model.page.typed, free)
             model.page.typed = "none"
@@ -247,7 +248,7 @@ final class PopoverModelTests: XCTestCase {
             XCTAssertEqual(form.confirm, confirm)
             XCTAssertEqual(form.confirmIsDefault, isDefault)
             XCTAssertEqual(
-                form.text.hasSuffix(
+                form.text.plain.contains(
                     " Anyone who can reach atlas-staging will be able to connect to the new "
                         + "port."), !isDefault)
             model.page.typed = "4001"
@@ -329,7 +330,9 @@ final class PopoverModelTests: XCTestCase {
             }
             let notice = Notice(error, sshText: text, to: .connect("h1"), in: state)
             switch error {
-            case .notConnected, .loginCancelled, .needsLogin, .refused, .closed:
+            // Depends on the tunnel in the state: `SavedTunnelTests`.
+            case .refused: continue
+            case .notConnected, .loginCancelled, .needsLogin, .closed:
                 XCTAssertNil(notice, "\(error)")
             default:
                 said.append(try XCTUnwrap(notice, "\(error)").text)
@@ -355,7 +358,7 @@ final class PopoverModelTests: XCTestCase {
         let refused = Notice(
             .refused(.serverSaidNo, tunnelId: nil), sshText: ["x"],
             to: .expose("h1", localPort: 1, serverPort: 2000, openTo: .anyone), in: state)
-        XCTAssertTrue(refused?.text.hasPrefix("atlas-staging refused port 2000") == true)
+        XCTAssertTrue(refused?.text.plain.hasPrefix("atlas-staging refused port 2000") == true)
         XCTAssertEqual(refused?.sshText, ["x"])
     }
 

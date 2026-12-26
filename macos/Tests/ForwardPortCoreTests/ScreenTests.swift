@@ -44,6 +44,26 @@ final class ScreenTests: XCTestCase {
         return try tunnels("h1", state)[2].notice
     }
 
+    func testAClosedPortSaysAnotherProgramOnlyWhenOneIsKnown() throws {
+        func closed(_ program: String?, _ before: String?) throws -> String? {
+            try notice {
+                $0.status = .closed(.programChanged)
+                $0.program = program
+                $0.programBefore = before
+                $0.localPort = 5173
+            }
+        }
+        let rest = "was open to anyone, so Forward Port closed it until you choose."
+        XCTAssertEqual(
+            try closed("vite", "node")?.plain,
+            "vite now uses port 5173 on this Mac, in place of node. Port 3000 \(rest)")
+        XCTAssertEqual(
+            try closed(nil, nil)?.plain,
+            "Forward Port does not know which program port 5173 on this Mac is meant for. Port "
+                + "3000 on atlas-staging would be open to anyone, so it stays closed until you "
+                + "choose.")
+    }
+
     // MARK: what holds on every screen
 
     /// Every tunnel that is or may be open to anyone says so in all three places, whatever
@@ -154,7 +174,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(list.tunnels, .plain("4 active, 2 not running"))
         XCTAssertEqual(list.sections.map(\.title), ["Connected", "Other hosts (7)"])
         XCTAssertEqual(list.sections[1].rows.last?.status, .bad("Unreachable"))
-        XCTAssertEqual(list.sections[1].rows[4].detail, "Through edge-gate")
+        XCTAssertEqual(list.sections[1].rows[4].detail.plain, "Through edge-gate")
         XCTAssertEqual(list.sections[1].rows[4].status, .plain("Not checked"))
         XCTAssertFalse(list.sections[1].rows.contains { $0.name == "code-forge" }, "is hidden")
     }
@@ -225,7 +245,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(rows[0].thisMac.line, .warning("No answer"))
         XCTAssertEqual(rows[0].server.line, .warning("Open to anyone"))
         XCTAssertEqual(
-            rows[0].notice,
+            rows[0].notice?.plain,
             "python3 has stopped on this Mac, but port 4000 on atlas-staging is still open to "
                 + "anyone.")
         XCTAssertEqual(rows[1].thisMac.line, .good("Listening"))
@@ -238,7 +258,7 @@ final class ScreenTests: XCTestCase {
         let before = try tunnels("h1", try Fixtures.state("state-expose-checking"))[0]
         XCTAssertEqual(before.server.line, .waiting("Not open yet"))
         XCTAssertEqual(
-            before.notice,
+            before.notice?.plain,
             "Checking who could connect to port 3000 on atlas-staging. Nothing is open yet.")
         XCTAssertEqual(before.main?.title, "Cancel")
         let after = try tunnels("h1", try Fixtures.state("state-expose-confirming"))[0]
@@ -253,7 +273,9 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(rows[0].noticeChoices.map(\.isDefault), [false, true])
         XCTAssertEqual(
             rows[0].noticeChoices.map(\.command),
-            [.send(.allowAnyone("t3")), .send(.stop("t3"))])
+            [
+                .send(.allowAnyone("t3", program: ShownProgram(name: "node"))), .send(.stop("t3")),
+            ])
         XCTAssertEqual(rows[1].noticeChoices.map(\.title), ["Open Anyway", "Keep Closed"])
     }
 
@@ -317,7 +339,7 @@ final class ScreenTests: XCTestCase {
         let state = try Fixtures.state("state-expose-refused")
         let rows = try tunnels("h1", state)
         XCTAssertEqual(
-            rows.map(\.notice),
+            rows.map(\.notice).map { $0?.plain },
             [
                 "Port 3100 on atlas-staging is already used by grafana.",
                 "Port 4001 on atlas-staging is already used by another program.",
@@ -343,9 +365,10 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(risky.confirm, "Open to Anyone")
         XCTAssertFalse(risky.confirmIsDefault, "Return must cancel")
         XCTAssertEqual(
-            risky.text,
+            risky.text.plain,
             "Port 3100 on atlas-staging is already used by grafana. Anyone who can reach "
-                + "atlas-staging will be able to connect to the new port.")
+                + "atlas-staging will be able to connect to the new port. It leads to node on port "
+                + "3000 on this Mac.")
         let open = try host("h1", state) { $0.form = form }
         XCTAssertEqual(open.tunnels?.rows.map { $0.form != nil }, [true, false, false])
 
@@ -362,7 +385,7 @@ final class ScreenTests: XCTestCase {
         }
         let row = try tunnels("h1", state)[1]
         XCTAssertEqual(
-            row.notice,
+            row.notice?.plain,
             "Port 6379 on this Mac is used by the tunnel to atlas-staging. 16379 is free.")
         guard case .ask(let form) = row.noticeChoices.first?.command else {
             return XCTFail("no form")
@@ -376,19 +399,19 @@ final class ScreenTests: XCTestCase {
         XCTAssertNil(
             try notice { $0.direction = .expose(askedFor: .anyone, whoCanConnect: .anyone) })
         XCTAssertEqual(
-            try notice { $0.direction = .expose(askedFor: .serverOnly, whoCanConnect: .anyone) },
+            try notice { $0.direction = .expose(askedFor: .serverOnly, whoCanConnect: .anyone) }?.plain,
             "You asked for server only, but port 3000 on atlas-staging is open to anyone.")
         XCTAssertEqual(
             try notice {
                 $0.direction = .expose(askedFor: .serverOnly, whoCanConnect: .notConfirmed)
-            },
+            }?.plain,
             "The scan cannot tell who can connect to port 3000 on atlas-staging. Treat it as "
                 + "open to anyone.")
         XCTAssertEqual(
             try notice {
                 $0.status = .reconnecting
                 $0.direction = .expose(askedFor: .anyone, whoCanConnect: .anyone)
-            }, "Port 3000 on atlas-staging may still be open to anyone.")
+            }?.plain, "Port 3000 on atlas-staging may still be open to anyone.")
         XCTAssertEqual(
             try notice {
                 $0.program = nil
@@ -402,7 +425,7 @@ final class ScreenTests: XCTestCase {
         let state = try Fixtures.state("state-program-changed")
         let row = try tunnels("h1", state)[1]
         XCTAssertEqual(
-            row.notice,
+            row.notice?.plain,
             "deno now answers on port 3000 of this Mac. It was node when you exposed it.")
         guard case .acceptProgram(let change) = row.noticeChoices.first?.command else {
             return XCTFail("no button")
@@ -454,7 +477,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(TunnelList(state, filter: "mysql").message?.title, "No match for “mysql”")
         XCTAssertEqual(TunnelList(state, host: "gone").scope.title, "All Hosts")
         XCTAssertEqual(
-            TunnelList(state, host: "h4").message?.title, "No tunnels to birch-web-2")
+            TunnelList(state, host: "h4").message?.title.plain, "No tunnels to birch-web-2")
         XCTAssertEqual(
             TunnelList(try Fixtures.state("state-no-tunnels")).message?.title, "No tunnels yet")
     }
@@ -499,7 +522,8 @@ final class ScreenTests: XCTestCase {
         }
         XCTAssertFalse(form.confirmIsDefault)
         XCTAssertEqual(
-            form.action(), .expose("h1", localPort: 4000, serverPort: 4000, openTo: .anyone))
+            form.action(),
+            .expose("h1", localPort: 4000, serverPort: 4000, openTo: .anyone, program: ShownProgram(name: "python3")))
     }
 
     func testTheFilterAlsoFindsHiddenPorts() throws {
@@ -531,9 +555,9 @@ final class ScreenTests: XCTestCase {
         let rows = ports.rows.filter { $0.port == "8080" }
         XCTAssertEqual(rows.map(\.program), ["java", "node"])
         XCTAssertEqual(rows.map { $0.tunnel != nil }, [true, false])
-        XCTAssertEqual(rows[1].detail, "ssh reaches java on port 8080, not this one")
+        XCTAssertEqual(rows[1].detail.plain, "ssh reaches java on port 8080, not this one")
         XCTAssertEqual(
-            rows[1].detailHelp, "ssh reaches java on port 8080, not this one\n192.0.2.40")
+            rows[1].detailHelp.plain, "ssh reaches java on port 8080, not this one\n192.0.2.40")
         // Not told apart: both say it.
         guard
             case .ports(let ports) = try host(
@@ -566,7 +590,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertNotNil(found[0].main)
         XCTAssertNil(found[1].main)
         XCTAssertEqual(found[1].menu, [])
-        XCTAssertEqual(found[1].detail, "ssh reaches java on port 8080, not this one")
+        XCTAssertEqual(found[1].detail.plain, "ssh reaches java on port 8080, not this one")
 
         func changing(_ change: ([ListeningPort]) -> [ListeningPort]) -> DaemonState {
             state.changing("h2") {
@@ -582,7 +606,7 @@ final class ScreenTests: XCTestCase {
         }
         let local = try host("h2", hidden) { $0.side = .thisMac }
         guard case .ports(let left) = local.body else { return XCTFail("no ports") }
-        XCTAssertEqual(left.rows.map(\.detail), ["ssh reaches vite on port 5173, not this one"])
+        XCTAssertEqual(left.rows.map(\.detail).map(\.plain), ["ssh reaches vite on port 5173, not this one"])
 
         // The reached one has no name.
         let unnamed = changing { ports in
@@ -626,7 +650,7 @@ final class ScreenTests: XCTestCase {
         let page = try host("h2", state) { $0.side = .thisMac }
         guard case .ports(let ports) = page.body else { return XCTFail("no ports") }
         XCTAssertEqual(
-            ports.rows.map(\.detail),
+            ports.rows.map(\.detail).map(\.plain),
             ["127.0.0.1", "ssh reaches vite on port 5173, not this one"])
         XCTAssertEqual(ports.rows.map { $0.main != nil }, [true, false])
     }
@@ -638,7 +662,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(ports.rows[5].program, "Unknown")
         XCTAssertEqual(ports.rows[5].detail, "127.0.0.1, 5432 is usually postgres")
         XCTAssertEqual(
-            page.notes,
+            page.notes.map(\.plain),
             [
                 "Some names are missing because deploy can only see its own programs on this "
                     + "server."
@@ -654,7 +678,7 @@ final class ScreenTests: XCTestCase {
 
     func testMessagesInPlaceOfPorts() throws {
         for (fixture, id, title, choices) in [
-            ("state-needs-login", "h1", "atlas-staging needs you to log in", ["Try Again"]),
+            ("state-needs-login", "h1", "atlas-staging needs you to log in", ["Log In…"]),
             ("state-dropped", "h1", "The connection dropped", ["Reconnect"]),
             ("state-reconnecting", "h1", "Waiting for the connection", []),
             ("state-connecting", "h5", "Connecting to cedar-build", ["Cancel"]),
@@ -674,7 +698,7 @@ final class ScreenTests: XCTestCase {
             ("state-main", "h4", "Not connected", ["Connect"]),
         ] as [(String, HostId, String, [String])] {
             let message = try message(host(id, try Fixtures.state(fixture)))
-            XCTAssertEqual(message.title, title, fixture)
+            XCTAssertEqual(message.title.plain, title, fixture)
             XCTAssertEqual(message.choices.map(\.title), choices, fixture)
         }
         XCTAssertEqual(
@@ -688,42 +712,48 @@ final class ScreenTests: XCTestCase {
             ["ssh: connect to host 198.51.100.80 port 22: Connection timed out"])
     }
 
-    /// The daemon sends "needs_login" after a first try too, and "dropped" after every drop.
+    /// The daemon sends "needs_login" after a first try too, and "dropped" only when automatic
+    /// reconnect is off.
     func testOnlyARealDropIsCalledOne() throws {
-        let needs = " your passphrase, a password, a code, or your OK for a new host key. "
-        let cannotAsk =
-            "This version of Forward Port cannot ask you yet. It can connect when ssh in Terminal "
-            + "logs in to this host without a question."
-        let noReconnect = "This version of Forward Port does not reconnect by itself yet."
-        let one = " The tunnel is stopped until you start it again."
-        let many = " The tunnels are stopped until you start them again."
+        let first =
+            "Connecting needs your passphrase, a password, a code, or your OK for a new host key. "
+            + "Log In… asks for it."
+        let again =
+            "The connection dropped, and reconnecting needs your passphrase, password or a code."
+        let off = "Automatic reconnect is off"
 
-        for (fixture, first, dropped) in [
+        for (fixture, many, one, none) in [
             (
-                "state-needs-login", "Connecting needs" + needs + cannotAsk,
-                "The connection dropped, and reconnecting needs" + needs + cannotAsk
+                "state-needs-login", again + " The tunnels are stopped until then.",
+                again + " The tunnel is stopped until then.", first
             ),
-            ("state-dropped", noReconnect, noReconnect),
+            ("state-dropped", off + " for these tunnels.", off + " for this tunnel.", off + "."),
         ] {
             var state = try Fixtures.state(fixture)
             func text() throws -> String { try message(host("h1", state)).text }
             let stopped = state.tunnels.filter { $0.hostId == "h1" && $0.status == .stopped }
             XCTAssertGreaterThan(stopped.count, 1, fixture)
-            XCTAssertEqual(try text(), dropped + many, fixture)
+            XCTAssertEqual(try text(), many, fixture)
             state.tunnels.removeAll { $0.hostId == "h1" && $0.id != stopped[0].id }
-            XCTAssertEqual(try text(), dropped + one, fixture)
-            // The setting changes nothing: this daemon never reconnects after a drop.
-            for isOn in [true, false] {
-                state.settings.autoReconnect = isOn
-                XCTAssertEqual(try text(), dropped + one, fixture)
-            }
+            XCTAssertEqual(try text(), one, fixture)
             // A saved tunnel that nobody started proves no connection.
             let place = try XCTUnwrap(state.tunnels.firstIndex { $0.hostId == "h1" })
             state.tunnels[place].status = .notRunning
-            XCTAssertEqual(try text(), first, fixture)
+            XCTAssertEqual(try text(), none, fixture)
             state.tunnels.remove(at: place)
-            XCTAssertEqual(try text(), first, fixture)
+            XCTAssertEqual(try text(), none, fixture)
         }
+    }
+
+    /// While somebody logs in, the daemon says so and not "needs_login".
+    func testALoginRunningElsewhereIsNotAskedForAgain() throws {
+        let page = try host("h1", try Fixtures.state("state-login-in-terminal"))
+        let shown = try message(page)
+        XCTAssertEqual(shown.title, "Logging in from the terminal")
+        XCTAssertEqual(
+            shown.text, "Finish the login there. If the terminal version closes, the login is "
+                + "cancelled.")
+        XCTAssertEqual(shown.choices, [])
     }
 
     /// A message must not take the tunnels off the page.
@@ -740,7 +770,7 @@ final class ScreenTests: XCTestCase {
     func testForwardingByNumber() throws {
         let page = try host("h5", try Fixtures.state("state-no-scan-tool"))
         guard case .byNumber(let form) = page.body else { return XCTFail("no form") }
-        XCTAssertEqual(form.title, "Cannot scan cedar-build")
+        XCTAssertEqual(form.title.plain, "Cannot scan cedar-build")
         XCTAssertEqual(page.scanned?.text(now: 0), "Not scanned")
         XCTAssertEqual(
             form.action(serverPort: " 5432 ", localPort: "15432"),

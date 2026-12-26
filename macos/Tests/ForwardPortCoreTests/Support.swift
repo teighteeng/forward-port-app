@@ -3,11 +3,11 @@ import XCTest
 
 @testable import ForwardPortCore
 
-/// The message fixtures that the Rust side writes, see `tests/fixtures/README.md`.
+/// The message fixtures that the Rust side writes, see `fixtures/README.md`.
 enum Fixtures {
     static let folder = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
-        .appendingPathComponent("../../../tests/fixtures", isDirectory: true).standardizedFileURL
+        .appendingPathComponent("../../../fixtures", isDirectory: true).standardizedFileURL
 
     /// "Now" in all of them.
     static let now = 1_798_200_000
@@ -94,5 +94,13 @@ extension DaemonState {
         guard let index = hosts.firstIndex(where: { $0.id == id }) else { return self }
         change(&state.hosts[index])
         return state
+    }
+}
+
+extension String {
+    /// Without the marks that keep the direction of a name.
+    var plain: String {
+        let marks: Set<Unicode.Scalar> = ["\u{2068}", "\u{2069}"]
+        return String(String.UnicodeScalarView(unicodeScalars.filter { !marks.contains($0) }))
     }
 }

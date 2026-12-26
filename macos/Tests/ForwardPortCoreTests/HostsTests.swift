@@ -6,8 +6,8 @@ import XCTest
 final class HostsTests: XCTestCase {
     private static let newer =
         "Your list of added hosts is from a newer version of Forward Port, so added hosts are not "
-        + "listed and hidden hosts show again. It is safe. Run bin/fwd-install-app to update this "
-        + "app."
+        + "listed and hidden hosts show again. It is safe. Run macos/fwd-install-app to update "
+        + "this app."
     private static let fixture = "state-added-hosts-need-newer-build"
 
     func testSaysThatTheAddedHostsCannotBeUsed() throws {
@@ -27,7 +27,7 @@ final class HostsTests: XCTestCase {
     }
 
     func testAProblemThisBuildDoesNotKnowReadsAsDamaged() throws {
-        let read = try JSONDecoder().decode([HostsFileProblem].self, from: Data(#"["x"]"#.utf8))
+        let read = try JSONDecoder().decode([FileProblem].self, from: Data(#"["x"]"#.utf8))
         XCTAssertEqual(read, [.damaged])
     }
 
@@ -104,7 +104,7 @@ final class HostsTests: XCTestCase {
         let name = try XCTUnwrap(idle.host("h1")?.name)
         for jump in ["h12", "me@h12:2222", "ssh://me@h12", "[h12]:22", "other,h12"] {
             let through = idle.changing("h1") { $0.target?.jumpHost = jump }
-            XCTAssertEqual(try entry(through), off("\(name) connects through it."), jump)
+            XCTAssertEqual(try entry(through), off("\u{2068}\(name)\u{2069} connects through it."), jump)
         }
     }
 }

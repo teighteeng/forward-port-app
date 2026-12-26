@@ -75,7 +75,7 @@ public struct AddHostWindow: Equatable, Sendable {
         isWaiting = input.sent != nil
         let hasField = input.problem?.field.map { $0 != .scanEverySeconds } ?? false
         let hostsProblem = state?.hostsFileProblem
-        problem = hostsProblem.map { Notice($0.sentence) } ?? (hasField ? nil : input.problem)
+        problem = hostsProblem.map { Notice($0.hostsSentence) } ?? (hasField ? nil : input.problem)
         fieldProblem = hasField ? input.problem : nil
         choices = [
             Choice("Cancel", .close(.addHost)),

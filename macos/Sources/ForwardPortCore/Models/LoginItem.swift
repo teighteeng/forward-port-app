@@ -5,20 +5,23 @@ public enum LoginItem: Equatable, Sendable {
     /// Turned on here, but macOS waits for the user's yes, or has their no.
     case needsApproval
 
-    /// "2 tunnels here are set to start at login", for as long as they will not. On the screens
+    /// "2 tunnels here are set to start at login", for as long as they will not
+    /// start with the login itself. On the screens
     /// where the user sets that for a tunnel.
     func hint(_ tunnels: [Tunnel]) -> Banner? {
         let number = tunnels.filter(\.startAtLogin).count
         guard self != .on, number > 0 else { return nil }
         let start =
             "\(count(number, "tunnel")) here \(number == 1 ? "is" : "are") set to start at login. "
-            + "\(number == 1 ? "It" : "They") will not, because "
+        let they = number == 1 ? "it starts" : "they start"
         return self == .off
             ? Banner(
-                start + "Forward Port does not open at login.",
+                start + "Forward Port does not open at login, so \(they) when you first open it "
+                    + "after a restart.",
                 Choice("Open Forward Port at Login", .openAtLogin(true)))
             : Banner(
-                start + "macOS does not let Forward Port open at login.", Self.systemSettings)
+                start + "macOS does not let Forward Port open at login, so \(they) when you first "
+                    + "open Forward Port after a restart.", Self.systemSettings)
     }
 
     static let systemSettings = Choice("Open System Settings", .openLoginSettings)

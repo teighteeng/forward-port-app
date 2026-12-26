@@ -28,16 +28,18 @@ public struct KeyChangeWindow: Equatable, Sendable {
     /// After another try.
     public let problem: String?
     public let isTrying: Bool
+    /// At "Try Again": connecting also opens ports to anyone.
+    public let opens: String?
     public let choices: [Choice]
 
     public static let trying = "Connecting…"
 
-    init(_ shown: ShownKeyChange, isTrying: Bool) {
+    init(_ shown: ShownKeyChange, isTrying: Bool, opens: String? = nil) {
         let change = shown.change
-        title = "The host key of \(change.jumpHost ?? shown.name) changed"
+        title = "The host key of \((change.jumpHost ?? shown.name).isolated) changed"
         text =
             change.jumpHost.map {
-                "Forward Port did not connect to \(shown.name). \($0), a server on the way there, "
+                "Forward Port did not connect to \(shown.name.isolated). \($0.isolated), a server on the way there, "
                     + "may have been reinstalled, or someone may be intercepting the connection."
             }
             ?? "Forward Port did not connect. The server may have been reinstalled, or someone "
@@ -54,7 +56,8 @@ public struct KeyChangeWindow: Equatable, Sendable {
         problem =
             shown.wasTried && !isTrying ? "Tried again. The key is still not the saved one." : nil
         self.isTrying = isTrying
-        choices =
+        self.opens = isTrying ? nil : opens
+        let buttons =
             [
                 Choice(
                     shown.isCopied ? "Copied" : "Copy Command", label: "Copy Command",
@@ -62,12 +65,17 @@ public struct KeyChangeWindow: Equatable, Sendable {
             ]
             + (isTrying ? [] : [Choice("Try Again", .send(.connect(shown.host)))])
             + [Choice("Close", .close(.keyChange), isDefault: true)]
+        choices = self.opens == nil ? buttons : buttons.connectingOpensToAnyone()
     }
 }
 
 extension PopoverModel {
     public var keyChangeWindow: KeyChangeWindow? {
-        keyChange.map { KeyChangeWindow($0, isTrying: isPending(.connect($0.host))) }
+        keyChange.map { shown in
+            KeyChangeWindow(
+                shown, isTrying: isPending(.connect(shown.host)),
+                opens: state?.connectingOpensToAnyone(shown.host, "Trying again"))
+        }
     }
 
     mutating func showKeyChange(_ host: HostId) -> [Effect] {
