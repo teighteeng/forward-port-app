@@ -399,7 +399,8 @@ final class ScreenTests: XCTestCase {
         XCTAssertNil(
             try notice { $0.direction = .expose(askedFor: .anyone, whoCanConnect: .anyone) })
         XCTAssertEqual(
-            try notice { $0.direction = .expose(askedFor: .serverOnly, whoCanConnect: .anyone) }?.plain,
+            try notice { $0.direction = .expose(askedFor: .serverOnly, whoCanConnect: .anyone) }?
+                .plain,
             "You asked for server only, but port 3000 on atlas-staging is open to anyone.")
         XCTAssertEqual(
             try notice {
@@ -523,7 +524,9 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(form.confirmIsDefault)
         XCTAssertEqual(
             form.action(),
-            .expose("h1", localPort: 4000, serverPort: 4000, openTo: .anyone, program: ShownProgram(name: "python3")))
+            .expose(
+                "h1", localPort: 4000, serverPort: 4000, openTo: .anyone,
+                program: ShownProgram(name: "python3")))
     }
 
     func testTheFilterAlsoFindsHiddenPorts() throws {
@@ -606,7 +609,8 @@ final class ScreenTests: XCTestCase {
         }
         let local = try host("h2", hidden) { $0.side = .thisMac }
         guard case .ports(let left) = local.body else { return XCTFail("no ports") }
-        XCTAssertEqual(left.rows.map(\.detail).map(\.plain), ["ssh reaches vite on port 5173, not this one"])
+        XCTAssertEqual(
+            left.rows.map(\.detail).map(\.plain), ["ssh reaches vite on port 5173, not this one"])
 
         // The reached one has no name.
         let unnamed = changing { ports in
@@ -617,7 +621,8 @@ final class ScreenTests: XCTestCase {
             }
         }
         XCTAssertEqual(
-            try rows(unnamed)[1].detail, "ssh reaches an unknown program on port 8080, not this one")
+            try rows(unnamed)[1].detail, "ssh reaches an unknown program on port 8080, not this one"
+        )
 
         // Without its twin: the port is one of our tunnels.
         let alone = changing { $0.filter { $0.port != 8080 || $0.notReached == true } }
@@ -751,7 +756,8 @@ final class ScreenTests: XCTestCase {
         let shown = try message(page)
         XCTAssertEqual(shown.title, "Logging in from the terminal")
         XCTAssertEqual(
-            shown.text, "Finish the login there. If the terminal version closes, the login is "
+            shown.text,
+            "Finish the login there. If the terminal version closes, the login is "
                 + "cancelled.")
         XCTAssertEqual(shown.choices, [])
     }

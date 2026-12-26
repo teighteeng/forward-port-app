@@ -50,7 +50,8 @@ final class ConnectOpensTests: XCTestCase {
             let message = try message(try stopped(connection))
             XCTAssertEqual(message.choices.last?.title, button)
             XCTAssertTrue(
-                message.text.plain.hasSuffix(" \(connecting) opens port 8025 on \(name) to anyone." + leads),
+                message.text.plain.hasSuffix(
+                    " \(connecting) opens port 8025 on \(name) to anyone." + leads),
                 message.text)
         }
         let two = try message(try stopped(.notConnected, ports: [8025, 9000]))
@@ -65,7 +66,8 @@ final class ConnectOpensTests: XCTestCase {
             changed.first { if case .hostKeyChanged = $0.connection { true } else { false } })
         var state = try stopped(host.connection)
         state.hosts[0].id = "h1"
-        let opens = "Trying again opens port 8025 on \(state.hosts[0].name) to anyone. It leads to mailpit on port "
+        let opens =
+            "Trying again opens port 8025 on \(state.hosts[0].name) to anyone. It leads to mailpit on port "
             + "8025 on this Mac."
         var model = model(state)
         _ = model.perform(.showKeyChange("h1"))

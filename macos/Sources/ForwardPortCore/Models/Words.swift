@@ -226,7 +226,8 @@ extension Refusal {
     /// The daemon's own sentence where ssh's words go, about a port that it did not open because
     /// no scan could tell which program has the local one. Not to be shown as a quote of ssh.
     func ownWords(_ sshText: [String]) -> String? {
-        let start = "This machine could not be scanned, so Forward Port cannot tell which "
+        let start =
+            "This machine could not be scanned, so Forward Port cannot tell which "
             + "program has port"
         guard self == .other, sshText.count == 1, sshText[0].hasPrefix(start) else { return nil }
         return "This Mac" + sshText[0].dropFirst("This machine".count)

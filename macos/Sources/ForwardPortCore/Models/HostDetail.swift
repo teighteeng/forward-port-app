@@ -367,7 +367,8 @@ public struct HostDetail: Equatable, Sendable {
                 // The question comes right after the state, and its window can be closed.
                 guard hasLoginWindow else { return connecting }
                 return Message(
-                    "\(name.isolated) is waiting for you", "It asks a question in a separate window.",
+                    "\(name.isolated) is waiting for you",
+                    "It asks a question in a separate window.",
                     [Choice("Show Window", .showLogin(host.id), isDefault: true)])
             }
             let closing = client == .tui ? "the terminal version" : "the other window"
@@ -482,7 +483,8 @@ public struct HostDetail: Equatable, Sendable {
                 [Choice("Reconnect", .send(.connect(host.id)), isDefault: true)])
         case .reconnecting:
             return Message(
-                "Waiting for the connection", "The ports show again when \(host.name.isolated) is back.")
+                "Waiting for the connection",
+                "The ports show again when \(host.name.isolated) is back.")
         default: return nil
         }
     }
@@ -581,13 +583,15 @@ public struct HostDetail: Equatable, Sendable {
             case .noTool, .noShell:
                 body =
                     isServer
-                    ? .byNumber(ByNumber(
+                    ? .byNumber(
+                        ByNumber(
                             host, problem: .noTool, sshText: [], hostsProblem: hostsProblem))
                     : .byNumber(ByNumber(exposingTo: host, problem: .noTool, sshText: []))
             case .failed(let text):
                 body =
                     isServer
-                    ? .byNumber(ByNumber(
+                    ? .byNumber(
+                        ByNumber(
                             host, problem: .failed, sshText: text, hostsProblem: hostsProblem))
                     : .byNumber(ByNumber(exposingTo: host, problem: .failed, sshText: text))
             }

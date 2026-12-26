@@ -56,7 +56,8 @@ final class LoginNoticeTests: XCTestCase {
             window.text.plain,
             "Forward Port did not connect to \(host.name). edge-gate, a server on the way there, "
                 + "may have been reinstalled, or someone may be intercepting the connection.")
-        XCTAssertEqual(window.fingerprints.map(\.value), [change.savedFingerprint, change.fingerprint])
+        XCTAssertEqual(
+            window.fingerprints.map(\.value), [change.savedFingerprint, change.fingerprint])
         XCTAssertEqual(window.command.value, change.removeCommand)
         // Nothing accepts the new key.
         XCTAssertEqual(

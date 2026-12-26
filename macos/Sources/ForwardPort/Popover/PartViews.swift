@@ -281,7 +281,8 @@ struct RowButton<Content: View>: View {
             .padding(.horizontal, 10)
             .background(
                 isHovered ? Color.primary.opacity(0.08) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 6))
+                in: RoundedRectangle(cornerRadius: 6)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

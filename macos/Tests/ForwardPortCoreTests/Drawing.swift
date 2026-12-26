@@ -37,7 +37,8 @@ enum Drawing {
         case .message(let message): lines += text(message)
         case .byNumber(let form):
             lines += [form.title, form.text] + form.sshText.map { "> \($0)" }
-            lines.append(choices(form.others) + (form.forwardIsDefault ? " [<\(form.confirm)>]" : ""))
+            lines.append(
+                choices(form.others) + (form.forwardIsDefault ? " [<\(form.confirm)>]" : ""))
         case .ports(let ports):
             for row in ports.rows {
                 let action = row.tunnel.map(text) ?? "\(row.main?.title ?? "") \(menu(row.menu))"

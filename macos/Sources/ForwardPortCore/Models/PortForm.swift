@@ -124,7 +124,8 @@ public struct PortForm: Equatable, Sendable {
     static func chooseServerPort(_ host: RemoteHost, _ port: ListeningPort) -> PortForm {
         PortForm(
             place: .localPort(host.id, port.port),
-            text: "Choose the port \(port.program?.isolated ?? "this program") gets on \(host.name.isolated), for "
+            text:
+                "Choose the port \(port.program?.isolated ?? "this program") gets on \(host.name.isolated), for "
                 + "the server only. If the server would open it to anyone, you are asked first.",
             isWarning: false, field: Field(label: "Server port", value: "\(port.port)"),
             confirm: "Expose", confirmIsDefault: true,
@@ -168,7 +169,8 @@ public struct PortForm: Equatable, Sendable {
                 value: "\(free ?? (tunnel.isForward ? tunnel.localPort : tunnel.serverPort))"),
             confirm: Self.confirm(isForward: tunnel.isForward, toAnyone: toAnyone),
             confirmIsDefault: !toAnyone,
-            action: .changePort(tunnel.id, port: tunnel.serverPort), about: .tunnel(tunnel, named: program))
+            action: .changePort(tunnel.id, port: tunnel.serverPort),
+            about: .tunnel(tunnel, named: program))
     }
 
     /// After a reply that says the user has to choose. `nil` when the list of tunnels shows it,
@@ -206,7 +208,8 @@ public struct PortForm: Equatable, Sendable {
                     localPort: localPort, serverPort: serverPort, host: name,
                     user: host?.target?.user, in: state)
                     + (toAnyone
-                        ? Self.newPortToAnyone(name) + Words.leadsTo(program?.name, localPort) : ""),
+                        ? Self.newPortToAnyone(name) + Words.leadsTo(program?.name, localPort)
+                        : ""),
                 isWarning: true,
                 field: Field(
                     label: label, value: "\(free ?? (isForward ? localPort : serverPort))"),
@@ -226,7 +229,8 @@ public struct PortForm: Equatable, Sendable {
             var confirm = "Open to Anyone"
             switch reason {
             case .wouldOpenToAnyone:
-                text = "\(name.isolated) would open port \(serverPort) to anyone.\(leads) \(nothing)"
+                text =
+                    "\(name.isolated) would open port \(serverPort) to anyone.\(leads) \(nothing)"
             case .cannotTell(let cause):
                 confirm = "Open Anyway"
                 text =
