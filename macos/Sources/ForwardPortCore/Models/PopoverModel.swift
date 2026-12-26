@@ -237,8 +237,11 @@ public struct PopoverModel: Equatable, Sendable {
         case .showTunnels(let host): go(to: .tunnels(host))
         case .showHost(let id):
             go(to: .host(id))
-            // Picking a host connects it. One that failed waits for "Try Again".
-            guard sample == nil, state?.host(id)?.connection == .notConnected else { break }
+            // Picking a host connects it. One that failed waits for "Try Again", and one that
+            // would open a port to anyone for the button that says so.
+            guard sample == nil, state?.host(id)?.connection == .notConnected,
+                state?.connectingOpensToAnyone(id, "Connecting") == nil
+            else { break }
             return tellShownHost() + (isPending(.connect(id)) ? [] : [.send(.connect(id))])
         case .showSystemPorts(let shows): page.showsSystemPorts = shows
         case .showPortFields(let shows):

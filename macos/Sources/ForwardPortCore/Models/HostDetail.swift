@@ -176,10 +176,22 @@ public struct HostDetail: Equatable, Sendable {
         side = input.side
         scanAgain = .send(.scan(hostId))
 
-        let whole = Self.wholeMessage(
+        var whole = Self.wholeMessage(
             host, all, clientId: clientId, hasLoginWindow: hasLoginWindow,
             hostsProblem: state.hostsFileProblem)
-        let connection = whole == nil ? Self.connectionMessage(host, all) : nil
+        var connection = whole == nil ? Self.connectionMessage(host, all) : nil
+        let connecting: String? =
+            switch host.connection {
+            case .notConnected: "Connecting"
+            case .needsLogin: "Logging in"
+            case .dropped: "Reconnecting"
+            case .failed, .hostKeyChanged: "Trying again"
+            case .connecting, .loggingIn, .connected, .reconnecting: nil
+            }
+        if let connecting, let opens = state.connectingOpensToAnyone(hostId, connecting) {
+            whole?.text += " " + opens
+            connection?.text += " " + opens
+        }
         let isServer = input.side == .server
         let scan = isServer ? host.scan : state.localScan
 

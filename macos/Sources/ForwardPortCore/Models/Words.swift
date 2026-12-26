@@ -93,6 +93,10 @@ public struct Notice: Equatable, Sendable {
     init?(_ error: ActionError, sshText: [String], to action: DaemonAction, in state: DaemonState) {
         switch error {
         case .refused(let refusal, nil):
+            if let own = refusal.ownWords(sshText) {
+                self.init(own)
+                return
+            }
             guard let ports = action.ports else { return nil }
             let host = state.host(ports.host)
             self.init(
@@ -113,6 +117,10 @@ public struct Notice: Equatable, Sendable {
             // The row of a refused tunnel says it itself.
             guard let tunnel = state.tunnels.first(where: { $0.id == id }) else { return nil }
             if case .refused = tunnel.status { return nil }
+            if let own = refusal.ownWords(sshText) {
+                self.init(own)
+                return
+            }
             var (local, server) = (tunnel.localPort, tunnel.serverPort)
             if case .changePort(_, let typed) = action {
                 if tunnel.isForward { local = typed } else { server = typed }
@@ -181,6 +189,35 @@ public struct Notice: Equatable, Sendable {
         case (_, .notFound): "There is no host with this name."
         case (_, .notAllowed): "This \(name) is not allowed."
         }
+    }
+}
+
+extension DaemonState {
+    /// The daemon opens the stopped tunnels of a host when the user connects it, and does not ask
+    /// again for one that was agreed to for anyone. So whatever connects says it first.
+    func connectingOpensToAnyone(_ id: HostId, _ connecting: String) -> String? {
+        guard let host = host(id) else { return nil }
+        if case .connected = host.connection { return nil }
+        let ports = tunnels(of: id).compactMap { tunnel -> UInt16? in
+            guard tunnel.status == .stopped, case .expose(.anyone, _) = tunnel.direction else {
+                return nil
+            }
+            return tunnel.serverPort
+        }
+        guard let first = ports.first else { return nil }
+        let what = ports.count == 1 ? "port \(first)" : "\(ports.count) ports"
+        return "\(connecting) opens \(what) on \(host.name) to anyone."
+    }
+}
+
+extension Refusal {
+    /// The daemon's own sentence where ssh's words go, about a port that it did not open because
+    /// no scan could tell which program has the local one. Not to be shown as a quote of ssh.
+    func ownWords(_ sshText: [String]) -> String? {
+        let start = "This machine could not be scanned, so Forward Port cannot tell which "
+            + "program has port"
+        guard self == .other, sshText.count == 1, sshText[0].hasPrefix(start) else { return nil }
+        return "This Mac" + sshText[0].dropFirst("This machine".count)
     }
 }
 

@@ -235,8 +235,9 @@ struct TunnelWords {
                 Choice("Keep Closed", .send(.stop(tunnel.id)), isDefault: true),
             ]
         case .refused(let refusal, let text):
-            notice = refusal.sentence(tunnel, host: host, user: user, in: state)
-            sshText = text
+            let own = refusal.ownWords(text)
+            notice = own ?? refusal.sentence(tunnel, host: host, user: user, in: state)
+            sshText = own == nil ? text : []
             if let form = PortForm(refusal, of: tunnel, in: state) {
                 let title = tunnel.isForward ? "Choose Local Port…" : "Choose Server Port…"
                 choices = [Choice(title, .ask(form))]
@@ -248,6 +249,11 @@ struct TunnelWords {
             if case .connected = state.host(tunnel.hostId)?.connection, !tunnel.autoReconnect {
                 notice = "Its connection was lost, and it does not reconnect by itself."
             }
+        case .reconnecting where tunnel.needsLook && tunnel.whoCanConnect == .nobody:
+            // Only the daemon knows it: a public port stays closed until a scan can tell.
+            notice =
+                "This Mac's ports cannot be scanned, so Forward Port cannot tell which program "
+                + "has port \(tunnel.localPort). The port is closed until it can."
         case .opening, .reconnecting, .notRunning:
             break
         }

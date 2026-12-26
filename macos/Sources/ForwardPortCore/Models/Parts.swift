@@ -146,9 +146,9 @@ public enum MenuEntry: Equatable, Sendable {
 /// Takes the place of a list.
 public struct Message: Equatable, Sendable {
     public let title: String
-    public let text: String
+    public internal(set) var text: String
     /// What ssh or a server wrote. Shown as a quote, apart from our own words.
-    public let sshText: [String]
+    public internal(set) var sshText: [String]
     public internal(set) var choices: [Choice]
 
     init(_ title: String, _ text: String, sshText: [String] = [], _ choices: [Choice] = []) {
