@@ -67,6 +67,8 @@ pub enum Report {
         changed: Option<Connection>,
         /// The key is not the saved one, as far as ssh knows. Trying again does not help.
         has_other_key: bool,
+        /// The user's config starts a program on the way there.
+        has_proxy_command: bool,
     },
     /// The connection ended by itself.
     Dropped,
@@ -199,17 +201,12 @@ fn work(
     earlier.iter().for_each(|master| master.make_room());
     // The settings are read with the same values as the connection.
     environment::wait();
-    let way = master.asks().then(|| master.way());
-    let mut options = Vec::new();
-    if let Some(way) = &way {
+    let way = master.way();
+    if master.asks() {
         reporter.send(Report::Way(way.clone()));
-        // The user's own limit, where no other ssh has to be waited for.
-        if let Some(leg) = way.legs.first().filter(|leg| leg.settings.is_direct()) {
-            options.push(format!("ConnectTimeout={}", leg.settings.connect_timeout));
-        }
     }
     let on_drop = reporter.clone();
-    if let Err(failure) = master.start(&options, move || on_drop.send(Report::Dropped)) {
+    if let Err(failure) = master.start(&way, move || on_drop.send(Report::Dropped)) {
         return reporter.send(not_connected(master, way, failure));
     }
     if let Some(pid) = master.pid() {
@@ -312,11 +309,11 @@ fn serve(
 
 /// What the host shows when its key is not the saved one comes from ssh's text, which a server
 /// can imitate.
-fn not_connected(master: &Master, way: Option<Way>, failure: Failure) -> Report {
+fn not_connected(master: &Master, way: Way, failure: Failure) -> Report {
+    let has_proxy_command = (way.legs.iter()).any(|leg| leg.settings.has_proxy_command);
     let has_other_key = matches!(failure, Failure::Failed(ConnectFailure::HostKeyChanged, _));
     let (failure, changed) = match failure {
         Failure::Failed(ConnectFailure::HostKeyChanged, text) => {
-            let way = way.unwrap_or_else(|| master.way());
             match changed::read(&master.text(), &way, |leg| master.greeting_of(leg)) {
                 Ok(changed) => {
                     let failure = Failure::Failed(ConnectFailure::HostKeyChanged, text);
@@ -331,6 +328,7 @@ fn not_connected(master: &Master, way: Option<Way>, failure: Failure) -> Report 
         failure,
         changed,
         has_other_key,
+        has_proxy_command,
     }
 }
 

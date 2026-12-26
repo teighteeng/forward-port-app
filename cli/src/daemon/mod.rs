@@ -23,7 +23,7 @@ mod probe;
 mod reconnect;
 mod recovery;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -263,6 +263,8 @@ struct Daemon {
     runs: Runs,
     /// Of the hosts whose connection has dropped.
     retries: BTreeMap<HostId, Retry>,
+    /// Hosts that are only tried again after a wake, on another network, or by the user.
+    given_up: BTreeSet<HostId>,
     /// The last time that the machine woke up or got another network.
     last_check: Option<(Instant, DropCause)>,
     /// Since when an ssh of an earlier daemon may still be there.
@@ -306,6 +308,7 @@ impl Daemon {
             links: BTreeMap::new(),
             runs: BTreeMap::new(),
             retries: BTreeMap::new(),
+            given_up: BTreeSet::new(),
             last_check: None,
             leftovers_since: None,
             handover: Handover::default(),

@@ -16,6 +16,7 @@ use app::proto::{
     ClientKind, ClosingReason, DaemonMessage, Hello, HostId, Outcome, PROTOCOL, State, TunnelId,
 };
 use app::ssh::master::{Failure, Master, Masters};
+use app::ssh::way::Way;
 
 use crate::client::{Raw, is_done, signal, wait_until};
 use crate::rig::{HOST, Rig, StateDir, free_port, write_private};
@@ -759,7 +760,7 @@ fn a_panic_closes_the_connections() {
         let mut masters = Masters::default();
         let master = Master::new(&paths, HOST);
         masters.add(master.clone());
-        assert_eq!(master.start(&[], || {}), Ok(()));
+        assert_eq!(master.start(&Way::default(), || {}), Ok(()));
         pid = master.pid().unwrap();
         assert!(is_running(pid));
         panic!("on purpose");
@@ -770,7 +771,10 @@ fn a_panic_closes_the_connections() {
     // One that is closed before it starts never starts.
     let master = Master::new(&paths, HOST);
     master.begin_close();
-    assert_eq!(master.start(&[], || {}), Err(Failure::Cancelled));
+    assert_eq!(
+        master.start(&Way::default(), || {}),
+        Err(Failure::Cancelled)
+    );
 }
 
 /// Connected like a program under Ctrl-Z, while the state keeps changing.

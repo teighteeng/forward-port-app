@@ -210,6 +210,7 @@ pub mod tests {
                 user_known_hosts: "/made/up/known_hosts".into(),
                 global_known_hosts: "/dev/null".into(),
                 connect_timeout: "none".into(),
+                shares_connection: false,
             },
         }
     }

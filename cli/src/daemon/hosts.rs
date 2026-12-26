@@ -290,6 +290,7 @@ impl Daemon {
             None => Master::new(&self.paths, &host_id.0),
         };
         let earlier = self.masters.of(&host_id.0);
+        self.given_up.remove(host_id);
         self.last_number += 1;
         let reporter = self.new_reporter(host_id, self.last_number);
         self.masters.add(master.clone());
@@ -782,7 +783,21 @@ impl Daemon {
                 failure,
                 changed,
                 has_other_key,
-            } => self.not_connected(id, failure, changed, has_other_key),
+                has_proxy_command,
+            } => {
+                let failure = self.count_failure(id, failure);
+                // After these, a wake does not help either.
+                let is_over = has_other_key
+                    || matches!(
+                        failure,
+                        Failure::NeedsLogin(_) | Failure::Failed(ConnectFailure::LoginRefused, _)
+                    );
+                let is_enough = has_proxy_command && !is_over && self.has_failed_often(id);
+                self.not_connected(id, failure, changed, has_other_key || is_enough);
+                if is_enough {
+                    self.give_up(id);
+                }
+            }
             Report::Dropped => self.dropped(id),
             Report::Opened(tunnel) => self.opened(id, &tunnel),
             Report::Probe(port) => self.probe_opened(id, port),
@@ -904,13 +919,14 @@ impl Daemon {
         }
     }
 
-    /// `changed` says more when the key of the host is not the saved one.
+    /// `changed` says more when the key of the host is not the saved one. With `is_final`, another
+    /// try would not help.
     fn not_connected(
         &mut self,
         id: &HostId,
         failure: Failure,
         changed: Option<Connection>,
-        has_other_key: bool,
+        is_final: bool,
     ) {
         let login = self.links.get(id).and_then(|link| link.login.as_ref());
         let before = login.map(|login| login.before.clone());
@@ -925,8 +941,8 @@ impl Daemon {
         }
         // Not when the server has said no: it punishes those who insist.
         let may_help = match &failure {
-            Failure::Failed(reason, _) => !has_other_key && *reason != ConnectFailure::LoginRefused,
-            Failure::Cancelled | Failure::NeedsLogin(_) => false,
+            Failure::Failed(reason, _) => !is_final && *reason != ConnectFailure::LoginRefused,
+            Failure::Cancelled | Failure::NeedsLogin(_) | Failure::WaitsHere(_) => false,
         };
         let comes_back = may_help && self.is_retrying(id);
         let (connection, error, ssh_text) = match failure {
@@ -935,7 +951,9 @@ impl Daemon {
                 CANCELLED,
                 ForeignText::default(),
             ),
-            Failure::NeedsLogin(text) => (Connection::NeedsLogin, Error::NeedsLogin, text),
+            Failure::NeedsLogin(text) | Failure::WaitsHere(text) => {
+                (Connection::NeedsLogin, Error::NeedsLogin, text)
+            }
             Failure::Failed(reason, ssh_text) => (
                 changed.unwrap_or_else(|| Connection::Failed {
                     reason,
@@ -977,6 +995,7 @@ impl Daemon {
     /// waited for something from it gets the outcome.
     pub fn end_link(&mut self, id: &HostId, connection: Connection, outcome: &Outcome) {
         self.retries.remove(id);
+        self.given_up.remove(id);
         self.let_go(id, outcome, TunnelStatus::Stopped, false);
         self.host(id).connection = connection;
     }

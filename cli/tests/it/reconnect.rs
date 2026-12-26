@@ -2,20 +2,28 @@
 //! log of sshd counts the logins, because servers punish repeated failures.
 
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use app::proto::action::{Action, OpenTo};
+use app::proto::action::{Action, CheckCause, OpenTo};
 use app::proto::state::*;
 use app::proto::{Answer, ClientKind, ClientMessage, Secret, State};
 
-use crate::client::{Raw, is_done, signal};
+use crate::client::{Raw, is_done, signal, wait_until};
 use crate::crash::{assert_as_shown, is_connected, journal};
 use crate::exposes::{
     self, PATIENCE, PUBLIC, get, open, open_ports, patient_program, prompt, who, world,
 };
-use crate::rig::{HOST, Rig};
-use crate::tunnels::{World, ask, host, program, start_with_ssh};
+use crate::rig::{HOST, Rig, write_private};
+use crate::tunnels::{World, ask, config_port, host, program, start_with_ssh};
 
 fn screen(world: &World) -> Raw {
     world.ok(&["status"]);
@@ -445,4 +453,204 @@ fn the_client_that_stops_a_tunnel_is_asked_for_the_others() {
         assert!(is_done(&other.act("x", Action::Scan { host_id: None })));
         other.wait_for_state(|state| state.tunnels.len() == 1);
     }
+}
+
+/// A key agent with a window for each signature, as with Touch ID. While it is `locked`, nobody is
+/// there to answer.
+struct Agent {
+    real: Child,
+    locked: Arc<AtomicBool>,
+    /// How many windows it has opened.
+    asked: Arc<AtomicUsize>,
+}
+
+impl Agent {
+    /// In this folder, with this key.
+    fn start(folder: &Path, key: &Path) -> Agent {
+        fs::create_dir(folder).unwrap();
+        let socket = folder.join("real");
+        let mut agent = Command::new("ssh-agent");
+        agent.arg("-D").arg("-a").arg(&socket).stdout(Stdio::null());
+        let real = agent.spawn().unwrap();
+        wait_until("the agent is there", || socket.exists());
+        let mut add = Command::new("ssh-add");
+        add.arg("-q").arg(key).env("SSH_AUTH_SOCK", &socket);
+        assert!(add.status().unwrap().success());
+        let (locked, asked) = (Arc::<AtomicBool>::default(), Arc::<AtomicUsize>::default());
+        let listener = UnixListener::bind(folder.join("agent")).unwrap();
+        let shared = (locked.clone(), asked.clone());
+        thread::spawn(move || {
+            for client in listener.incoming() {
+                let (client, socket, shared) = (client.unwrap(), socket.clone(), shared.clone());
+                thread::spawn(move || Self::serve(client, socket, &shared.0, &shared.1));
+            }
+        });
+        Agent {
+            real,
+            locked,
+            asked,
+        }
+    }
+
+    fn serve(
+        mut client: UnixStream,
+        socket: PathBuf,
+        locked: &AtomicBool,
+        asked: &AtomicUsize,
+    ) -> Option<()> {
+        const SIGN: u8 = 13;
+        fn message(from: &mut UnixStream) -> Option<Vec<u8>> {
+            let mut size = [0; 4];
+            from.read_exact(&mut size).ok()?;
+            let mut text = vec![0; u32::from_be_bytes(size) as usize];
+            from.read_exact(&mut text).ok()?;
+            Some([&size[..], &text].concat())
+        }
+        let mut real = UnixStream::connect(socket).ok()?;
+        loop {
+            let request = message(&mut client)?;
+            if request[4] == SIGN {
+                asked.fetch_add(1, Ordering::SeqCst);
+                if locked.load(Ordering::SeqCst) {
+                    // Until ssh gives up.
+                    return message(&mut client).map(drop);
+                }
+            }
+            real.write_all(&request).ok()?;
+            client.write_all(&message(&mut real)?).ok()?;
+        }
+    }
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        let _ = self.real.kill();
+        let _ = self.real.wait();
+    }
+}
+
+/// Long enough for two logins that hang and what is around them.
+const TWO_LOGINS: Duration = Duration::from_secs(90);
+
+/// Nobody is there to answer the window, so it does not come back all night. The jump host asks
+/// for a signature too.
+#[test]
+fn an_agent_that_asks_somebody_is_not_asked_again_and_again() {
+    thread::scope(|scope| {
+        for name in [HOST, "behind"] {
+            scope.spawn(move || {
+                let mut agent = None;
+                let rig = Rig::start_with(VERBOSE);
+                let folder = rig.dir.join("agent");
+                let key = rig.dir.join("client_key");
+                let world = World::with(rig, |config| {
+                    agent = Some(Agent::start(&folder, &key));
+                    let public = folder.join("only.pub");
+                    fs::copy(key.with_extension("pub"), &public).unwrap();
+                    let own = format!("IdentityAgent {}/agent", folder.display());
+                    let config = config
+                        .replace(&key.display().to_string(), &public.display().to_string())
+                        .replace("IdentityAgent none", &own);
+                    let behind = config.replace("Host rig", "Host behind\n  ProxyJump rig");
+                    format!("{config}\n{behind}")
+                });
+                let agent = agent.unwrap();
+                let mut client = exposes::client(&world);
+                client.stream.set_read_timeout(Some(TWO_LOGINS)).unwrap();
+                let port = crate::crash::forward_from_any_port(&mut client, name, program("hello"));
+                agent.locked.store(true, Ordering::SeqCst);
+                agent.asked.store(0, Ordering::SeqCst);
+                signal(world.master(), "-KILL");
+                let needs_login =
+                    |state: &State| host(state, name).connection == Connection::NeedsLogin;
+                client.wait_for_state(needs_login);
+                assert_eq!(agent.asked.load(Ordering::SeqCst), 2, "{name}");
+                thread::sleep(Duration::from_secs(3));
+                assert_eq!(agent.asked.load(Ordering::SeqCst), 2, "{name}");
+                assert!(needs_login(&world.state()));
+
+                // With somebody there.
+                agent.locked.store(false, Ordering::SeqCst);
+                let host_id = name.into();
+                assert!(is_done(&client.act("a", Action::Connect { host_id })));
+                client.wait_for_state(is_open);
+                assert_eq!(ask(port).as_deref(), Some("hello"));
+            });
+        }
+    });
+}
+
+/// The jump host is fine and the host behind it says nothing: that is no reason to need a login.
+#[test]
+fn a_host_that_is_silent_behind_its_jump_host_is_tried_again() {
+    let mut target = Rig::start();
+    let behind = target.client_config();
+    let port: u16 = config_port(&behind).parse().unwrap();
+    let world = World::with(Rig::start_with(VERBOSE), |config| {
+        let behind = behind.replace("Host rig", "Host behind\n  ProxyJump rig");
+        format!("{config}\n{behind}")
+    });
+    let mut client = exposes::client(&world);
+    client.stream.set_read_timeout(Some(TWO_LOGINS)).unwrap();
+    let local = crate::crash::forward_from_any_port(&mut client, "behind", program("hello"));
+    target.stop_server();
+    let silent = TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let state = client.wait_for_state(|state| {
+        let connection = &host(state, "behind").connection;
+        assert_ne!(*connection, Connection::NeedsLogin);
+        matches!(connection, Connection::Reconnecting { attempt: 3, .. })
+    });
+    assert_eq!(state.tunnels[0].status, TunnelStatus::Reconnecting);
+    drop(silent);
+    target.start_server_again("");
+    client.wait_for_state(is_open);
+    assert_eq!(ask(local).as_deref(), Some("hello"));
+}
+
+/// Each start of the program can open a page in the browser, so it does not go on for ever.
+#[test]
+fn a_proxy_command_that_fails_is_started_five_times() {
+    let mut folder = PathBuf::new();
+    let world = World::with(Rig::start(), |config| {
+        let key = config
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("IdentityFile "));
+        folder = Path::new(key.unwrap()).parent().unwrap().join("proxy");
+        fs::create_dir(&folder).unwrap();
+        let script = "#!/bin/sh\necho >>DIR/count\n[ -e DIR/expired ] && exit 1\n\
+                      exec nc \"$1\" \"$2\"\n";
+        let script = script.replace("DIR", &folder.display().to_string());
+        write_private(&folder.join("proxy"), &script);
+        let mode = fs::Permissions::from_mode(0o700);
+        fs::set_permissions(folder.join("proxy"), mode).unwrap();
+        format!(
+            "{config}\n  ProxyCommand {}/proxy %h %p\n",
+            folder.display()
+        )
+    });
+    let starts = || fs::read(folder.join("count")).map_or(0, |text| text.len());
+    let tunnel = world.forward(program("hello"));
+    let mut client = exposes::client(&world);
+    client.stream.set_read_timeout(Some(TWO_LOGINS)).unwrap();
+    fs::write(folder.join("expired"), "").unwrap();
+    fs::remove_file(folder.join("count")).unwrap();
+    signal(world.master(), "-KILL");
+    let is_given_up = |state: &State| matches!(connection(state), Connection::Failed { .. });
+    let state = client.wait_for_state(is_given_up);
+    assert_eq!(starts(), 5);
+    assert_eq!(state.tunnels[0].status, TunnelStatus::Stopped);
+    assert!(state.tunnels[0].needs_look);
+    assert_eq!(journal(&world)["tunnels"][0]["phase"], "waiting");
+
+    // A wake starts it again.
+    fs::remove_file(folder.join("expired")).unwrap();
+    let cause = CheckCause::WokeUp;
+    assert!(is_done(
+        &client.act("a", Action::CheckConnections { cause })
+    ));
+    let state = client.state.clone().unwrap();
+    assert_eq!(state.tunnels[0].status, TunnelStatus::Reconnecting);
+    client.wait_for_state(is_open);
+    assert_eq!(starts(), 6);
+    assert_eq!(ask(tunnel.local_port).as_deref(), Some("hello"));
 }

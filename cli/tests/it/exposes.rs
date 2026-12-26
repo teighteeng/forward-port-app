@@ -23,6 +23,7 @@ use app::proto::{
     State, TunnelId,
 };
 use app::ssh::master::Master;
+use app::ssh::way::Way;
 
 use crate::client::{Raw, is_done, signal, wait_until};
 use crate::rig::{HOST, Rig, free_port, locked_key, write_private};
@@ -1217,7 +1218,7 @@ fn an_old_connection_never_talks_to_the_new_one() {
     paths.make_state_dir().unwrap();
     let start = || {
         let master = Master::new(&paths, HOST);
-        assert_eq!(master.start(&[], || {}), Ok(()));
+        assert_eq!(master.start(&Way::default(), || {}), Ok(()));
         master
     };
     let old = start();

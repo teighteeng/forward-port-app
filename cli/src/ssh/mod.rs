@@ -30,6 +30,8 @@ use added::{AddedHost, HostsFile};
 enum Asks {
     /// It fails instead.
     Never,
+    /// The same for a login, see [`unasked_command`].
+    Nobody,
     /// It starts our helper, see [`login_command`].
     Us,
 }
@@ -62,6 +64,18 @@ fn login_command(paths: &Paths, askpass: &Askpass) -> io::Result<Command> {
         .env(crate::askpass::SOCKET, &askpass.socket)
         .env(crate::askpass::TOKEN, &askpass.token);
     Ok(command)
+}
+
+/// For a jump host to show its key, in seconds, when the user has set nothing. Only for a login
+/// that nobody is asked about.
+const JUMP_HOST_LIMIT: u32 = 15;
+
+/// The same for a login without questions. Something on this machine can still wait for a person,
+/// as the window of a key agent does. To tell that from a server that does not answer, the ssh of
+/// each jump host has a time limit and says when it is through, see [`master::Failure::WaitsHere`].
+fn unasked_command(paths: &Paths) -> io::Result<Command> {
+    let file = write_own_config(paths, paths.unasked_ssh_config(), Asks::Nobody)?;
+    Ok(command_with(&file))
 }
 
 fn write_own_config(paths: &Paths, file: PathBuf, asks: Asks) -> io::Result<PathBuf> {
@@ -131,6 +145,7 @@ impl Drop for Trial {
 fn own_config(paths: &Paths, added: &[AddedHost], asks: Asks) -> Vec<u8> {
     let mut text = match asks {
         Asks::Never => b"BatchMode yes\n".to_vec(),
+        Asks::Nobody => b"BatchMode yes\nLogLevel VERBOSE\n".to_vec(),
         Asks::Us => b"BatchMode no\nConnectTimeout 0\nVisualHostKey no\n".to_vec(),
     };
     for host in added {
@@ -147,6 +162,9 @@ fn own_config(paths: &Paths, added: &[AddedHost], asks: Asks) -> Vec<u8> {
         // What ssh reads without `-F`. A relative `Include` in the user's file still starts at
         // `~/.ssh` (tested); one in the system's file does so too, instead of at `/etc/ssh`.
         None => text.extend(b"Include ~/.ssh/config\nInclude /etc/ssh/ssh_config\n"),
+    }
+    if asks == Asks::Nobody {
+        text.extend(format!("ConnectTimeout {JUMP_HOST_LIMIT}\n").bytes());
     }
     text
 }

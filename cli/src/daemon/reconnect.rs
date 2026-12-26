@@ -4,6 +4,9 @@
 //! the one before it, only a few logins run at the same time, and a server that wants an answer or
 //! has another key than before is not tried again: the host then says what the user can do.
 //!
+//! A try can also bother the user without a question from ssh: a key agent opens a window for it,
+//! or a `ProxyCommand` opens a page in the browser. So these end after a few times too.
+//!
 //! A tunnel that was open once is wanted until somebody stops it. While its connection is away it
 //! stays in [`Daemon::runs`] and in the journal, and opens again with the next connection, also
 //! with one that the user makes.
@@ -17,6 +20,7 @@ use super::{Asker, Daemon, log};
 use crate::proto::reply::Error;
 use crate::proto::state::{ConnectFailure, Connection, DropCause, PortUser, Refusal, TunnelStatus};
 use crate::proto::{ClientKind, ForeignText, HostId, Outcome, TunnelId};
+use crate::ssh::master::Failure;
 
 /// Before the first try, the second one and so on. The last one counts for all that follow.
 const PAUSES: [u64; 6] = [1, 2, 5, 10, 30, 60];
@@ -29,6 +33,13 @@ const LOGINS_AT_ONCE: usize = 3;
 /// A tunnel that ends the connection so often in a row, by opening, stays away: it takes the other
 /// tunnels of its host along each time.
 const ENDS_LIMIT: u32 = 3;
+
+/// So often in a row, a login has got as far as a server and then waited for something on this
+/// machine. Then it needs a person.
+const WAITS_LIMIT: u32 = 2;
+
+/// So many tries in a row have failed on a way with a `ProxyCommand`.
+const COMMAND_LIMIT: u32 = 5;
 
 /// How long tunnels wait for the end of what an earlier daemon has left behind. After that they
 /// come back even if nobody can tell, and an old port of ours counts as taken.
@@ -50,6 +61,10 @@ pub struct Retry {
     due: Instant,
     /// Since when it is back.
     connected: Option<Instant>,
+    /// How many tries in a row have failed, and how many of the last ones with
+    /// [`Failure::WaitsHere`].
+    failed: u32,
+    waits: u32,
 }
 
 impl Retry {
@@ -59,6 +74,8 @@ impl Retry {
             cause,
             due: Instant::now() + pause,
             connected: None,
+            failed: 0,
+            waits: 0,
         }
     }
 
@@ -71,6 +88,7 @@ impl Retry {
 
     pub fn is_back(&mut self) {
         self.connected = Some(Instant::now());
+        (self.failed, self.waits) = (0, 0);
     }
 }
 
@@ -143,8 +161,45 @@ impl Daemon {
             Some((when, cause)) if when.elapsed() < CAUSE_LIMIT => cause,
             _ => (earlier.as_ref()).map_or(DropCause::ConnectionLost, |retry| retry.cause),
         };
+        let (failed, waits) = (earlier.as_ref()).map_or((0, 0), |it| (it.failed, it.waits));
         let attempt = earlier.map_or(1, |retry| retry.attempt.saturating_add(1));
-        Retry::new(attempt, cause, pause(attempt))
+        Retry {
+            failed,
+            waits,
+            ..Retry::new(attempt, cause, pause(attempt))
+        }
+    }
+
+    /// Of a login. What it means after the ones before it.
+    pub fn count_failure(&mut self, id: &HostId, failure: Failure) -> Failure {
+        let retry = self.retries.get_mut(id);
+        let waits = retry.map_or(0, |retry| {
+            retry.failed += 1;
+            retry.waits = match failure {
+                Failure::WaitsHere(_) => retry.waits + 1,
+                _ => 0,
+            };
+            retry.waits
+        });
+        match failure {
+            Failure::WaitsHere(text) if waits >= WAITS_LIMIT => Failure::NeedsLogin(text),
+            Failure::WaitsHere(text) => Failure::Failed(ConnectFailure::Unreachable, text),
+            failure => failure,
+        }
+    }
+
+    /// Too often for a way with a `ProxyCommand`.
+    pub fn has_failed_often(&self, id: &HostId) -> bool {
+        let retry = self.retries.get(id);
+        retry.is_some_and(|retry| retry.failed >= COMMAND_LIMIT)
+    }
+
+    /// For now. The host is not connected any more, and shows why.
+    pub fn give_up(&mut self, id: &HostId) {
+        if !self.links.contains_key(id) {
+            log("a ProxyCommand has failed too often: it is not started again by itself");
+            self.given_up.insert(id.clone());
+        }
     }
 
     /// The connection of the host, or a try to bring it back, has ended without the user wanting
@@ -309,9 +364,17 @@ impl Daemon {
 
     /// After a wake or on another network, the pauses start again from the first one.
     pub fn start_pauses_again(&mut self, cause: DropCause) {
+        for id in std::mem::take(&mut self.given_up) {
+            if self.knows(&id) && self.wants_back(&id) {
+                self.bring_back(&id);
+                for tunnel in self.tunnels_that_run(&id) {
+                    self.shut_tunnel(&tunnel, TunnelStatus::Reconnecting);
+                }
+            }
+        }
         let mut changed = Vec::new();
         for (id, retry) in &mut self.retries {
-            retry.attempt = 1;
+            (retry.attempt, retry.failed) = (1, 0);
             if retry.connected.is_none() {
                 retry.cause = cause;
                 retry.due = Instant::now() + pause(1);

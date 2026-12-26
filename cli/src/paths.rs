@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The file name of [`Paths::login_ssh_config`]. It also tells our own ssh programs from others.
 pub const LOGIN_SSH_CONFIG: &str = "ssh_config_login";
+const UNASKED_SSH_CONFIG: &str = "ssh_config_unasked";
 
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -76,6 +77,11 @@ impl Paths {
         self.state_dir.join(LOGIN_SSH_CONFIG)
     }
 
+    /// The same for a login that nobody is asked about.
+    pub fn unasked_ssh_config(&self) -> PathBuf {
+        self.state_dir.join(UNASKED_SSH_CONFIG)
+    }
+
     /// The hosts added by hand and the hidden ones, see [`crate::ssh::added`].
     pub fn hosts_file(&self) -> PathBuf {
         self.state_dir.join("hosts.json")
@@ -115,7 +121,8 @@ fn is_unfinished(name: &str) -> bool {
     let [file, pid, count] = parts[..] else {
         return false;
     };
-    let is_ours = ["session", "hosts", "ssh_config", LOGIN_SSH_CONFIG].contains(&file);
+    let configs = ["ssh_config", LOGIN_SSH_CONFIG, UNASKED_SSH_CONFIG];
+    let is_ours = ["session", "hosts"].contains(&file) || configs.contains(&file);
     is_ours && is_number(pid) && is_number(count)
 }
 
@@ -164,7 +171,12 @@ mod tests {
 
     #[test]
     fn only_our_own_unfinished_files_are_deleted() {
-        for name in ["session.12.0", "hosts.12.345", "ssh_config_login.1.2"] {
+        for name in [
+            "session.12.0",
+            "hosts.12.345",
+            "ssh_config_login.1.2",
+            "ssh_config_unasked.1.2",
+        ] {
             assert!(is_unfinished(name), "{name}");
         }
         for name in [

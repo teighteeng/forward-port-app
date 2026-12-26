@@ -25,6 +25,13 @@ use crate::proto::state::ConnectFailure;
 /// key in the window of a key agent.
 const CONNECT_LIMIT: Duration = Duration::from_secs(30);
 
+/// For a server to show its key when nobody is asked, in seconds: less than [`CONNECT_LIMIT`], so
+/// that a silence after that is not the server's. Behind a jump host it is more than
+/// [`JUMP_HOST_MOST`], which each jump host gets at most.
+const DIRECT_LIMIT: u64 = 20;
+const BEHIND_LIMIT: u64 = 25;
+const JUMP_HOST_MOST: u64 = 20;
+
 /// For an answer of the master itself, which does not need the server.
 const CONTROL_LIMIT: Duration = Duration::from_secs(5);
 
@@ -70,6 +77,9 @@ pub enum Failure {
     Cancelled,
     /// No usable key, or ssh would have to ask something.
     NeedsLogin(ForeignText),
+    /// The server was there, but the login did not go on, most likely because something on this
+    /// machine waits for a person, as the window of a key agent does. Only without questions.
+    WaitsHere(ForeignText),
     Failed(ConnectFailure, ForeignText),
 }
 
@@ -269,10 +279,10 @@ impl Master {
     }
 
     /// Returns when the login is done. `on_drop` runs when the connection ends after that
-    /// without [`Master::close`]. The options come on top of [`OPTIONS`].
+    /// without [`Master::close`]. The way can be empty when it is not known.
     pub fn start(
         self: &Arc<Self>,
-        options: &[String],
+        way: &Way,
         on_drop: impl FnOnce() + Send + 'static,
     ) -> Result<(), Failure> {
         {
@@ -284,10 +294,11 @@ impl Master {
             process.counts_since = Some(Instant::now());
         }
         let cleared = self.clear_the_place().map_err(Failure::other);
-        if let Err(failure) = cleared.and_then(|()| self.spawn(options, on_drop)) {
+        if let Err(failure) = cleared.and_then(|()| self.spawn(way, on_drop)) {
             self.reap();
             return Err(failure);
         }
+        let started = Instant::now();
         let mut process = self.lock();
         loop {
             if process.closing {
@@ -295,7 +306,15 @@ impl Master {
             }
             if matches!(process.phase, Phase::Ended) {
                 drop(process);
-                return Err(self.why());
+                return Err(match self.why() {
+                    Failure::Failed(ConnectFailure::Unreachable, text)
+                        if started.elapsed() >= Duration::from_secs(BEHIND_LIMIT)
+                            && self.waits_before_the_end(way) =>
+                    {
+                        Failure::WaitsHere(text)
+                    }
+                    failure => failure,
+                });
             }
             self.limit_log();
             // ssh makes it right after the login, already open for connections.
@@ -323,9 +342,13 @@ impl Master {
                 drop(process);
                 self.close();
                 return Err(match self.why() {
-                    // It said nothing: whatever it talked to did not answer.
+                    // It said nothing. With a time limit of its own, it would have if the server
+                    // had not answered.
                     Failure::Failed(ConnectFailure::Other, text) => {
-                        Failure::Failed(ConnectFailure::Unreachable, text)
+                        match self.asks() || way.legs.is_empty() {
+                            true => Failure::Failed(ConnectFailure::Unreachable, text),
+                            false => Failure::WaitsHere(text),
+                        }
                     }
                     failure => failure,
                 });
@@ -333,6 +356,45 @@ impl Master {
             let waited = (self.changed).wait_timeout(process, Duration::from_millis(20));
             process = waited.unwrap_or_else(PoisonError::into_inner).0;
         }
+    }
+
+    /// In seconds, as for `ConnectTimeout`.
+    fn time_limit(&self, way: &Way) -> Option<String> {
+        let settings = &way.legs.first()?.settings;
+        if self.asks() {
+            // The user's own limit, where no other ssh has to be waited for.
+            return (settings.is_direct()).then(|| settings.connect_timeout.clone());
+        }
+        let own = settings.connect_timeout.parse().ok().filter(|own| *own > 0);
+        let limit = match settings.is_direct() {
+            true => DIRECT_LIMIT,
+            false => BEHIND_LIMIT,
+        };
+        // The limit of the user can be too short to tell who has not answered.
+        let own = own.filter(|_| settings.jump_host.is_none());
+        Some(own.map_or(limit, |own: u64| own.min(limit)).to_string())
+    }
+
+    /// Whether the time was over at a jump host that is there, given that the ssh for the host
+    /// itself had no answer for [`BEHIND_LIMIT`]. A jump host that does not answer would have
+    /// ended it before that.
+    fn waits_before_the_end(&self, way: &Way) -> bool {
+        let Some((first, jumps)) = way.legs.split_first() else {
+            return false;
+        };
+        let has_said_all = |leg: &Leg| {
+            let settings = &leg.settings;
+            let limit = settings.connect_timeout.parse::<u64>();
+            // Without a limit it is ours.
+            let is_short = limit.map_or(true, |limit| (1..=JUMP_HOST_MOST).contains(&limit));
+            is_short && !settings.shares_connection
+        };
+        let text = self.text();
+        let through = text.lines().filter(|line| line.starts_with(IS_THROUGH));
+        !self.asks()
+            && first.settings.jump_host.is_some()
+            && jumps.iter().all(has_said_all)
+            && through.count() < jumps.len()
     }
 
     /// An ssh of an earlier daemon that nobody could end yet can finish its login first. Then this
@@ -374,7 +436,7 @@ impl Master {
 
     fn spawn(
         self: &Arc<Self>,
-        options: &[String],
+        way: &Way,
         on_drop: impl FnOnce() + Send + 'static,
     ) -> Result<(), Failure> {
         let log = fs::OpenOptions::new()
@@ -386,15 +448,17 @@ impl Master {
             .map_err(Failure::other)?;
         let command = match &self.askpass {
             Some(askpass) => super::login_command(&self.paths, askpass),
-            None => super::command(&self.paths),
+            None => super::unasked_command(&self.paths),
         };
         let mut command = command.map_err(Failure::other)?;
         command.args(["-N", "-T", "-S"]);
         command.arg(super::socket_argument(&self.socket));
-        let options = options.iter().map(String::as_str);
-        OPTIONS.into_iter().chain(options).for_each(|option| {
+        for option in OPTIONS {
             command.args(["-o", option]);
-        });
+        }
+        if let Some(limit) = self.time_limit(way) {
+            command.arg("-o").arg(format!("ConnectTimeout={limit}"));
+        }
         // The log and stderr are the same file: the ssh of a jump host writes to stderr.
         command.arg("-E").arg(&self.log).arg("--").arg(&self.host);
         command.stdin(Stdio::null()).stdout(Stdio::null());
@@ -618,7 +682,7 @@ impl Master {
     }
 
     fn why(&self) -> Failure {
-        let text = self.text();
+        let text = without_notes(&self.text());
         match why(&text) {
             // The user was there for every question, so it is not for lack of an answer.
             Failure::NeedsLogin(foreign) if self.asks() => {
@@ -642,6 +706,24 @@ fn names(output: &Output, pid: u32) -> bool {
     let says = String::from_utf8_lossy(&output.stderr);
     output.status.success() && says.contains(&format!("(pid={pid})"))
 }
+
+/// Without what the ssh of a jump host only says because we make it tell more, see
+/// [`super::unasked_command`].
+fn without_notes(text: &str) -> String {
+    let notes = [
+        IS_THROUGH,
+        "Transferred: ",
+        "Bytes per second: ",
+        "Killed by signal ",
+    ];
+    let is_note = |line: &&str| notes.iter().any(|note| line.starts_with(note));
+    text.split_inclusive('\n')
+        .filter(|line| !is_note(line))
+        .collect()
+}
+
+/// What the ssh of a jump host says when its login has worked.
+const IS_THROUGH: &str = "Authenticated to ";
 
 const BAD_HOST_KEY: &str = "Host key verification failed";
 
@@ -774,6 +856,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_failure_does_not_show_what_only_we_wanted_to_know() {
+        let text = "Authenticated to box ([192.0.2.1]:22) using \"publickey\".\r\n\
+                    channel 0: open failed: connect failed: No route to host\r\n\
+                    Transferred: sent 1, received 2 bytes, in 0.1 seconds\r\n\
+                    Bytes per second: sent 1.0, received 2.0\r\nthe end";
+        let expected = "channel 0: open failed: connect failed: No route to host\r\nthe end";
+        assert_eq!(without_notes(text), expected);
+    }
+
+    #[test]
     fn the_name_of_a_socket_never_changes() {
         assert_eq!(short_hash("atlas-staging"), "b6fc7c73fc");
         assert_eq!(short_hash("").len(), 10);
@@ -790,7 +882,7 @@ mod tests {
         let reason = |text: &str| match why(text) {
             Failure::Failed(reason, _) => Some(reason),
             Failure::NeedsLogin(_) => None,
-            Failure::Cancelled => panic!("never from a text"),
+            Failure::Cancelled | Failure::WaitsHere(_) => panic!("never from a text"),
         };
         for (text, expected) in [
             ("me@192.0.2.1: Permission denied (publickey).\r\n", None),
