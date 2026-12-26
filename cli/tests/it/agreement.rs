@@ -1,6 +1,7 @@
 //! A port that is open to anyone is for the one program that the user has agreed to, whatever
 //! else happens on this machine or with the connection.
 
+use std::fs;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -37,6 +38,34 @@ fn wait_until_answers(world: &World, port: u16, program: &str) {
         assert!(Instant::now() < deadline, "{:?}", world.state().tunnels);
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Else nothing would be scanned any more, and nobody would see another program.
+#[test]
+fn a_scan_that_panics_is_not_the_last_one() {
+    let world = world(PUBLIC);
+    let mut client = client(&world);
+    let port = server_port();
+    let first = Program::start(&world, "first", port);
+    let tunnel = open(&mut client, port, OpenTo::Anyone);
+    let hook = world.home.paths().state_dir.join("test-scan-panics");
+    fs::write(&hook, "1").unwrap();
+    for (id, host_id) in [("a", None), ("b", Some(HOST.into()))] {
+        assert!(is_done(&client.act(id, Action::Scan { host_id })));
+    }
+    let is_failed = |scan: &Scan| matches!(scan, Scan::Failed { .. });
+    client
+        .wait_for_state(|state| is_failed(&state.local_scan) && is_failed(&host(state, HOST).scan));
+    fs::remove_file(hook).unwrap();
+    for (id, host_id) in [("c", None), ("d", Some(HOST.into()))] {
+        assert!(is_done(&client.act(id, Action::Scan { host_id })));
+    }
+    let is_done = |scan: &Scan| matches!(scan, Scan::Done { .. });
+    client.wait_for_state(|state| is_done(&state.local_scan) && is_done(&host(state, HOST).scan));
+    drop(first);
+    let _second = Program::start(&world, "second", port);
+    client.wait_for_state(|state| matches!(state.tunnels[0].status, TunnelStatus::Closed { .. }));
+    assert_eq!(ask(tunnel.server_port), None);
 }
 
 /// There is no question on the command line, so it names the program and agrees to no other one.
