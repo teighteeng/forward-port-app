@@ -150,9 +150,9 @@
 │                                                                              │
 │                                                                              │
 │                                                                              │
-│                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- up/down move  enter open  / filter  d disconnect  q quit, tunnels stay
+ up/down move  enter open  / filter  a add host  d disconnect
+ q quit, tunnels stay
 
 ## Login shell failed
 ┌─ * Hosts 9 ──────────────────────────────────────────────────────────────────┐
@@ -176,9 +176,9 @@
 │                                                                              │
 │                                                                              │
 │                                                                              │
-│                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- up/down move  enter open  / filter  d disconnect  q quit, tunnels stay
+ up/down move  enter open  / filter  a add host  d disconnect
+ q quit, tunnels stay
 
 ## Saved tunnels need a newer build
 ┌─ * Hosts 9 ──────────────────────────────────────────────────────────────────┐
@@ -202,9 +202,9 @@
 │                                                                              │
 │                                                                              │
 │                                                                              │
-│                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- up/down move  enter open  / filter  d disconnect  q quit, tunnels stay
+ up/down move  enter open  / filter  a add host  d disconnect
+ q quit, tunnels stay
 
 ## Added hosts need a newer build
 ┌─ * Hosts 11 ─────────────────────────────────────────────────────────────────┐
@@ -228,9 +228,9 @@
 │  old-forge                                                       not checked │
 │                                                                              │
 │                                                                              │
-│                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- up/down move  enter open  / filter  d disconnect  q quit, tunnels stay
+ up/down move  enter open  / filter  a add host  d disconnect
+ q quit, tunnels stay
 
 ## Expose, confirming
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -294,15 +294,15 @@
 │                          ││  3000 node       <- 3000               ! stopped │
 │ Connected                │├──────────────────────────────────────────────────┤
 │  birch-web-1    1 tunnel ││*[ 1 Server ports ]                               │
-│                          ││  atlas-staging needs you to log in               │
+│                          ││                                                  │
 │ Other hosts              ││                                                  │
-│  birch-web-2   reachable ││  The connection dropped, and reconnecting needs  │
-│  cedar-build   reachable ││  your passphrase, a password, a code, or your    │
-│  edge-gate     reachable ││  OK for a new host key. This version of Forward  │
-│  maple-db    not checked ││  Port cannot ask you yet. It can connect when    │
-│  maple-cache not checked ││  ssh in a terminal logs in to this host without  │
-│  old-wiki    unreachable ││  a question. The tunnels are stopped until       │
-│                          ││  then.                                           │
+│  birch-web-2   reachable ││  atlas-staging needs you to log in               │
+│  cedar-build   reachable ││                                                  │
+│  edge-gate     reachable ││  The connection dropped, and reconnecting needs  │
+│  maple-db    not checked ││  your passphrase, password or a code. The        │
+│  maple-cache not checked ││  tunnels are stopped until then.                 │
+│  old-wiki    unreachable ││                                                  │
+│                          ││                                                  │
 │                          ││                                                  │
 │                          ││                                                  │
 │                          │├──────────────────────────────────────────────────┤
@@ -372,12 +372,12 @@
 │  birch-web-1   reachable ││                                                  │
 │  birch-web-2   reachable ││                                                  │
 │  cedar-build   reachable ││                                                  │
-│  edge-gate     reachable ││  The host key of atlas-staging changed           │
-│  maple-db    not checked ││                                                  │
-│  maple-cache not checked ││  Forward Port did not connect. The server may    │
-│  old-wiki    unreachable ││  have been reinstalled, or someone may be        │
-│                          ││  intercepting the connection. Ask the person     │
-│                          ││  who runs the server.                            │
+│  edge-gate     reachable ││                                                  │
+│  maple-db    not checked ││  The host key of atlas-staging changed           │
+│  maple-cache not checked ││                                                  │
+│  old-wiki    unreachable ││  Forward Port did not connect. See what changed  │
+│                          ││  before you go on.                               │
+│                          ││                                                  │
 │                          ││                                                  │
 │                          ││                                                  │
 │                          ││                                                  │
@@ -386,7 +386,7 @@
 │                          ││                                                  │
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
- r try again  tab next pane  q quit, tunnels stay
+ enter see what changed  r try again  tab next pane  q quit, tunnels stay
 
 ## Login open in a terminal
 ┌─ Hosts 9 ────────────────┐┌─ * atlas-staging ────────────────────────────────┐
@@ -414,6 +414,110 @@
 └──────────────────────────┘└──────────────────────────────────────────────────┘
  tab next pane  q quit, tunnels stay
 
+## Host key of a jump host changed
+┌─ Hosts 9 ────────────────┐┌─ * maple-db ─────────────────────────────────────┐
+│  / map┌─ ! The host key of edge-gate changed ────────────────────────┐locked │
+│       │ Not connected to maple-db. edge-gate, a server on the way    │───────┤
+│ Other │ there, may have been reinstalled, or someone may be          │       │
+│> maple│ intercepting the connection.                                 │       │
+│       │                                                              │       │
+│       │ Saved fingerprint                                            │       │
+│       │ SHA256:Zt3GkW8rBn6QpDe1YhCu4sLx7oVaMj2iTf9wKbR5NcA           │       │
+│       │ Fingerprint now                                              │       │
+│       │ SHA256:q7VxN2mPzR4tYb8KcLw0HsJd5fGa1eUo9iXn3vTyMkE           │       │
+│       │                                                              │       │
+│       │ Ask the person who runs the server. If the change is         │       │
+│       │ expected, remove the old key, then connect again:            │anged  │
+│       │ ssh-keygen -f /home/deploy/.ssh/known_hosts2 -R 203.0.113.5  │       │
+│       │                                                              │       │
+│       │ The command was sent to the clipboard. If pasting it gives   │       │
+│       │ nothing, your terminal does not allow that: select it with   │       │
+│       │ the mouse.                                                   │       │
+│       │                                                              │       │
+│       │ c copy command  esc close                                    │       │
+│       └──────────────────────────────────────────────────────────────┘       │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+
+
+## Touch a security key
+┌─ Hosts 9 ────────────────┐┌─ * maple-db ─────────────────────────────────────┐
+│  / maple-db              ││ admin@maple-db                  ! touch your key │
+│                          │├──────────────────────────────────────────────────┤
+│ Other hosts              ││                                                  │
+│> maple-db    ! touch key ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││  Touch your security key                         │
+│                          ││                                                  │
+│                          ││  ssh is waiting for it: ED25519-SK               │
+│                          ││  SHA256:q7VxN2mPzR4tYb8KcLw0HsJd5fGa1eUo9iXn3vT  │
+│                          ││  yMkE                                            │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ x cancel  tab next pane  q quit, tunnels stay
+
+## Remove a host
+┌─ * Hosts 10 ─────────────────────────────────────────────────────────────────┐
+│  / spruce                                                                    │
+│                                                                              │
+│ Other hosts                                                                  │
+│> spruce-api                                                        reachable │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│              ┌─ ! Remove spruce-api? ─────────────────────────┐              │
+│              │ It leaves your list. Nothing changes on the    │              │
+│              │ server.                                        │              │
+│              │                                                │              │
+│              │ enter cancel  y remove                         │              │
+│              └────────────────────────────────────────────────┘              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+
+## Add a host, refused
+┌─ * Hosts 9 ──────────────────────────────────────────────────────────────────┐
+│ Connected                                                                    │
+│> atlas-staging                                                     3 tunnels │
+│  pine-met┌─ Add a host ───────────────────────────────────────────┐ 1 tunnel │
+│          │ It is saved in Forward Port only. Your ~/.ssh/config   │          │
+│ Other hos│ is not changed.                                        │          │
+│  birch-we│                                                        │reachable │
+│  birch-we│   Name in the list  Spruce                             │reachable │
+│  cedar-bu│ > Address                                              │reachable │
+│  edge-gat│   Port              22                                 │reachable │
+│  maple-db│   User                                                 │t checked │
+│  maple-ca│   Key file                                             │t checked │
+│  old-wiki│   Connect through                                      │reachable │
+│          │ ! Type an address.                                     │          │
+│          │ Key file and Connect through may stay empty.           │          │
+│          │                                                        │          │
+│          │ tab next field  enter add host  esc cancel             │          │
+│          └────────────────────────────────────────────────────────┘          │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+
 ## Before any host is open
 ┌─ * Hosts 9 ──────────────────────────────────────────────────────────────────┐
 │ Connected                                                                    │
@@ -436,9 +540,9 @@
 │                                                                              │
 │                                                                              │
 │                                                                              │
-│                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- up/down move  enter open  / filter  d disconnect  q quit, tunnels stay
+ up/down move  enter open  / filter  a add host  d disconnect
+ q quit, tunnels stay
 
 ## 60 hosts before any is open
 ┌─ * Hosts 60 ──────────────────────────────────────────────────── ! 10 above ─┐
@@ -464,7 +568,7 @@
 │  ash-api                                                           reachable │
 │> ash-db                                                          not checked │
 └────────────────────────────────────────────────────────────── 29 more below ─┘
- up/down move  enter open  / filter  q quit, tunnels stay
+ up/down move  enter open  / filter  a add host  q quit, tunnels stay
 
 ## Disconnect with tunnels, beside a host
 ┌─ * Hosts 9 ──────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -543,6 +647,110 @@
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
 
+
+## Password of a jump host
+┌─ Hosts 9 ────────────────┐┌─ * atlas-staging ────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17            ! waiting for login │
+│  pine-metrics   1 tunnel │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+│ Other ┌─ Log in to edge-gate as jump ────────────────────────────────┐       │
+│> atlas│ edge-gate asks for the password of jump. This login is       │       │
+│  birch│ needed on the way to maple-db.                               │       │
+│  birch│                                                              │       │
+│  cedar│ Password                                                     │       │
+│  edge-│ ! Nothing was typed yet.                                     │       │
+│  maple│ Nothing shows while you type. Used once and not saved.       │       │
+│  maple│                                                              │       │
+│  old-w│ This goes to edge-gate, so never type the passphrase of a    │ when  │
+│       │ key here.                                                    │       │
+│       │                                                              │       │
+│       │ enter send  esc cancel                                       │       │
+│       └──────────────────────────────────────────────────────────────┘       │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+
+
+## A question of a ProxyCommand
+┌─ Hosts 9 ────────────────┐┌─ * atlas-staging ────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17            ! waiting for login │
+│  pine-metrics   1 tunnel │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+│ Other ┌─ A question on the way to atlas-staging ─────────────────────┐       │
+│> atlas│ A program in your SSH config asks this on the way to         │       │
+│  birch│ atlas-staging. It may come from another server. It asks:     │       │
+│  birch│ "jump@edge-gate's password:"                                 │       │
+│  cedar│                                                              │       │
+│  edge-│ Your answer                                                  │       │
+│  maple│ Nothing shows while you type. Used once and not saved.       │       │
+│  maple│                                                              │       │
+│  old-w│ Nobody knows which server gets this answer. If it asks for   │       │
+│       │ the passphrase of a key, press esc, run ssh-add in a         │       │
+│       │ terminal for that key, and try again.                        │       │
+│       │                                                              │       │
+│       │ enter send  esc cancel                                       │       │
+│       └──────────────────────────────────────────────────────────────┘       │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+
+
+## An answer on its way
+┌─ Hosts 9 ────────────────┐┌─ * atlas-staging ────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17            ! waiting for login │
+│  pine-metrics   1 tunnel │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+│ Other hosts              ││                                                  │
+│> atlas-staging ! waiting ││                                                  │
+│  birch-web-1   reachable ││                                                  │
+│  birch-web-2   reachable ││                                                  │
+│  cedar┌─ Log in to atlas-staging as deploy ──────────────────────────┐       │
+│  edge-│ Your answer is on its way. atlas-staging has not said yes or │       │
+│  maple│ no yet.                                                      │       │
+│  maple│                                                              │       │
+│  old-w│ esc close                                                    │ when  │
+│       └──────────────────────────────────────────────────────────────┘       │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+
+
+## Its dialog closed
+┌─ Hosts 9 ────────────────┐┌─ * atlas-staging ────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17            ! waiting for login │
+│  pine-metrics   1 tunnel │├──────────────────────────────────────────────────┤
+│                          ││                                                  │
+│ Other hosts              ││                                                  │
+│> atlas-staging ! waiting ││                                                  │
+│  birch-web-1   reachable ││                                                  │
+│  birch-web-2   reachable ││                                                  │
+│  cedar-build   reachable ││                                                  │
+│  edge-gate     reachable ││                                                  │
+│  maple-db    not checked ││  Logging in to atlas-staging                     │
+│  maple-cache not checked ││                                                  │
+│  old-wiki    unreachable ││  Your answer is on its way. The ports show when  │
+│                          ││  the connection is ready.                        │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ x cancel  tab next pane  q quit, tunnels stay
 
 ## Starting
 ┌─ Forward Port ───────────────────────────────────────────────────────────────┐

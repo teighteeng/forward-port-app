@@ -78,6 +78,23 @@ fn parse(text: &str) -> Option<Settings> {
     })
 }
 
+/// The hosts in a value of `ProxyJump`.
+pub fn jumps(hosts: &str) -> impl DoubleEndedIterator<Item = Jump<'_>> {
+    hosts.split(',').map(|jump| {
+        let jump = jump.strip_prefix("ssh://").unwrap_or(jump);
+        let (user, host) = match jump.rsplit_once('@') {
+            Some((user, host)) => (Some(user), host),
+            None => (None, jump),
+        };
+        let (name, port) = match host.strip_prefix('[') {
+            Some(address) => address.split_once(']').unwrap_or((address, "")),
+            None => host.split_at(host.find(':').unwrap_or(host.len())),
+        };
+        let port = port.strip_prefix(':').and_then(|port| port.parse().ok());
+        Jump { name, user, port }
+    })
+}
+
 impl Settings {
     /// Whether a connection goes straight to the address.
     pub fn is_direct(&self) -> bool {
@@ -91,20 +108,7 @@ impl Settings {
 
     /// The hosts of `ProxyJump` in the order of the way.
     pub fn jumps(&self) -> impl DoubleEndedIterator<Item = Jump<'_>> {
-        let jumps = self.jump_host.iter().flat_map(|hosts| hosts.split(','));
-        jumps.map(|jump| {
-            let jump = jump.strip_prefix("ssh://").unwrap_or(jump);
-            let (user, host) = match jump.rsplit_once('@') {
-                Some((user, host)) => (Some(user), host),
-                None => (None, jump),
-            };
-            let (name, port) = match host.strip_prefix('[') {
-                Some(address) => address.split_once(']').unwrap_or((address, "")),
-                None => host.split_at(host.find(':').unwrap_or(host.len())),
-            };
-            let port = port.strip_prefix(':').and_then(|port| port.parse().ok());
-            Jump { name, user, port }
-        })
+        self.jump_host.iter().flat_map(|hosts| jumps(hosts))
     }
 
     /// The hosts of `ProxyJump` before the one at this place, as ssh takes them for `-J`.

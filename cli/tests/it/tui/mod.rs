@@ -1,8 +1,10 @@
 //! The terminal screen: against the design, against the fixtures the design does not have, by
 //! keys, and in a real terminal.
 
+mod ask;
 mod design;
 mod keys;
+mod login;
 mod odd_data;
 mod pty;
 mod screens;
@@ -105,10 +107,21 @@ impl Screen {
         self.now += time;
     }
 
+    /// A question of a login, long enough on the screen for keys to count.
+    pub fn prompt(&mut self, name: &str) -> &mut Self {
+        let DaemonMessage::Prompt(prompt) = message(name) else {
+            panic!("{name} is not a prompt");
+        };
+        self.app.prompt(prompt);
+        self.view();
+        self.wait(Duration::from_secs(2));
+        self
+    }
+
     /// In any size, also one that the program does not draw yet.
     pub fn view(&mut self) -> View {
         let view = view::panes(&self.app, self.size);
-        self.app.drawn(view.first);
+        self.app.drawn(&view, self.now);
         view
     }
 
@@ -163,6 +176,32 @@ impl Screen {
 
     pub fn text(&mut self) -> String {
         self.lines().join("\n")
+    }
+
+    /// The words from this column on, without lines, for a text that is wrapped.
+    pub fn words_from(&mut self, column: usize) -> String {
+        let cut = |line: String| line.chars().skip(column).collect::<String>();
+        let lines: Vec<_> = self.lines().into_iter().map(cut).collect();
+        let text = lines.join(" ").replace(['│', '─'], " ");
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The words in the dialog, without lines.
+    pub fn dialog_words(&mut self) -> String {
+        use app::tui::view::DialogLine;
+        let dialog = self.view().dialog.expect("no dialog");
+        let mut words = vec![dialog.title];
+        for line in dialog.lines {
+            words.push(match line {
+                DialogLine::Blank => continue,
+                DialogLine::Text(text) | DialogLine::Strong(text) | DialogLine::Problem(text) => {
+                    text
+                }
+                DialogLine::Field { label, value, .. } => format!("{label} {value}"),
+            });
+        }
+        let words = words.join(" ");
+        words.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     /// What the last keys made the program do.

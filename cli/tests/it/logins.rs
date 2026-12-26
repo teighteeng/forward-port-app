@@ -146,7 +146,7 @@ fn runs(pid: u32) -> bool {
     String::from_utf8_lossy(&ps.unwrap().stdout).contains("/fwd ")
 }
 
-fn failed_passwords(world: &World) -> usize {
+pub fn failed_passwords(world: &World) -> usize {
     let log = fs::read_to_string(world.rig.dir.join("sshd.log")).unwrap();
     log.matches("Failed password").count()
 }
@@ -316,7 +316,7 @@ pub fn helpers_of(world: &World) -> Vec<u32> {
         .collect()
 }
 
-fn trusting(rig: &Rig, key: &Path) {
+pub fn trusting(rig: &Rig, key: &Path) {
     let public = fs::read_to_string(key.with_extension("pub")).unwrap();
     let mut keys = (fs::OpenOptions::new().append(true))
         .open(rig.dir.join("authorized_keys"))
@@ -1036,7 +1036,7 @@ fn a_question_has_two_minutes() {
 
 /// Every file below a folder that has this text.
 #[cfg(target_os = "linux")]
-fn files_with(folder: &Path, text: &str) -> Vec<String> {
+pub fn files_with(folder: &Path, text: &str) -> Vec<String> {
     let mut found = vec![];
     for entry in fs::read_dir(folder).unwrap().flatten() {
         let path = entry.path();

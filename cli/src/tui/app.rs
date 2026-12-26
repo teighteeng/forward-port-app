@@ -1,14 +1,18 @@
 //! Everything the terminal screen knows, and what happens to it. Nothing here draws, reads keys
 //! or talks to the daemon: what has to be done comes back as an [`Effect`].
 
+use std::fmt;
 use std::time::{Duration, Instant};
 
+use super::add_host::AddForm;
 use super::lists::{self, PortId};
-use super::words::{self, Down, Notice};
+use super::login::LoginForm;
+use super::view::View;
+use super::words::{self, Down, Notice, ask};
 use crate::proto::reply::Error;
 use crate::proto::state::{Connection, Host};
 use crate::proto::{
-    Action, ActionId, Answer, ClientId, HostId, Outcome, Prompt, PromptId, State, TunnelId,
+    Action, ActionId, Answer, ClientId, HostId, Outcome, Prompt, PromptId, Secret, State, TunnelId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,7 +157,7 @@ pub struct PortForm {
     opened_by_itself: Option<Instant>,
     /// Which of the two gets the keys.
     pub on_local: bool,
-    pub problem: Option<&'static str>,
+    pub problem: Option<String>,
 }
 
 impl PortForm {
@@ -187,12 +191,43 @@ impl PortForm {
     }
 }
 
-/// Has the keys for as long as it is open. More kinds come with task 13.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Has the keys for as long as it is open.
+#[derive(Debug, PartialEq)]
 pub enum Dialog {
     Port(PortForm),
     /// Whether to disconnect this host, with its tunnels.
     Disconnect(HostId),
+    /// A question of a login.
+    Login(LoginForm),
+    /// Only tells what changed: there is no way to accept the new key here.
+    KeyChanged {
+        host_id: HostId,
+        /// The command to remove the old key went to the clipboard.
+        is_copied: bool,
+    },
+    AddHost(AddForm),
+    /// Whether to remove this host from the list.
+    RemoveHost(HostId),
+}
+
+impl Dialog {
+    /// The host that it is only open for.
+    fn host_id(&self) -> Option<&HostId> {
+        match self {
+            Self::Disconnect(id) | Self::RemoveHost(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
+/// A letter that the user typed. It can be one of a password, so it never prints.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Letter(pub char);
+
+impl fmt::Debug for Letter {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Letter(hidden)")
+    }
 }
 
 /// An enter this soon after a dialog opened by itself was meant for what was there before.
@@ -216,6 +251,15 @@ pub enum Command {
     Disconnect(HostId),
     /// The answer to that question.
     DisconnectNow(HostId),
+    AddHost,
+    /// Asks first.
+    RemoveHost(HostId),
+    /// The answer to that question.
+    RemoveHostNow(HostId),
+    /// Show what is wrong with its host key.
+    ShowKeyChange(HostId),
+    /// Put the command for that host into the clipboard.
+    CopyRemoveCommand,
     /// The user has seen that the list or dialog they used is gone.
     Continue,
     /// Ask for the local port.
@@ -225,11 +269,16 @@ pub enum Command {
     StartFilter,
     KeepFilter,
     ClearFilter,
-    Type(char),
+    Type(Letter),
     Erase,
-    NextField,
+    /// So many fields on, or back.
+    NextField(isize),
     Submit,
+    /// The new host key is the right one.
+    Trust,
     Cancel,
+    /// Move the text of a dialog that does not fit.
+    Scroll(isize),
 }
 
 /// What the program has to do.
@@ -240,6 +289,8 @@ pub enum Effect {
     /// The id it gets goes to [`App::sent`].
     Send(Action),
     Answer(PromptId, Answer),
+    /// Into the clipboard of the terminal.
+    Copy(String),
     /// Start the thread that connects to the daemon. Only after the last one has given up.
     Connect,
 }
@@ -259,6 +310,12 @@ pub struct App {
     pub ports: Cursor<PortId>,
     pub port_filter: Filter,
     pub dialog: Option<Dialog>,
+    /// The first line of its text that is on the screen, see [`App::drawn`].
+    pub scroll: usize,
+    /// The field with the keys stays in sight, until the user moves the text.
+    pub follows_field: bool,
+    /// Questions of logins that wait until nothing else has the keys. At most one per action.
+    waiting: Vec<Prompt>,
     /// Until the next key.
     pub notice: Option<Notice>,
     /// The list or dialog that had the keys is gone. The next keys were meant for it, so none
@@ -285,6 +342,9 @@ impl Default for App {
             ports: Cursor::default(),
             port_filter: Filter::default(),
             dialog: None,
+            scroll: 0,
+            follows_field: true,
+            waiting: vec![],
             notice: None,
             interrupted: false,
             told: None,
@@ -344,10 +404,8 @@ impl App {
             Some(known.name.clone())
         };
         let opened_name = self.opened.as_ref().and_then(names);
-        let asked = match &self.dialog {
-            Some(Dialog::Disconnect(id)) => Some((id.clone(), names(id))),
-            _ => None,
-        };
+        let asked = self.dialog.as_ref().and_then(Dialog::host_id);
+        let asked = asked.map(|id| (id.clone(), names(id)));
         self.state = Some(state);
         if is_first && std::mem::take(&mut self.was_lost) {
             self.notice = Some(Notice::new(words::STARTED_AGAIN));
@@ -363,10 +421,25 @@ impl App {
         }
         if let Some((id, name)) = asked {
             let state = self.state.as_ref().expect("just set");
-            if !lists::host(state, &id).is_some_and(lists::can_disconnect) {
+            let host = lists::host(state, &id);
+            let text = match (&self.dialog, host) {
+                (Some(Dialog::RemoveHost(_)), None) => Some(words::host_gone(name.as_ref())),
+                (Some(Dialog::RemoveHost(_)), Some(host)) => ask::cannot_remove(state, host),
+                (_, host) => {
+                    let client = self.client_id.as_ref();
+                    let can = host.is_some_and(|host| lists::can_disconnect(host, client));
+                    (!can).then(|| words::not_connected_any_more(name.as_ref()))
+                }
+            };
+            if let Some(text) = text {
                 self.dialog = None;
-                self.interrupt(words::not_connected_any_more(name.as_ref()));
+                self.interrupt(text);
             }
+        }
+        if let Some(Dialog::KeyChanged { host_id, .. }) = &self.dialog
+            && self.changed_key(host_id).is_none()
+        {
+            self.dialog = None;
         }
         let hosts = self.host_ids();
         self.hosts.follow(&hosts);
@@ -381,6 +454,7 @@ impl App {
             self.ports.selected = None;
         }
         self.ports.follow(&self.port_ids());
+        self.show_next_question();
         self.tell_shown_host()
     }
 
@@ -398,6 +472,7 @@ impl App {
         self.client_id = None;
         self.told = None;
         self.dialog = None;
+        self.waiting.clear();
         self.was_lost |= matches!(down, Down::Lost | Down::KeepsEnding);
         if !self.pending.is_empty() {
             self.pending.clear();
@@ -406,10 +481,64 @@ impl App {
         self.down = down;
     }
 
-    /// Nobody could type an answer yet (task 13), and a login without one would stay open.
-    pub fn prompt(&mut self, prompt: Prompt) -> Vec<Effect> {
-        self.notice = Some(Notice::new(words::cannot_ask(prompt.login_host.as_str())));
-        vec![Effect::Answer(prompt.id, Answer::Cancel)]
+    /// A login of this client asks something.
+    pub fn prompt(&mut self, prompt: Prompt) {
+        // The one before it is closed.
+        self.waiting
+            .retain(|other| other.action_id != prompt.action_id);
+        match &self.dialog {
+            Some(Dialog::Login(form)) if form.prompt.action_id == prompt.action_id => {
+                self.open_dialog(Dialog::Login(LoginForm::new(prompt)));
+            }
+            _ => self.waiting.push(prompt),
+        }
+        self.show_next_question();
+    }
+
+    /// Never over another dialog, or while letters go into a filter: they would end up in the
+    /// answer.
+    fn show_next_question(&mut self) {
+        let is_typing = self.host_filter.typing || self.port_filter.typing;
+        if self.dialog.is_none() && !self.interrupted && !is_typing && !self.waiting.is_empty() {
+            let prompt = self.waiting.remove(0);
+            self.open_dialog(Dialog::Login(LoginForm::new(prompt)));
+        }
+    }
+
+    /// Whether a login of this host has a question for the user, on the screen or not yet.
+    pub fn is_asked_about(&self, host: &HostId) -> bool {
+        let open = match &self.dialog {
+            Some(Dialog::Login(form)) if !form.is_sent => Some(&form.prompt),
+            _ => None,
+        };
+        (open.into_iter().chain(&self.waiting)).any(|prompt| prompt.host_id == *host)
+    }
+
+    fn open_dialog(&mut self, dialog: Dialog) {
+        // The question itself is at the end of a long text from a server.
+        self.scroll = match &dialog {
+            Dialog::Login(form) if !form.is_new_host_key() => usize::MAX,
+            _ => 0,
+        };
+        self.follows_field = true;
+        self.dialog = Some(dialog);
+    }
+
+    /// The command that removes the old key of this host, while its key is a wrong one.
+    fn changed_key(&self, id: &HostId) -> Option<&str> {
+        let host = lists::host(self.state.as_ref()?, id)?;
+        match &host.connection {
+            Connection::HostKeyChanged { remove_command, .. } => Some(remove_command.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The program was stopped for a while, or is about to be. Nothing typed stays in memory that
+    /// long.
+    pub fn stopped(&mut self) {
+        if let Some(Dialog::Login(form)) = &mut self.dialog {
+            form.is_hidden();
+        }
     }
 
     /// An [`Effect::Send`] is on its way.
@@ -418,42 +547,125 @@ impl App {
     }
 
     pub fn reply(&mut self, id: &ActionId, outcome: Outcome, now: Instant) {
+        self.waiting.retain(|prompt| prompt.action_id != *id);
+        let is_ours = |form: &LoginForm| form.prompt.action_id == *id;
+        // Whether the user was about to answer.
+        let was_asked = match &self.dialog {
+            Some(Dialog::Login(form)) if is_ours(form) => {
+                let was_asked = !form.is_sent;
+                self.dialog = None;
+                was_asked
+            }
+            _ => false,
+        };
+        self.replied(id, outcome, was_asked, now);
+        if was_asked {
+            // The next keys were meant for the answer.
+            self.interrupted = true;
+            let ended = || Notice::new(ask::LOGIN_ENDED);
+            self.notice.get_or_insert_with(ended);
+        }
+        self.show_next_question();
+    }
+
+    fn replied(&mut self, id: &ActionId, outcome: Outcome, was_asked: bool, now: Instant) {
         let Some(place) = self.pending.iter().position(|(ours, _)| ours == id) else {
             return;
         };
         let (_, action) = self.pending.remove(place);
-        let Outcome::Failed { error, ssh_text } = outcome else {
-            return;
+        let (error, ssh_text) = match outcome {
+            Outcome::Failed { error, ssh_text } => (error, ssh_text),
+            Outcome::Done { host_id, .. } => {
+                if matches!(action, Action::AddHost { .. }) {
+                    self.host_added(host_id);
+                }
+                return;
+            }
         };
         let Some(state) = &self.state else { return };
         // It fails when a host leaves the list at that moment, and the state shows that.
         if matches!(action, Action::ShowHost { .. }) {
             return;
         }
+        if let Some(Dialog::AddHost(form)) = &mut self.dialog
+            && form.is_sent
+            && matches!(action, Action::AddHost { .. })
+        {
+            match error {
+                Error::InvalidValue { field, problem } => form.refused(field, problem),
+                Error::NotPossible => form.failed(ask::CANNOT_ADD.into()),
+                _ => {
+                    let notice = words::failure(&action, &error, &ssh_text, state);
+                    let text = notice.map_or_else(|| ask::CANNOT_ADD.into(), |notice| notice.text);
+                    form.failed(text);
+                }
+            }
+            return;
+        }
         // Never in place of what the user does elsewhere, or about a host that is out of sight.
-        let is_free = self.pane == Pane::Ports && self.dialog.is_none() && !self.port_filter.typing;
+        let is_free = self.pane == Pane::Ports
+            && self.dialog.is_none()
+            && !self.port_filter.typing
+            && !was_asked;
+        if let Action::Connect { host_id } = &action
+            && is_free
+            && self.opened.as_ref() == Some(host_id)
+            && self.changed_key(host_id).is_some()
+        {
+            let host_id = host_id.clone();
+            return self.open_dialog(Dialog::KeyChanged {
+                host_id,
+                is_copied: false,
+            });
+        }
         if let Some(form) = other_port(state, &action, &error, now)
             && is_free
             && self.opened.as_ref() == Some(&form.host_id)
         {
-            self.dialog = Some(Dialog::Port(form));
-            return;
+            return self.open_dialog(Dialog::Port(form));
         }
         if let Some(notice) = words::failure(&action, &error, &ssh_text, state) {
             self.notice = Some(notice);
         }
     }
 
-    /// The view is on the screen now.
-    pub fn drawn(&mut self, first: super::view::First) {
-        self.hosts.first = first.hosts;
-        self.tunnels.first = first.tunnels;
-        self.ports.first = first.ports;
+    /// In the list, where the user can see it.
+    fn host_added(&mut self, id: Option<HostId>) {
+        if !matches!(&self.dialog, Some(Dialog::AddHost(form)) if form.is_sent) {
+            return;
+        }
+        self.dialog = None;
+        let rows = self.host_ids();
+        if let Some(place) = rows.iter().position(|row| Some(row) == id.as_ref()) {
+            self.hosts.select(&rows, place);
+        }
+    }
+
+    /// The view is on the screen now. Until then, keys mean what was there before.
+    pub fn drawn(&mut self, view: &View, now: Instant) {
+        self.hosts.first = view.first.hosts;
+        self.tunnels.first = view.first.tunnels;
+        self.ports.first = view.first.ports;
+        if let Some(Dialog::Login(form)) = &mut self.dialog {
+            match view.dialog {
+                Some(_) => form.is_drawn(now),
+                None => form.is_hidden(),
+            }
+        }
+        if view.dialog.is_some() {
+            self.scroll = view.first.dialog;
+        }
     }
 
     // What the user does
 
     pub fn perform(&mut self, command: Command, now: Instant) -> Vec<Effect> {
+        let effects = self.obey(command, now);
+        self.show_next_question();
+        effects
+    }
+
+    fn obey(&mut self, command: Command, now: Instant) -> Vec<Effect> {
         if self.interrupted && !matches!(command, Command::Quit | Command::Suspend) {
             // Also a command from the last picture before the interruption.
             if command == Command::Continue {
@@ -467,7 +679,21 @@ impl App {
         self.notice = None;
         match command {
             Command::Quit => return vec![Effect::Quit],
-            Command::Suspend => return vec![Effect::Suspend],
+            Command::Suspend => {
+                self.stopped();
+                return vec![Effect::Suspend];
+            }
+            Command::Scroll(step) => {
+                self.scroll = self.scroll.saturating_add_signed(step);
+                self.follows_field = false;
+                return vec![];
+            }
+            command if matches!(self.dialog, Some(Dialog::Login(_))) => {
+                return self.answer(command, now);
+            }
+            command if matches!(self.dialog, Some(Dialog::AddHost(_))) => {
+                return self.fill_in(command);
+            }
             Command::TryAgain => {
                 self.down = Down::Starting;
                 return vec![Effect::Connect];
@@ -480,7 +706,7 @@ impl App {
             Command::Disconnect(host_id) => {
                 let state = self.state.as_ref();
                 if state.is_some_and(|state| !lists::tunnels(state, &host_id).is_empty()) {
-                    self.dialog = Some(Dialog::Disconnect(host_id));
+                    self.open_dialog(Dialog::Disconnect(host_id));
                 } else {
                     return self.send(Action::Disconnect { host_id });
                 }
@@ -489,18 +715,44 @@ impl App {
                 self.dialog = None;
                 return self.send(Action::Disconnect { host_id });
             }
-            Command::Continue => {}
-            Command::PickPort(host, port) => self.dialog = self.pick_port(host, &port),
-            Command::ByNumber(host) => self.dialog = self.by_number(host),
+            Command::AddHost => match self.state.as_ref().and_then(|it| it.hosts_file_problem) {
+                Some(problem) => self.notice = Some(Notice::new(words::hosts_file(problem))),
+                None => self.open_dialog(Dialog::AddHost(AddForm::default())),
+            },
+            Command::RemoveHost(host_id) => self.ask_to_remove(host_id),
+            Command::RemoveHostNow(host_id) => {
+                self.dialog = None;
+                return self.send(Action::RemoveHost { host_id });
+            }
+            Command::ShowKeyChange(host_id) => {
+                if self.changed_key(&host_id).is_some() {
+                    self.open_dialog(Dialog::KeyChanged {
+                        host_id,
+                        is_copied: false,
+                    });
+                }
+            }
+            Command::CopyRemoveCommand => return self.copy_remove_command(),
+            // Only a login has something to trust.
+            Command::Continue | Command::Trust => {}
+            Command::PickPort(host, port) => {
+                let form = self.pick_port(host, &port);
+                form.into_iter().for_each(|form| self.open_dialog(form));
+            }
+            Command::ByNumber(host) => {
+                let form = self.by_number(host);
+                form.into_iter().for_each(|form| self.open_dialog(form));
+            }
             Command::StartFilter => self.filter().typing = true,
             Command::KeepFilter => self.filter().typing = false,
             Command::ClearFilter => {
                 *self.filter() = Filter::default();
                 self.filter_changed();
             }
-            Command::Type(c) => self.edit(Some(c)),
+            Command::Type(letter) => self.edit(Some(letter.0)),
             Command::Erase => self.edit(None),
-            Command::NextField => {
+            // There are two.
+            Command::NextField(_) => {
                 if let Some(Dialog::Port(form)) = &mut self.dialog {
                     form.on_local = !form.on_local;
                 }
@@ -509,6 +761,86 @@ impl App {
             Command::Cancel => self.dialog = None,
         }
         vec![]
+    }
+
+    /// Goes to the one field that has the keys, whatever is in it. Only for a view that says that
+    /// letters are text.
+    pub fn paste(&mut self, text: &Secret, now: Instant) {
+        if self.interrupted {
+            return;
+        }
+        self.notice = None;
+        self.follows_field = true;
+        match &mut self.dialog {
+            Some(Dialog::Login(form)) => form.paste(text, now),
+            Some(Dialog::AddHost(form)) => form.paste(text),
+            // No name and no number has a line break, so the rest of it is what was meant.
+            _ => {
+                let letters = text.reveal().chars().filter(|c| !c.is_control());
+                letters.for_each(|c| self.edit(Some(c)));
+            }
+        }
+    }
+
+    /// The dialog is a question of a login.
+    fn answer(&mut self, command: Command, now: Instant) -> Vec<Effect> {
+        let Some(Dialog::Login(form)) = &mut self.dialog else {
+            return vec![];
+        };
+        if form.is_sent {
+            // The login goes on, and what is behind the dialog can end it.
+            if command == Command::Cancel {
+                self.dialog = None;
+            }
+            return vec![];
+        }
+        self.follows_field = true;
+        let Some(answer) = form.perform(command, now) else {
+            return vec![];
+        };
+        let id = form.prompt.id.clone();
+        if answer == Answer::Cancel {
+            self.dialog = None;
+        }
+        vec![Effect::Answer(id, answer)]
+    }
+
+    /// The dialog is the form for a new host.
+    fn fill_in(&mut self, command: Command) -> Vec<Effect> {
+        let Some(Dialog::AddHost(form)) = &mut self.dialog else {
+            return vec![];
+        };
+        if command == Command::Cancel {
+            self.dialog = None;
+            return vec![];
+        }
+        self.follows_field = true;
+        let action = form.perform(command);
+        action.map_or_else(Vec::new, |action| self.send(action))
+    }
+
+    fn ask_to_remove(&mut self, id: HostId) {
+        let Some(state) = &self.state else { return };
+        let Some(host) = lists::host(state, &id) else {
+            return;
+        };
+        match ask::cannot_remove(state, host) {
+            Some(why) => self.notice = Some(Notice::new(why)),
+            None => self.open_dialog(Dialog::RemoveHost(id)),
+        }
+    }
+
+    fn copy_remove_command(&mut self) -> Vec<Effect> {
+        let Some(Dialog::KeyChanged { host_id, .. }) = &self.dialog else {
+            return vec![];
+        };
+        let Some(command) = self.changed_key(host_id).map(str::to_string) else {
+            return vec![];
+        };
+        if let Some(Dialog::KeyChanged { is_copied, .. }) = &mut self.dialog {
+            *is_copied = true;
+        }
+        vec![Effect::Copy(command)]
     }
 
     /// The second press of a key would only fail because of the first.
@@ -690,12 +1022,19 @@ impl App {
             return vec![];
         }
         let Some(action) = form.action() else {
-            form.problem = Some(words::WRONG_PORT);
+            form.problem = Some(words::WRONG_PORT.into());
             return vec![];
         };
         self.dialog = None;
         self.send(action)
     }
+}
+
+/// A pasted text without the line break at its end. `None` when it has another one, or anything
+/// else that is a key and no letter.
+pub fn one_line(text: &str) -> Option<&str> {
+    let line = text.trim_end_matches(['\r', '\n']);
+    (!line.contains(|c: char| c.is_control() && c != '\t')).then_some(line)
 }
 
 /// The question that follows when the local port of a new tunnel cannot be used.

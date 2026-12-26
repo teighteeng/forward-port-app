@@ -427,9 +427,7 @@ impl Canvas<'_> {
 
     fn dialog(&mut self, dialog: &DialogBox) {
         let height = dialog.lines.len() + dialog.keys.len() + 2;
-        // It never leaves the screen, whatever its text.
-        let y = (dialog.y).min(usize::from(self.buffer.area.height).saturating_sub(height));
-        let (x, wide) = (dialog.x, dialog.width);
+        let (x, y, wide) = (dialog.x, dialog.y, dialog.width);
         let line = match dialog.is_warning {
             true => self.color(Color::Yellow),
             false => self.color(Color::Cyan),
@@ -453,6 +451,17 @@ impl Canvas<'_> {
         let style = line.add_modifier(Modifier::BOLD);
         self.put(x + 2, y, &format!(" {title} "), style);
 
+        let out_of_sight = [
+            (dialog.above, "more above", y),
+            (dialog.below, "more below", y + height - 1),
+        ];
+        for (number, text, y) in out_of_sight {
+            if number > 0 {
+                let text = format!(" {number} {text} ");
+                self.put_right(x + wide - 2, y, &text, self.bold());
+            }
+        }
+
         for (number, content) in dialog.lines.iter().enumerate() {
             let y = y + 1 + number;
             match content {
@@ -460,14 +469,21 @@ impl Canvas<'_> {
                 DialogLine::Text(text) => {
                     self.put(x + 2, y, text, Style::new());
                 }
+                DialogLine::Strong(text) => {
+                    self.put(x + 2, y, text, self.bold());
+                }
                 DialogLine::Problem(text) => {
                     let style = self.color(Color::Red).add_modifier(Modifier::BOLD);
                     self.put(x + 2, y, text, style);
                 }
-                DialogLine::Field { label, value } => {
+                DialogLine::Field {
+                    label,
+                    value,
+                    width,
+                } => {
                     let field = self.put(x + 2, y, label, Style::new()) + 1;
                     self.put(field + 1, y, value, Style::new());
-                    self.reverse(field, y, 9);
+                    self.reverse(field, y, *width);
                 }
             }
         }

@@ -52,7 +52,7 @@ fn lock(worker: &Mutex<Worker>) -> MutexGuard<'_, Worker> {
 pub fn run(paths: &Paths) -> ExitCode {
     claim::close_inherited_files();
     claim::leave_terminal();
-    super::forbid_core_files();
+    crate::wipe::forbid_core_files();
     let fail = |message: String| {
         eprintln!("{NAME}: {message}");
         ExitCode::FAILURE

@@ -3,7 +3,9 @@
 //! given back, whoever had it.
 //!
 //! Not covered: memory that a library keeps for its next use. Ours is wiped by hand with
-//! [`wipe`]. crossterm keeps the last bytes it has read from the terminal until others come.
+//! [`wipe`]. crossterm keeps the last bytes it has read from the terminal until as many others come:
+//! a pasted answer can stay there for as long as the screen is open. Typed letters come one by one
+//! and overwrite each other.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::arch::asm;
@@ -36,6 +38,17 @@ unsafe impl GlobalAlloc for WipingAllocator {
 pub fn wipe(bytes: &mut [u8]) {
     // SAFETY: a slice can be written from its start to its end.
     unsafe { overwrite(bytes.as_mut_ptr(), bytes.len()) }
+}
+
+/// A typed answer is in the memory of the screen, the daemon, the helper and ssh, and a crash must not
+/// write that to a file. Every process started here has the same limit.
+pub fn forbid_core_files() {
+    let none = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: only reads `none`.
+    unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) };
 }
 
 /// # Safety

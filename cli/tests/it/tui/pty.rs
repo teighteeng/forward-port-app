@@ -143,9 +143,19 @@ impl Pty {
         self.screen.lock().unwrap().text()
     }
 
+    /// In base64.
+    pub fn clipboard(&self) -> Option<String> {
+        self.screen.lock().unwrap().clipboard.clone()
+    }
+
+    /// Everything the program has ever written, as it came.
+    pub fn output(&self) -> Vec<u8> {
+        self.screen.lock().unwrap().all.clone()
+    }
+
     /// How much the program has written.
     pub fn written(&self) -> usize {
-        self.screen.lock().unwrap().written
+        self.screen.lock().unwrap().all.len()
     }
 
     pub fn is_full_screen(&self) -> bool {
@@ -218,10 +228,12 @@ struct Emulator {
     x: usize,
     y: usize,
     waiting: Vec<u8>,
-    written: usize,
+    all: Vec<u8>,
     is_full_screen: bool,
     is_cursor_hidden: bool,
     is_paste_marked: bool,
+    /// What the program has put there, still in base64.
+    clipboard: Option<String>,
 }
 
 impl Emulator {
@@ -246,7 +258,7 @@ impl Emulator {
     }
 
     fn write(&mut self, bytes: &[u8]) {
-        self.written += bytes.len();
+        self.all.extend(bytes);
         self.waiting.extend(bytes);
         let bytes = std::mem::take(&mut self.waiting);
         // The end of a letter can still be on its way.
@@ -304,10 +316,15 @@ impl Emulator {
 
     /// Returns its length, or `None` when its end is not here yet.
     fn escape(&mut self, text: &str) -> Option<usize> {
+        if let Some(body) = text[1..].strip_prefix("]52;c;") {
+            let end = body.find('\u{7}')?;
+            self.clipboard = Some(body[..end].into());
+            return Some("\u{1b}]52;c;\u{7}".len() + end);
+        }
         let body = text[1..].strip_prefix('[');
         let Some(body) = body else {
             assert!(
-                text.len() < 2,
+                text.len() < 2 || "\u{1b}]52;c;".starts_with(text),
                 "unknown sequence {:?}",
                 &text[..text.len().min(20)]
             );

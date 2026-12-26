@@ -6,11 +6,13 @@
 //!
 //! This file ties them to the terminal and the daemon.
 
+pub mod add_host;
 pub mod app;
 pub mod draw;
 pub mod keyboard;
 mod link;
 pub mod lists;
+pub mod login;
 pub mod terminal;
 pub mod text;
 pub mod view;
@@ -23,13 +25,13 @@ use std::thread;
 use std::time::Instant;
 
 use crossterm::event::Event as Input;
-use signal_hook::consts::{SIGCONT, SIGHUP, SIGINT, SIGTERM};
+use signal_hook::consts::{SIGCONT, SIGHUP, SIGINT, SIGTERM, SIGWINCH};
 use signal_hook::iterator::Signals;
 
 use crate::NAME;
 use crate::client::Writer;
 use crate::paths::Paths;
-use crate::proto::{ClientId, DaemonMessage};
+use crate::proto::{ClientId, DaemonMessage, Secret};
 use app::{App, Effect};
 use draw::Colors;
 use terminal::Screen;
@@ -58,6 +60,7 @@ pub fn run(paths: &Paths) -> ExitCode {
         Some(value) if !value.is_empty() => Colors::Off,
         _ => Colors::On,
     };
+    crate::wipe::forbid_core_files();
     match open(paths, colors) {
         Ok(code) => code,
         Err(e) => {
@@ -90,7 +93,7 @@ fn open(paths: &Paths, colors: Colors) -> io::Result<ExitCode> {
 }
 
 fn watch_signals(events: Sender<Event>) -> io::Result<()> {
-    let mut signals = Signals::new([SIGTERM, SIGHUP, SIGINT, SIGCONT])?;
+    let mut signals = Signals::new([SIGTERM, SIGHUP, SIGINT, SIGCONT, SIGWINCH])?;
     let wait = move || {
         for signal in signals.forever() {
             if events.send(Event::Signal(signal)).is_err() {
@@ -154,8 +157,10 @@ impl Program {
         let view = view::build(&self.app, self.size);
         if self.shown.as_ref() != Some(&view) {
             self.screen.draw(&view, self.colors)?;
-            self.app.drawn(view.first);
             self.shown = Some(view);
+        }
+        if let Some(view) = &self.shown {
+            self.app.drawn(view, Instant::now());
         }
         Ok(())
     }
@@ -166,11 +171,16 @@ impl Program {
             Event::InputEnded => return Ok(Some(ExitCode::FAILURE)),
             Event::Signal(SIGCONT) => {
                 // Also after our own stop, where it only draws once more.
+                self.app.stopped();
                 self.screen.take_again()?;
                 self.size = self.screen.size()?;
                 self.shown = None;
                 // The next event can be a key already, which means nothing without a screen.
                 self.draw()?;
+                vec![]
+            }
+            Event::Signal(SIGWINCH) => {
+                self.size = self.screen.size()?;
                 vec![]
             }
             // What a shell reports for a program that a signal has ended.
@@ -191,7 +201,10 @@ impl Program {
                     self.app.reply(&id, outcome, Instant::now());
                     vec![]
                 }
-                DaemonMessage::Prompt(prompt) => self.app.prompt(prompt),
+                DaemonMessage::Prompt(prompt) => {
+                    self.app.prompt(prompt);
+                    vec![]
+                }
                 // The other thread keeps the second one to itself.
                 DaemonMessage::Welcome(_) | DaemonMessage::Closing { .. } => vec![],
             },
@@ -200,31 +213,29 @@ impl Program {
     }
 
     fn input(&mut self, input: Input) -> io::Result<Option<ExitCode>> {
-        match input {
-            Input::Key(key) => {
-                let shown = self.shown.as_ref();
-                let command = shown.and_then(|view| keyboard::command(view, key));
-                let Some(command) = command else {
-                    return Ok(None);
-                };
-                let effects = self.app.perform(command, Instant::now());
-                let end = self.carry_out(effects)?;
-                if end.is_none() {
-                    self.draw()?;
-                }
-                return Ok(end);
-            }
+        let shown = self.shown.as_ref();
+        let command = match input {
+            Input::Key(key) => shown.and_then(|view| keyboard::command(view, key)),
             Input::Paste(text) => {
-                if let Some(view) = &self.shown {
-                    for command in text.chars().filter_map(|c| keyboard::typed(view, c)) {
-                        self.app.perform(command, Instant::now());
-                    }
+                let text = Secret::new(text);
+                if shown.is_some_and(|view| view.typing) {
+                    self.app.paste(&text, Instant::now());
                 }
+                None
             }
-            Input::Resize(width, height) => self.size = (width, height),
-            Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
+            // The signal tells it, also while a key is only half there.
+            Input::Resize(..) => None,
+            Input::FocusGained | Input::FocusLost | Input::Mouse(_) => None,
+        };
+        let Some(command) = command else {
+            return Ok(None);
+        };
+        let effects = self.app.perform(command, Instant::now());
+        let end = self.carry_out(effects)?;
+        if end.is_none() {
+            self.draw()?;
         }
-        Ok(None)
+        Ok(end)
     }
 
     fn carry_out(&mut self, effects: Vec<Effect>) -> io::Result<Option<ExitCode>> {
@@ -237,6 +248,7 @@ impl Program {
                     self.shown = None;
                 }
                 Effect::Connect => self.connect()?,
+                Effect::Copy(text) => terminal::copy(&text)?,
                 // An error shows up as an end when reading.
                 Effect::Send(action) => {
                     let writer = self.writer.as_mut();

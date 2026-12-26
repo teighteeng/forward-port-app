@@ -44,6 +44,18 @@ const SCREENS: &[(&str, &str, &str)] = &[
         "state-login-in-terminal",
         "down enter",
     ),
+    (
+        "Host key of a jump host changed",
+        "state-host-key-changed-jump",
+        "/ maple-db! enter*3 c",
+    ),
+    (
+        "Touch a security key",
+        "state-touch-key",
+        "/ maple-db! enter*2",
+    ),
+    ("Remove a host", "state-host-added", "/ spruce! enter x"),
+    ("Add a host, refused", "state-main", "a Spruce! enter"),
     ("Before any host is open", "state-main", ""),
     ("60 hosts before any is open", "state-worst", "down*30"),
     (
@@ -57,6 +69,18 @@ const SCREENS: &[(&str, &str, &str)] = &[
         "state-no-scan-tool",
         "down*2 enter p 70000! enter",
     ),
+];
+
+/// Name, question, keys.
+const QUESTIONS: &[(&str, &str, &str)] = &[
+    (
+        "Password of a jump host",
+        "prompt-jump-host-password",
+        "enter",
+    ),
+    ("A question of a ProxyCommand", "prompt-proxy-command", ""),
+    ("An answer on its way", "prompt-code", "1! enter"),
+    ("Its dialog closed", "prompt-code", "1! enter esc"),
 ];
 
 const DOWN: &[Down] = &[
@@ -83,6 +107,12 @@ fn all() -> String {
     };
     for (name, fixture, keys) in SCREENS {
         add(name, Screen::of(fixture).keys(keys));
+    }
+    for (name, prompt, keys) in QUESTIONS {
+        let mut screen = Screen::of("state-login-in-terminal");
+        screen.app.client_id = Some("c2".into());
+        screen.keys("down enter").prompt(prompt).keys(keys);
+        add(name, &mut screen);
     }
     for down in DOWN {
         let mut screen = Screen::of("state-main");
@@ -154,7 +184,11 @@ fn every_fixture_can_be_drawn_in_any_size() {
                 let text =
                     super::lines(&super::paint(&view, app::tui::draw::Colors::On)).join("\n");
                 if size == (40, 10) {
-                    assert!(text.contains("q quit"), "{text}");
+                    let key = match view.dialog {
+                        Some(_) => "esc cancel",
+                        None => "q quit",
+                    };
+                    assert!(text.contains(key), "{name}, {keys}:\n{text}");
                 }
             }
         }

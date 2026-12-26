@@ -4,7 +4,7 @@ use super::{Screen, fixture};
 use app::client::Update;
 use app::proto::reply::Error;
 use app::proto::state::Connection;
-use app::proto::{Action, ActionId, Answer, ClientId, DaemonMessage, HostId, Outcome, PromptId};
+use app::proto::{Action, ActionId, ClientId, HostId, Outcome};
 use app::tui::app::Effect;
 use app::tui::words::Down;
 
@@ -84,18 +84,6 @@ fn a_restart_and_an_unanswered_key_are_told() {
 }
 
 #[test]
-fn a_question_is_refused_and_told() {
-    let mut screen = Screen::of("state-main");
-    let DaemonMessage::Prompt(prompt) = super::message("prompt-key-passphrase") else {
-        panic!("not a prompt");
-    };
-    let id: PromptId = prompt.id.clone();
-    let effects = screen.app.prompt(prompt);
-    assert_eq!(effects, [Effect::Answer(id, Answer::Cancel)]);
-    assert!(screen.app.notice.is_some());
-}
-
-#[test]
 fn a_failed_action_shows_until_the_next_key() {
     let mut screen = Screen::of("state-main");
     screen.keys("enter r");
@@ -146,7 +134,7 @@ fn a_first_try_that_needs_a_login_is_no_drop() {
     use app::proto::state::TunnelStatus;
     let mut screen = Screen::of("state-main");
     screen.keys("enter");
-    let words = |screen: &mut Screen| screen.text().replace(['│', '\n'], " ");
+    let words = |screen: &mut Screen| screen.words_from(28);
     screen.change(|state| {
         state.tunnels.clear();
         state.hosts[0].connection = Connection::NeedsLogin;

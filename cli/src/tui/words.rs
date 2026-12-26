@@ -1,6 +1,8 @@
 //! The sentences, from the design (`docs/design-src/`) and the same as in the menu bar app.
 //! Names inside them are cut, so that one long name cannot fill the screen.
 
+pub mod ask;
+
 use super::lists;
 use super::text::cut_middle;
 use crate::NAME;
@@ -174,6 +176,17 @@ pub fn too_small(width: u16, height: u16) -> Message {
     )
 }
 
+/// While a dialog is open that has no room.
+pub fn too_small_to_ask(width: u16, height: u16) -> Message {
+    message(
+        "Terminal too small",
+        format!(
+            "This one is {width} columns by {height} rows. Make it larger to see the question. \
+             ctrl-c quits."
+        ),
+    )
+}
+
 pub fn count(number: usize, what: &str) -> String {
     match number {
         1 => format!("1 {what}"),
@@ -226,6 +239,7 @@ pub fn host_short(state: &State, host: &Host, client: Option<&ClientId>) -> Stat
         _ => status(format!("{active} stopped"), tone),
     };
     match &host.connection {
+        _ if host.touch_key.is_some() => status("! touch key", Tone::Warning),
         Connection::NotConnected => match host.reach {
             Reach::NotChecked => status("not checked", Tone::Plain),
             Reach::Reachable => status("reachable", Tone::Plain),
@@ -252,6 +266,7 @@ pub fn host_short(state: &State, host: &Host, client: Option<&ClientId>) -> Stat
 /// At the top of the host's own pane.
 pub fn host_long(host: &Host, client: Option<&ClientId>) -> Status {
     match &host.connection {
+        _ if host.touch_key.is_some() => status("! touch your key", Tone::Warning),
         Connection::NotConnected => status("not connected", Tone::Plain),
         Connection::Connecting => status("connecting", Tone::Plain),
         Connection::LoggingIn { client_id, .. } if Some(client_id) == client => {
@@ -395,14 +410,18 @@ pub fn settings_file(problem: FileProblem) -> String {
 
 // One host
 
-/// Goes away with the login windows (plan, task 13).
-const CANNOT_ASK_YET: &str = "This version of Forward Port cannot ask you yet. It can connect \
-                              when ssh in a terminal logs in to this host without a question.";
-
 /// In place of the ports, while the host has none to show. `stopped` is how many of its tunnels
-/// are stopped.
-pub fn connection(host: &Host, stopped: usize, client: Option<&ClientId>) -> Option<Message> {
+/// are stopped, `is_asked` whether a question of its login waits for the user here.
+pub fn connection(
+    host: &Host,
+    stopped: usize,
+    client: Option<&ClientId>,
+    is_asked: bool,
+) -> Option<Message> {
     let name = label(&host.name);
+    if let Some(key) = &host.touch_key {
+        return Some(message(ask::TOUCH, ask::waits_for_key(key)));
+    }
     // They open again with the connection.
     let until_then = match stopped {
         0 => "",
@@ -419,10 +438,16 @@ pub fn connection(host: &Host, stopped: usize, client: Option<&ClientId>) -> Opt
             format!("Connecting to {name}"),
             "The ports show when the connection is ready.",
         ),
-        Connection::LoggingIn { client_id, .. } if Some(client_id) == client => message(
-            format!("{name} needs you to log in"),
-            "This version cannot ask you anything yet, so it cancels the login.",
-        ),
+        Connection::LoggingIn { client_id, .. } if Some(client_id) == client => match is_asked {
+            true => message(
+                format!("{name} is waiting for you"),
+                "It asks something for its login.",
+            ),
+            false => message(
+                format!("Logging in to {name}"),
+                "Your answer is on its way. The ports show when the connection is ready.",
+            ),
+        },
         Connection::LoggingIn { client, .. } => {
             let (place, closing) = match client {
                 ClientKind::Tui => ("the terminal", "the terminal version"),
@@ -447,10 +472,7 @@ pub fn connection(host: &Host, stopped: usize, client: Option<&ClientId>) -> Opt
             };
             message(
                 format!("{name} needs you to log in"),
-                format!(
-                    "{start} your passphrase, a password, a code, or your OK for a new host key. \
-                     {CANNOT_ASK_YET}{until_then}"
-                ),
+                format!("{start} your passphrase, password or a code.{until_then}"),
             )
         }
         // Not sent as long as nobody can turn it off (plan, task 12).
@@ -467,11 +489,16 @@ pub fn connection(host: &Host, stopped: usize, client: Option<&ClientId>) -> Opt
             ..failed(host, *reason)
         },
         Connection::HostKeyChanged { jump_host, .. } => {
-            key_changed(jump_host.as_ref().unwrap_or(&host.name))
+            let whose = label(jump_host.as_ref().unwrap_or(&host.name));
+            message(
+                format!("The host key of {whose} changed"),
+                "Forward Port did not connect. See what changed before you go on.",
+            )
         }
     })
 }
 
+/// Only for a change that has no details.
 fn key_changed(host: &Label) -> Message {
     message(
         format!("The host key of {} changed", label(host)),
@@ -764,8 +791,8 @@ fn closed(reason: &ClosedReason, tunnel: &Tunnel, host: &str) -> String {
              Forward Port closed it at once."
         ),
         ClosedReason::ProgramChanged if tunnel.has_no_names() => format!(
-            "Forward Port cannot see whether port {} on this machine still belongs to the same \
-             program. Port {port} was open to anyone, so Forward Port closed it until you choose.",
+            "Forward Port does not know which program port {} on this machine is meant for. Port \
+             {port} on {host} would be open to anyone, so it stays closed until you choose.",
             tunnel.local_port
         ),
         ClosedReason::ProgramChanged => {
@@ -962,13 +989,6 @@ pub const NOT_DONE: &str = "The connection to the background program ended befor
 pub const STARTED_AGAIN: &str =
     "The background program ended and was started again. Look at your tunnels: some may be closed.";
 
-pub fn cannot_ask(host: &str) -> String {
-    format!(
-        "{} needs a passphrase, a password or a code. This version cannot ask for one yet.",
-        short(host)
-    )
-}
-
 /// `None` when the state shows the problem itself.
 pub fn failure(
     action: &Action,
@@ -1007,7 +1027,7 @@ pub fn failure(
                 }
                 _ => "The host".into(),
             };
-            cannot_ask(&host)
+            format!("{host} needs you to log in. Open it and press enter.")
         }
         Error::LoginCancelled {
             timed_out: Some(true),
@@ -1022,6 +1042,9 @@ pub fn failure(
             }
         ),
         Error::NotFound => "That is no longer in the list.".into(),
+        Error::NotPossible if matches!(action, Action::RemoveHost { .. }) => {
+            ask::NEEDED_BY_ANOTHER.into()
+        }
         Error::NotPossible => "That is not possible right now.".into(),
         Error::CannotSave => {
             "Nothing was done, because Forward Port cannot write to its state folder.".into()

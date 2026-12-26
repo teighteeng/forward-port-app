@@ -4,12 +4,13 @@
 use crossterm::event::KeyCode;
 
 use super::detail;
-use crate::proto::state::{Connection, Host, Scan, Tunnel, TunnelStatus};
+use crate::proto::state::{Connection, Host, HostSource, Scan, Tunnel, TunnelStatus};
 use crate::proto::{Action, State};
 use crate::tui::app::{App, Command, Dialog, Pane};
 use crate::tui::lists;
+use crate::tui::login::LoginForm;
 use crate::tui::text::width;
-use crate::tui::words::{self, Down};
+use crate::tui::words::{self, Down, ask};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hint {
@@ -72,26 +73,8 @@ pub(super) fn of(app: &App) -> KeySet {
         set.hints.push(hint("q", "quit", Command::Quit));
         return set;
     };
-    if let Some(Dialog::Port(form)) = &app.dialog {
-        set.typing = true;
-        if form.server.is_some() {
-            set.hints
-                .push(hint("tab", "next field", Command::NextField));
-            set.more.extend([
-                (KeyCode::BackTab, Command::NextField),
-                (KeyCode::Up, Command::NextField),
-                (KeyCode::Down, Command::NextField),
-            ]);
-        }
-        set.hints.push(hint("enter", "forward", Command::Submit));
-        set.hints.push(hint("esc", "cancel", Command::Cancel));
-        return set;
-    }
-    if let Some(Dialog::Disconnect(id)) = &app.dialog {
-        let disconnect = Command::DisconnectNow(id.clone());
-        set.hints.push(hint("enter", "cancel", Command::Cancel));
-        set.hints.push(hint("y", "disconnect", disconnect));
-        set.more.push((KeyCode::Esc, Command::Cancel));
+    if let Some(open) = &app.dialog {
+        dialog(open, &mut set);
         return set;
     }
     let filter = match app.pane {
@@ -149,9 +132,91 @@ pub(super) fn of(app: &App) -> KeySet {
     set
 }
 
+/// Every dialog has these too. The hint is only there when the text does not fit.
+pub(super) fn scroll() -> Hint {
+    Hint {
+        key: "pgup/pgdn",
+        label: "scroll",
+        commands: vec![
+            (KeyCode::PageUp, Command::Scroll(-5)),
+            (KeyCode::PageDown, Command::Scroll(5)),
+        ],
+    }
+}
+
+fn dialog(dialog: &Dialog, set: &mut KeySet) {
+    let cancel = || hint("esc", "cancel", Command::Cancel);
+    let close = || hint("esc", "close", Command::Cancel);
+    let has_fields = match dialog {
+        Dialog::Port(form) => form.server.is_some(),
+        Dialog::AddHost(form) => !form.is_sent,
+        _ => false,
+    };
+    set.more.extend(scroll().commands);
+    if has_fields {
+        let next = Command::NextField(1);
+        set.hints.push(hint("tab", "next field", next));
+        set.more.extend([
+            (KeyCode::BackTab, Command::NextField(-1)),
+            (KeyCode::Up, Command::NextField(-1)),
+            (KeyCode::Down, Command::NextField(1)),
+        ]);
+    } else {
+        set.more.extend([
+            (KeyCode::Up, Command::Scroll(-1)),
+            (KeyCode::Down, Command::Scroll(1)),
+        ]);
+    }
+    // For a question whose usual answer is no.
+    let asks = |set: &mut KeySet, label, command| {
+        set.hints.push(hint("enter", "cancel", Command::Cancel));
+        set.hints.push(hint("y", label, command));
+        set.more.push((KeyCode::Esc, Command::Cancel));
+    };
+    match dialog {
+        Dialog::Port(_) => {
+            set.typing = true;
+            set.hints.push(hint("enter", "forward", Command::Submit));
+            set.hints.push(cancel());
+        }
+        Dialog::Disconnect(id) => {
+            asks(set, "disconnect", Command::DisconnectNow(id.clone()));
+        }
+        Dialog::RemoveHost(id) => asks(set, "remove", Command::RemoveHostNow(id.clone())),
+        Dialog::KeyChanged { .. } => {
+            let copy = hint("c", "copy command", Command::CopyRemoveCommand);
+            set.hints.extend([copy, close()]);
+        }
+        Dialog::AddHost(form) if form.is_sent => set.hints.push(close()),
+        Dialog::AddHost(_) => {
+            set.typing = true;
+            set.hints.push(hint("enter", "add host", Command::Submit));
+            set.hints.push(cancel());
+        }
+        Dialog::Login(form) if form.is_sent => set.hints.push(close()),
+        Dialog::Login(form) => {
+            let answer = login(form);
+            set.typing = !form.is_new_host_key();
+            set.hints.extend([answer, cancel()]);
+        }
+    }
+}
+
+fn login(form: &LoginForm) -> Hint {
+    match ask::question(&form.prompt, "") {
+        // Never enter: a key that is not trusted must not be one press away.
+        None => hint("y", "trust and connect", Command::Trust),
+        Some(ask) => hint("enter", ask.send, Command::Submit),
+    }
+}
+
 fn hosts(app: &App, state: &State, hints: &mut Vec<Hint>) {
     let groups = lists::hosts(state, &app.host_filter.text);
+    let add = hint("a", "add host", Command::AddHost);
     if groups.is_empty() {
+        if !app.host_filter.is_on() {
+            hints.push(add);
+        }
         return;
     }
     hints.push(move_keys());
@@ -162,11 +227,15 @@ fn hosts(app: &App, state: &State, hints: &mut Vec<Hint>) {
         hints.push(hint("enter", "open", Command::OpenHost(id)));
     }
     hints.push(hint("/", "filter", Command::StartFilter));
-    if let Some(host) = selected
-        && lists::can_disconnect(host)
-    {
+    hints.push(add);
+    let Some(host) = selected else { return };
+    if lists::can_disconnect(host, app.client_id.as_ref()) {
         let disconnect = Command::Disconnect(host.id.clone());
         hints.push(hint("d", "disconnect", disconnect));
+    }
+    if host.source == HostSource::Added {
+        let remove = Command::RemoveHost(host.id.clone());
+        hints.push(hint("x", "remove host", remove));
     }
 }
 
@@ -213,14 +282,20 @@ fn ports(app: &App, state: &State, host: &Host, hints: &mut Vec<Hint>) {
         Connection::NotConnected => return hints.push(hint("enter", "connect", connect)),
         Connection::NeedsLogin => return hints.push(hint("enter", "log in", connect)),
         Connection::Dropped => return hints.push(hint("enter", "reconnect", connect)),
-        Connection::Failed { .. } | Connection::HostKeyChanged { .. } => {
+        Connection::Failed { .. } => return hints.push(hint("r", "try again", connect)),
+        Connection::HostKeyChanged { .. } => {
+            let show = Command::ShowKeyChange(id());
+            hints.push(hint("enter", "see what changed", show));
             return hints.push(hint("r", "try again", connect));
         }
-        Connection::Connecting => {
-            let cancel = Command::Disconnect(id());
-            return hints.push(hint("x", "cancel", cancel));
+        Connection::Connecting | Connection::LoggingIn { .. } => {
+            if lists::can_disconnect(host, app.client_id.as_ref()) {
+                let cancel = Command::Disconnect(id());
+                hints.push(hint("x", "cancel", cancel));
+            }
+            return;
         }
-        Connection::LoggingIn { .. } | Connection::Reconnecting { .. } => return,
+        Connection::Reconnecting { .. } => return,
     }
     match &host.scan {
         Scan::Done {

@@ -2,7 +2,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use super::app::Command;
+use super::app::{Command, Letter};
 use super::view::View;
 
 pub fn command(view: &View, key: KeyEvent) -> Option<Command> {
@@ -24,13 +24,8 @@ pub fn command(view: &View, key: KeyEvent) -> Option<Command> {
         return Some(command.clone());
     }
     match key.code {
-        KeyCode::Char(c) => typed(view, c),
+        KeyCode::Char(c) if view.typing && !c.is_control() => Some(Command::Type(Letter(c))),
         KeyCode::Backspace if view.typing => Some(Command::Erase),
         _ => None,
     }
-}
-
-/// A letter that is text, also a pasted one.
-pub fn typed(view: &View, c: char) -> Option<Command> {
-    (view.typing && !c.is_control()).then_some(Command::Type(c))
 }
