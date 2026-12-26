@@ -10,7 +10,9 @@ use app::proto::state::*;
 use app::proto::{ClientKind, Outcome, State};
 
 use crate::client::{Raw, is_done, signal};
-use crate::exposes::{PATIENCE, PUBLIC, Program, Tool, client, look, open, server_port, world};
+use crate::exposes::{
+    PATIENCE, PUBLIC, Program, Tool, client, failure, look, open, server_port, world,
+};
 use crate::rig::HOST;
 use crate::tunnels::{World, ask, host};
 
@@ -287,4 +289,40 @@ fn a_public_port_stays_open_when_one_scan_in_between_can_tell() {
     here.says(NO_SCAN);
     client.wait_for_state(|state| state.tunnels[0].waits_for_a_scan());
     assert_eq!(look(&mut client, &free.id).status, TunnelStatus::Open);
+}
+
+/// The program had no name when the user agreed to it, and the server refused the port once.
+/// Another program with a name is not the one they meant.
+#[test]
+fn a_refused_port_without_an_agreed_name_opens_for_no_other_program() {
+    let (mut world, here, mut client) = with_local_tool();
+    here.says("real \"$@\" | sed 's/users:.*//'");
+    let port = server_port();
+    let first = Program::start(&world, "first", port);
+    let tunnel = open(&mut client, port, OpenTo::Anyone);
+    assert_eq!(tunnel.program, None);
+    world.rig.stop_server();
+    client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Reconnecting);
+    world.rig.start_server_again("AllowTcpForwarding no");
+    let is_refused = |state: &State| {
+        let status = &state.tunnels[0].status;
+        matches!(status, TunnelStatus::Refused { .. })
+    };
+    client.wait_for_state(is_refused);
+    world.rig.stop_server();
+    world.rig.start_server_again(PUBLIC);
+    drop(first);
+    let _second = Program::start(&world, "second", port);
+    here.says(A_SCAN);
+    look(&mut client, &tunnel.id);
+    let start = Action::Start {
+        tunnel_id: tunnel.id.clone(),
+    };
+    let changed = Error::Closed {
+        reason: ClosedReason::ProgramChanged,
+        tunnel_id: Some(tunnel.id.clone()),
+    };
+    assert_eq!(failure(client.act("start", start)), changed);
+    assert_eq!(world.state().tunnels[0].program, Some("second".into()));
+    assert_eq!(ask(tunnel.server_port), None);
 }

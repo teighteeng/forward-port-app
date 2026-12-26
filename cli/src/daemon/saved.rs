@@ -243,7 +243,12 @@ impl Daemon {
         match (watch, self.saved.list.get(&tunnel.id)) {
             (Some(watch), _) if watch.behind.is_some() => watch.behind.clone(),
             (_, Some(entry)) => entry.behind(),
-            _ => shown(tunnel),
+            // Without a name, nobody can tell whether another program is the same one. Not the
+            // same as no agreement: then the first program would count.
+            _ => shown(tunnel).or_else(|| match tunnel.direction {
+                Direction::Expose { asked_for, .. } => if_anyone(asked_for),
+                Direction::Forward => None,
+            }),
         }
     }
 
@@ -267,7 +272,7 @@ impl Daemon {
                         program: tunnel.program_before.clone(),
                     }),
                     // When nobody knows it, that is not enough to open it to anyone at login.
-                    (None, None) => self.agreed(tunnel).or(if_anyone(asked_for)),
+                    (None, None) => self.agreed(tunnel),
                 },
             }),
         };
