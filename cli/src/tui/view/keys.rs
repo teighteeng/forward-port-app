@@ -562,7 +562,7 @@ fn tunnel_keys(app: &App, state: &State, layout: Layout, tunnel: &Tunnel, set: &
     let reconnect = hint("a", "auto reconnect", change(None, reconnect));
 
     // It was agreed to when the tunnel was made. Enter does not ask again, so its key says it.
-    let opens_to_anyone = lists::asks_for_anyone(tunnel);
+    let opens_to_anyone = tunnel.asks_for_anyone();
     let start_label = match opens_to_anyone {
         true => "start, open to anyone",
         false => "start",

@@ -229,6 +229,59 @@ fn a_scan_command_does_not_open_the_ports_that_wait_for_the_user() {
     wait_until_answers(&world, tunnel.server_port, "first");
 }
 
+/// The setting says what happens after the next drop. It is not the user who starts the port.
+#[test]
+fn a_changed_setting_opens_nothing_to_anyone() {
+    for (open_to, is_scanned) in [
+        (OpenTo::Anyone, false),
+        (OpenTo::Anyone, true),
+        (OpenTo::ServerOnly, false),
+        (OpenTo::ServerOnly, true),
+    ] {
+        // This server gives a port to anyone who asks for one, or to nobody.
+        let config = match open_to {
+            OpenTo::Anyone => PUBLIC,
+            OpenTo::ServerOnly => "",
+        };
+        let mut world = world(config);
+        let mut client = client(&world);
+        let port = server_port();
+        let _first = Program::start(&world, "first", port);
+        let tunnel = open(&mut client, port, open_to);
+        let reconnects = |on| Action::ChangeTunnel {
+            tunnel_id: tunnel.id.clone(),
+            saved: None,
+            auto_reconnect: Some(on),
+            start_at_login: None,
+        };
+        assert!(is_done(&client.act("off", reconnects(false))));
+        world.rig.stop_server();
+        client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Stopped);
+        world.rig.start_server_again(config);
+        if is_scanned {
+            world.ok(&["scan", HOST]);
+        }
+        assert!(is_done(&client.act("on", reconnects(true))));
+        if open_to == OpenTo::ServerOnly {
+            wait_until_answers(&world, tunnel.server_port, "first");
+            continue;
+        }
+        let changed = Instant::now();
+        while changed.elapsed() < Duration::from_secs(4) {
+            let now = &world.state().tunnels[0];
+            assert!(now.auto_reconnect);
+            assert_eq!(now.status, TunnelStatus::Stopped, "scanned: {is_scanned}");
+            assert_eq!(ask(tunnel.server_port), None);
+            thread::sleep(Duration::from_millis(100));
+        }
+        let start = Action::Start {
+            tunnel_id: tunnel.id.clone(),
+        };
+        assert!(is_done(&client.act("start", start)));
+        wait_until_answers(&world, tunnel.server_port, "first");
+    }
+}
+
 /// The user has seen the first one and says yes. Right before the port opens the scan fails.
 #[test]
 fn a_yes_for_a_program_that_no_scan_can_see_opens_nothing() {

@@ -508,7 +508,7 @@ pub fn connection(
         _ => return Some(about),
     };
     // They were agreed to when they were made, and connecting does not ask again.
-    let ports = stopped.iter().filter(|it| lists::asks_for_anyone(it));
+    let ports = stopped.iter().filter(|it| it.asks_for_anyone());
     let ports: Vec<_> = ports.map(|tunnel| tunnel.server_port).collect();
     let ports = match ports[..] {
         [] => return Some(about),
@@ -949,7 +949,8 @@ fn is_connected(state: &State, tunnel: &Tunnel) -> bool {
 /// It was agreed to when the tunnel was made, and starting it does not ask again.
 fn opens_to_anyone(start: &str, tunnel: &Tunnel, host: &str) -> Option<String> {
     let port = tunnel.server_port;
-    lists::asks_for_anyone(tunnel)
+    tunnel
+        .asks_for_anyone()
         .then(|| format!("{start} opens port {port} on {host} to anyone."))
 }
 

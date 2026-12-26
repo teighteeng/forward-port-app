@@ -1,7 +1,6 @@
 //! What the lists hold and in which order. The screen and the keys both ask here, so that a key
 //! always means the row that is drawn.
 
-use crate::proto::action::OpenTo;
 use crate::proto::state::{
     Connection, Direction, Host, ListeningPort, Scan, Tunnel, TunnelStatus, WhoCanConnect,
 };
@@ -50,14 +49,6 @@ pub fn is_active(tunnel: &Tunnel) -> bool {
     tunnel.status != TunnelStatus::NotRunning || maybe_anyone(tunnel)
 }
 
-/// Whether the user has agreed to that, so that it does not ask again.
-pub fn asks_for_anyone(tunnel: &Tunnel) -> bool {
-    let Direction::Expose { asked_for, .. } = &tunnel.direction else {
-        return false;
-    };
-    *asked_for == OpenTo::Anyone
-}
-
 /// The stopped tunnels of a host. They open again when the user connects it.
 pub fn stopped<'a>(state: &'a State, id: &HostId) -> Vec<&'a Tunnel> {
     let all = tunnels(state, id).into_iter();
@@ -68,7 +59,7 @@ pub fn stopped<'a>(state: &'a State, id: &HostId) -> Vec<&'a Tunnel> {
 /// Whether to connect this host also opens a port to anyone.
 pub fn connects_to_anyone(state: &State, id: &HostId) -> bool {
     let stopped = stopped(state, id);
-    stopped.into_iter().any(asks_for_anyone)
+    stopped.into_iter().any(Tunnel::asks_for_anyone)
 }
 
 /// The first scan right after opening does not count: it ends within seconds.
