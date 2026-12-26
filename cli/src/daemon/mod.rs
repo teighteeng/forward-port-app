@@ -270,8 +270,6 @@ struct Daemon {
     last_check: Option<(Instant, DropCause)>,
     /// Since when an ssh of an earlier daemon may still be there.
     leftovers_since: Option<Instant>,
-    /// Nobody ends them yet, for want of a thread. The connections that are not among them.
-    kept_by_leftovers: Option<Vec<u32>>,
     handover: Handover,
     /// Have stopped everything, and hear about it when that ssh is gone too.
     stops_all: Vec<(Instant, Asker)>,
@@ -319,7 +317,6 @@ impl Daemon {
             given_up: BTreeSet::new(),
             last_check: None,
             leftovers_since: None,
-            kept_by_leftovers: None,
             handover: Handover::default(),
             stops_all: vec![],
             journal: Arc::new(journal),
@@ -370,7 +367,6 @@ impl Daemon {
                 self.end_late_logins();
                 self.end_idle_links();
                 self.end_late_stops();
-                self.end_leftovers();
                 self.scan_what_is_due();
                 self.look_up_hosts();
                 self.publish();

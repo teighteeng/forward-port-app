@@ -258,9 +258,6 @@ fn stop_all_is_sure_of_nothing_without_a_thread_that_ends_the_old_connection() {
         !stop.status.success() && text.contains("may still run"),
         "{text}"
     );
-    fs::remove_file(hook).unwrap();
-    wait_until("it has ended", || !is_running(master));
-    world.ok(&["stop", "--all"]);
 }
 
 #[test]

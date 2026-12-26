@@ -143,9 +143,8 @@ impl Daemon {
     /// While the daemon does its work: what it starts meanwhile is left alone. Nothing comes back
     /// before the end of this, or it would find its own old port taken.
     fn go_on_ending(&mut self, kept: Vec<u32>) {
-        // Also without a thread: until they are gone, nobody may hear that everything is closed.
-        self.leftovers_since.get_or_insert_with(Instant::now);
-        let left = kept.clone();
+        // Also without the thread: nobody may hear that everything is closed.
+        self.leftovers_since = Some(Instant::now());
         let folder = Folder::new(&self.paths.state_dir);
         let events = self.events.clone();
         let work = move || {
@@ -158,15 +157,7 @@ impl Daemon {
             None => thread::Builder::new().spawn(work),
         };
         if let Err(e) = started {
-            log(&format!("cannot try again yet: {e}"));
-            self.kept_by_leftovers = Some(left);
-        }
-    }
-
-    /// Now and then, when there was no thread for it.
-    pub fn end_leftovers(&mut self) {
-        if let Some(kept) = self.kept_by_leftovers.take() {
-            self.go_on_ending(kept);
+            log(&format!("cannot try again: {e}"));
         }
     }
 
