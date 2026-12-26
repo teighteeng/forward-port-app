@@ -35,7 +35,7 @@ const LEFTOVERS_LIMIT: Duration = Duration::from_secs(10);
 /// The longest time between two looks at what is behind a port that is open to anyone.
 const PUBLIC_CHECK: Duration = Duration::from_secs(10);
 
-const CANCELLED: Error = Error::LoginCancelled { timed_out: None };
+pub const CANCELLED: Error = Error::LoginCancelled { timed_out: None };
 
 /// A connection, or the attempt to make one.
 pub struct Link {

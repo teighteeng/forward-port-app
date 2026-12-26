@@ -519,6 +519,7 @@ impl Daemon {
         let Some((action, asker)) = self.hold(action, asker) else {
             return;
         };
+        self.drop_held(&action);
         let outcome = match action {
             Action::Connect { host_id } => return self.connect(host_id, asker),
             Action::Disconnect { host_id } => return self.disconnect(host_id, asker),
