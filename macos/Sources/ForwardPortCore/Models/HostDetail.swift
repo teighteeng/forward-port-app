@@ -433,20 +433,15 @@ public struct HostDetail: Equatable, Sendable {
     private static let cannotAskYet =
         "This version of Forward Port cannot ask you yet. It can connect when ssh in Terminal logs "
         + "in to this host without a question."
-    /// Goes away with task 11 (reconnect). The daemon says "dropped" after every drop until then,
-    /// whatever the settings are.
-    private static let noReconnectYet =
-        "This version of Forward Port does not reconnect by itself yet."
-
     /// In place of the ports, while the host is not connected.
     private static func connectionMessage(_ host: RemoteHost, _ tunnels: [Tunnel]) -> Message? {
-        // Connecting again does not start them.
+        // They open again with the next connection.
         let stopped = tunnels.filter { $0.status == .stopped }.count
         let restart =
             switch stopped {
             case 0: ""
-            case 1: " The tunnel is stopped until you start it again."
-            default: " The tunnels are stopped until you start them again."
+            case 1: " The tunnel is stopped until then."
+            default: " The tunnels are stopped until then."
             }
         switch host.connection {
         case .needsLogin:
@@ -461,8 +456,15 @@ public struct HostDetail: Equatable, Sendable {
                     + cannotAskYet + restart,
                 [Choice("Try Again", .send(.connect(host.id)), isDefault: true)])
         case .dropped:
+            // The daemon says "dropped" only when automatic reconnect is off.
+            let whose =
+                switch stopped {
+                case 0: ""
+                case 1: " for this tunnel"
+                default: " for these tunnels"
+                }
             return Message(
-                "The connection dropped", noReconnectYet + restart,
+                "The connection dropped", "Automatic reconnect is off\(whose).",
                 [Choice("Reconnect", .send(.connect(host.id)), isDefault: true)])
         case .reconnecting:
             return Message(

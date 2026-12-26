@@ -707,41 +707,37 @@ final class ScreenTests: XCTestCase {
             ["ssh: connect to host 198.51.100.80 port 22: Connection timed out"])
     }
 
-    /// The daemon sends "needs_login" after a first try too, and "dropped" after every drop.
+    /// The daemon sends "needs_login" after a first try too, and "dropped" only when automatic
+    /// reconnect is off.
     func testOnlyARealDropIsCalledOne() throws {
         let needs = " your passphrase, a password, a code, or your OK for a new host key. "
         let cannotAsk =
             "This version of Forward Port cannot ask you yet. It can connect when ssh in Terminal "
             + "logs in to this host without a question."
-        let noReconnect = "This version of Forward Port does not reconnect by itself yet."
-        let one = " The tunnel is stopped until you start it again."
-        let many = " The tunnels are stopped until you start them again."
+        let first = "Connecting needs" + needs + cannotAsk
+        let again = "The connection dropped, and reconnecting needs" + needs + cannotAsk
+        let off = "Automatic reconnect is off"
 
-        for (fixture, first, dropped) in [
+        for (fixture, many, one, none) in [
             (
-                "state-needs-login", "Connecting needs" + needs + cannotAsk,
-                "The connection dropped, and reconnecting needs" + needs + cannotAsk
+                "state-needs-login", again + " The tunnels are stopped until then.",
+                again + " The tunnel is stopped until then.", first
             ),
-            ("state-dropped", noReconnect, noReconnect),
+            ("state-dropped", off + " for these tunnels.", off + " for this tunnel.", off + "."),
         ] {
             var state = try Fixtures.state(fixture)
             func text() throws -> String { try message(host("h1", state)).text }
             let stopped = state.tunnels.filter { $0.hostId == "h1" && $0.status == .stopped }
             XCTAssertGreaterThan(stopped.count, 1, fixture)
-            XCTAssertEqual(try text(), dropped + many, fixture)
+            XCTAssertEqual(try text(), many, fixture)
             state.tunnels.removeAll { $0.hostId == "h1" && $0.id != stopped[0].id }
-            XCTAssertEqual(try text(), dropped + one, fixture)
-            // The setting changes nothing: this daemon never reconnects after a drop.
-            for isOn in [true, false] {
-                state.settings.autoReconnect = isOn
-                XCTAssertEqual(try text(), dropped + one, fixture)
-            }
+            XCTAssertEqual(try text(), one, fixture)
             // A saved tunnel that nobody started proves no connection.
             let place = try XCTUnwrap(state.tunnels.firstIndex { $0.hostId == "h1" })
             state.tunnels[place].status = .notRunning
-            XCTAssertEqual(try text(), first, fixture)
+            XCTAssertEqual(try text(), none, fixture)
             state.tunnels.remove(at: place)
-            XCTAssertEqual(try text(), first, fixture)
+            XCTAssertEqual(try text(), none, fixture)
         }
     }
 
