@@ -101,6 +101,7 @@ pub fn expose(
         local_port,
         server_port,
         open_to,
+        program: None,
     };
     open(session, action, json)
 }
@@ -167,7 +168,10 @@ pub fn start(
     let tunnel_id = find(session, which, is_away)?.id;
     let action = match open_to {
         OpenTo::ServerOnly => Action::Start { tunnel_id },
-        OpenTo::Anyone => Action::AllowAnyone { tunnel_id },
+        OpenTo::Anyone => Action::AllowAnyone {
+            tunnel_id,
+            program: None,
+        },
     };
     open(session, action, json)
 }

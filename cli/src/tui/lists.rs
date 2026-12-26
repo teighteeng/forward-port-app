@@ -1,6 +1,7 @@
 //! What the lists hold and in which order. The screen and the keys both ask here, so that a key
 //! always means the row that is drawn.
 
+use crate::proto::action::OpenTo;
 use crate::proto::state::{
     Connection, Direction, Host, ListeningPort, Scan, Tunnel, TunnelStatus, WhoCanConnect,
 };
@@ -47,6 +48,14 @@ pub fn host<'a>(state: &'a State, id: &HostId) -> Option<&'a Host> {
 /// anyone, whatever else the tunnel says.
 pub fn is_active(tunnel: &Tunnel) -> bool {
     tunnel.status != TunnelStatus::NotRunning || maybe_anyone(tunnel)
+}
+
+/// Whether the user has agreed to that, so that it does not ask again.
+pub fn asks_for_anyone(tunnel: &Tunnel) -> bool {
+    let Direction::Expose { asked_for, .. } = &tunnel.direction else {
+        return false;
+    };
+    *asked_for == OpenTo::Anyone
 }
 
 /// The first scan right after opening does not count: it ends within seconds.
@@ -174,35 +183,151 @@ pub fn reached_instead<'a>(scan: &'a Scan, port: &ListeningPort) -> Option<&'a L
     others.find(|row| port.not_reached && !row.not_reached)
 }
 
-/// The running tunnels that lead to this row. A new one never leads to a row that is not reached,
-/// but one from before the other program came still does: its program tells.
-pub fn forwards_of<'a>(state: &'a State, host: &Host, port: &ListeningPort) -> Vec<&'a Tunnel> {
-    let is_behind = |tunnel: &Tunnel, row: &ListeningPort| {
-        tunnel.program.is_some() && row.program == tunnel.program
+/// The row of the program that a new tunnel to this port leads to.
+pub fn behind(scan: &Scan, port: u16) -> Option<&ListeningPort> {
+    let Scan::Done { ports, .. } = scan else {
+        return None;
     };
-    let same_port: Vec<_> = match &host.scan {
+    let mut rows = ports.iter().filter(|row| row.port == port);
+    rows.find(|row| !row.not_reached)
+}
+
+/// The running tunnels that lead to this row of a scan, of the ones that go to its port. A new one
+/// never leads to a row that is not reached, but one from before the other program came still does:
+/// its program tells.
+fn leading_to<'a>(
+    scan: &Scan,
+    port: &ListeningPort,
+    mut tunnels: Vec<&'a Tunnel>,
+) -> Vec<&'a Tunnel> {
+    let same_port: Vec<_> = match scan {
         Scan::Done { ports, .. } => ports.iter().filter(|row| row.port == port.port).collect(),
         _ => vec![],
     };
     // Of two rows with the right program, or of none, the one that ssh reaches.
     let leads_here = |tunnel: &Tunnel| {
-        let mut others = same_port
-            .iter()
-            .filter(|row| row.not_reached != port.not_reached);
-        match port.not_reached {
-            true => is_behind(tunnel, port) && !others.any(|row| is_behind(tunnel, row)),
-            false => is_behind(tunnel, port) || !others.any(|row| is_behind(tunnel, row)),
+        let is_behind =
+            |row: &&ListeningPort| tunnel.program.is_some() && row.program == tunnel.program;
+        let mut rows: Vec<_> = same_port.iter().copied().filter(is_behind).collect();
+        if rows.is_empty() {
+            rows.clone_from(&same_port);
         }
+        if rows.iter().any(|row| !row.not_reached) {
+            rows.retain(|row| !row.not_reached);
+        }
+        rows.contains(&port)
     };
-    let mut tunnels = tunnels(state, &host.id);
     tunnels.retain(|tunnel| {
-        tunnel.direction == Direction::Forward
-            && tunnel.server_port == port.port
-            && leads_here(tunnel)
+        leads_here(tunnel)
             && !matches!(
                 tunnel.status,
                 TunnelStatus::Refused { .. } | TunnelStatus::Stopped | TunnelStatus::NotRunning
             )
     });
     tunnels
+}
+
+/// Of a port of the server.
+pub fn forwards_of<'a>(state: &'a State, host: &Host, port: &ListeningPort) -> Vec<&'a Tunnel> {
+    let mut tunnels = tunnels(state, &host.id);
+    tunnels.retain(|it| it.direction == Direction::Forward && it.server_port == port.port);
+    leading_to(&host.scan, port, tunnels)
+}
+
+/// Of a port of this machine, to this host.
+pub fn exposes_of<'a>(state: &'a State, host: &Host, port: &ListeningPort) -> Vec<&'a Tunnel> {
+    let mut tunnels = tunnels(state, &host.id);
+    tunnels.retain(|it| it.direction != Direction::Forward && it.local_port == port.port);
+    leading_to(&state.local_scan, port, tunnels)
+}
+
+/// What the ports of this machine show. The ones of the system only when the user wants them, and
+/// a filter finds them too.
+pub fn local_ports<'a>(
+    scan: &'a Scan,
+    filter: &str,
+    shows_system: bool,
+) -> Vec<(PortId, &'a ListeningPort)> {
+    let mut rows = ports(scan, filter);
+    if !shows_system && filter.trim().is_empty() {
+        rows.retain(|(_, row)| !row.system);
+    }
+    rows
+}
+
+pub fn system_ports(scan: &Scan) -> usize {
+    match scan {
+        Scan::Done { ports, .. } => ports.iter().filter(|row| row.system).count(),
+        _ => 0,
+    }
+}
+
+// The tunnels of all hosts
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    NeedsLook,
+    Active,
+    Saved,
+}
+
+impl Section {
+    fn of(tunnel: &Tunnel) -> Self {
+        match (is_active(tunnel), needs_look(tunnel)) {
+            (_, true) => Self::NeedsLook,
+            (true, false) => Self::Active,
+            (false, false) => Self::Saved,
+        }
+    }
+}
+
+/// Of one host or of all, each section in the order the tunnels were made. Never an empty section.
+pub fn all_tunnels<'a>(
+    state: &'a State,
+    filter: &str,
+    scope: Option<&HostId>,
+) -> Vec<(Section, Vec<&'a Tunnel>)> {
+    let shown: Vec<_> = (state.tunnels.iter())
+        .filter(|tunnel| scope.is_none_or(|scope| tunnel.host_id == *scope))
+        .filter(|tunnel| {
+            let host = host(state, &tunnel.host_id).map_or("", |host| host.name.as_str());
+            let program = tunnel.program.as_ref().map_or("", |name| name.as_str());
+            let (local, server) = (
+                tunnel.local_port.to_string(),
+                tunnel.server_port.to_string(),
+            );
+            matches(filter, &[host, program, &local, &server])
+        })
+        .collect();
+    let section = |section| {
+        let tunnels = shown.iter().copied();
+        let tunnels: Vec<_> = tunnels.filter(|it| Section::of(it) == section).collect();
+        (!tunnels.is_empty()).then_some((section, tunnels))
+    };
+    [Section::NeedsLook, Section::Active, Section::Saved]
+        .into_iter()
+        .filter_map(section)
+        .collect()
+}
+
+pub fn hidden(state: &State) -> impl Iterator<Item = &Host> {
+    state.hosts.iter().filter(|host| host.hidden)
+}
+
+/// In the order of the hosts.
+pub fn hosts_with_tunnels(state: &State) -> impl Iterator<Item = &Host> {
+    let has_one = |host: &&Host| (state.tunnels.iter()).any(|tunnel| tunnel.host_id == host.id);
+    state.hosts.iter().filter(has_one)
+}
+
+/// How many tunnels end with everything else, by host.
+pub fn active_by_host(state: &State) -> Vec<(&HostId, usize)> {
+    let mut hosts: Vec<(&HostId, usize)> = Vec::new();
+    for tunnel in state.tunnels.iter().filter(|tunnel| is_active(tunnel)) {
+        match hosts.iter_mut().find(|(id, _)| **id == tunnel.host_id) {
+            Some((_, number)) => *number += 1,
+            None => hosts.push((&tunnel.host_id, 1)),
+        }
+    }
+    hosts
 }

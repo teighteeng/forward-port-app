@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::journal::{Entry, Exposed, Phase};
 use super::link::{Report, Reporter, is_refusal, text, why_unknown};
 use super::log;
-use crate::proto::action::OpenTo;
+use crate::proto::action::{OpenTo, ShownProgram};
 use crate::proto::state::{
     Answering, CannotTell, ClosedReason, PortUser, Refusal, Scan, WhoCanConnect,
 };
@@ -68,6 +68,14 @@ pub struct Behind {
     /// Missing when it is not visible.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<Label>,
+}
+
+impl From<ShownProgram> for Behind {
+    fn from(shown: ShownProgram) -> Self {
+        Self {
+            program: shown.name,
+        }
+    }
 }
 
 /// What a scan of this machine says about the local port of an expose.

@@ -10,55 +10,33 @@ use std::collections::BTreeMap;
 use super::Screen;
 
 /// Keys of the design that do not work yet, by what the key line says, and their tasks.
-const KEYS_LATER: &[(&str, &str, u8)] = &[
-    ("a", "auto reconnect", 13),
-    ("h", "hide host", 13),
-    (",", "settings", 13),
-    ("t", "all tunnels", 13),
-    ("s", "save", 13),
-    ("s", "unsave", 13),
-    ("e", "open to anyone", 13),
-    ("c", "copy address", 13),
-    ("o", "open in browser", 13),
-    ("o", "open System Settings", 13),
-    ("p", "pick server port", 13),
-    // The tab of this machine is the only other list.
-    ("1 2", "port lists", 13),
-    ("?", "help", 14),
-];
+const KEYS_LATER: &[(&str, &str, u8)] = &[("?", "help", 14)];
 
 /// Screens that are not compared at all, and their tasks.
 const LATER: &[(&str, u8)] = &[
-    ("80x24, warning before opening to anyone", 13),
-    ("80x24, choosing the server port", 13),
-    ("80x24, all tunnels", 13),
-    ("80x24, settings", 13),
-    ("80x24, stop all and quit", 13),
     ("80x10, too short", 14),
     ("80x12, the lowest height", 14),
     ("80x24, help", 14),
-    ("No scan tool: exposing always asks first", 13),
-    (
-        "Asked for server only, the server would open it to anyone",
-        13,
-    ),
-    ("The scan cannot tell who could connect", 13),
-    ("All tunnels, problems first", 13),
-    ("All tunnels, problems first, NO_COLOR", 13),
-    ("All tunnels, none yet", 13),
-    ("80x24, 14 tunnels", 13),
-    ("80x24, tunnels of one host", 13),
 ];
+
+/// The design has two pictures of the same state, and only one of them can be built.
+const CONTRADICTED: &[(&str, &str)] = &[(
+    "80x24, no tunnels, no local ports",
+    "No ports on this machine",
+)];
 
 struct Case {
     title: &'static str,
     fixture: &'static str,
     keys: &'static str,
-    /// The design shows the ports of this machine (task 13), or another message below the
-    /// tunnels, so of the open host only its tunnels are compared.
-    other_tab: bool,
-    /// More differences: the task, what the design has, and what is there now.
-    differences: &'static [(u8, &'static str, &'static str)],
+    /// More keys than designed, because they are of use there.
+    more_keys: &'static [&'static str],
+    /// Designed keys that are not there.
+    no_keys: &'static [&'static str],
+    /// What the design has, and what is there now. Of the same width.
+    differences: &'static [(&'static str, &'static str)],
+    /// The rows that a longer text changes, from the first one, without the list of hosts.
+    rows: (usize, &'static [&'static str]),
 }
 
 const fn case(title: &'static str, fixture: &'static str, keys: &'static str) -> Case {
@@ -66,21 +44,16 @@ const fn case(title: &'static str, fixture: &'static str, keys: &'static str) ->
         title,
         fixture,
         keys,
-        other_tab: false,
+        more_keys: &[],
+        no_keys: &[],
         differences: &[],
-    }
-}
-
-const fn top(title: &'static str, fixture: &'static str, keys: &'static str) -> Case {
-    Case {
-        other_tab: true,
-        ..case(title, fixture, keys)
+        rows: (0, &[]),
     }
 }
 
 const CASES: &[Case] = &[
     case("80x24, server ports", "state-main", "enter down*9"),
-    top("80x24, this machine’s ports", "state-main", "enter"),
+    case("80x24, this machine’s ports", "state-main", "enter 2 down"),
     case(
         "80x24, a forwarded port selected",
         "state-main",
@@ -99,10 +72,10 @@ const CASES: &[Case] = &[
     ),
     case("80x24 with NO_COLOR", "state-main", "enter down*9"),
     case("80x24, light terminal", "state-main", "enter down*9"),
-    top(
+    case(
         "Hosts with a tunnel that needs a look",
         "state-open-to-anyone",
-        "enter",
+        "enter 2",
     ),
     case(
         "After sleep or a network change",
@@ -160,7 +133,11 @@ const CASES: &[Case] = &[
         "state-login-in-menu-bar",
         "down enter",
     ),
-    case("macOS blocks the local network", "state-local-network", ""),
+    Case {
+        // The first screen of many people, so it names the keys that all its rows have.
+        more_keys: &["h hide host", ", settings", "t all tunnels"],
+        ..case("macOS blocks the local network", "state-local-network", "")
+    },
     case("No hosts", "state-no-hosts", ""),
     case("Host filter with no match", "state-main", "/ larch! enter"),
     case("Host unreachable", "state-unreachable", "down*8 enter"),
@@ -170,10 +147,10 @@ const CASES: &[Case] = &[
         "state-no-server-ports",
         "down*2 enter",
     ),
-    top(
+    case(
         "No ports on this machine",
         "state-no-local-ports",
-        "down*2 enter",
+        "down*2 enter 2",
     ),
     case(
         "Port filter with no match",
@@ -211,53 +188,56 @@ const CASES: &[Case] = &[
         "state-main",
         "enter down*2 enter reply-local-port-needs-admin",
     ),
-    top(
+    case(
         "Expose: checking first, nothing open yet",
         "state-expose-checking",
-        "enter",
-    ),
-    top(
-        "After a reconnect: stays closed until the user chooses",
-        "state-expose-closed",
-        "enter tab*2",
-    ),
-    top(
-        "Rare: opened to anyone after all, closed at once",
-        "state-expose-opened-to-anyone",
-        "enter tab*2",
-    ),
-    top(
-        "Asked for anyone, server kept it server only",
-        "state-expose-kept-server-only",
-        "enter",
-    ),
-    top(
-        "Reverse forward refused: port in use, below 1024",
-        "state-expose-refused",
-        "enter tab*2",
-    ),
-    top(
-        "Reverse forward refused: turned off on the server",
-        "state-expose-server-said-no",
-        "enter tab*2",
-    ),
-    top(
-        "Opened anyway, not confirmed who can connect",
-        "state-expose-not-confirmed",
-        "enter",
-    ),
-    top(
-        "Another program now uses the exposed port",
-        "state-program-changed",
-        "enter tab*2",
+        "enter 2",
     ),
     case(
-        "The program behind a tunnel stopped",
-        "state-program-stopped",
-        "enter tab*2",
+        "After a reconnect: stays closed until the user chooses",
+        "state-expose-closed",
+        "enter 2 backtab",
+    ),
+    case(
+        "Rare: opened to anyone after all, closed at once",
+        "state-expose-opened-to-anyone",
+        "enter 2 backtab",
+    ),
+    case(
+        "Asked for anyone, server kept it server only",
+        "state-expose-kept-server-only",
+        "enter 2",
+    ),
+    case(
+        "Reverse forward refused: port in use, below 1024",
+        "state-expose-refused",
+        "enter 2 backtab",
+    ),
+    case(
+        "Reverse forward refused: turned off on the server",
+        "state-expose-server-said-no",
+        "enter 2 backtab",
+    ),
+    case(
+        "Opened anyway, not confirmed who can connect",
+        "state-expose-not-confirmed",
+        "enter 2 down",
+    ),
+    case(
+        "Another program now uses the exposed port",
+        "state-program-changed",
+        "enter 2 backtab",
     ),
     Case {
-        differences: &[(13, "── 9 more, press t ", "───── 9 more below ")],
+        // The design has two key lines for a tunnel. The other one is "tunnels pane focused".
+        no_keys: &["/ filter", "r rescan"],
+        ..case(
+            "The program behind a tunnel stopped",
+            "state-program-stopped",
+            "enter tab*2",
+        )
+    },
+    Case {
         ..case(
             "80x24, 60 hosts and 200 ports",
             "state-worst",
@@ -265,31 +245,123 @@ const CASES: &[Case] = &[
         )
     },
     Case {
-        // The design has nothing to pick on the tab of this machine.
-        differences: &[(
-            13,
-            "None yet.                             ",
-            "None yet. Pick a port and press enter.",
-        )],
-        ..top(
-            "80x24, no tunnels, no local ports",
-            "state-worst-empty",
-            "enter",
+        ..case(
+            "80x24, a port open to anyone",
+            "state-worst",
+            "enter 2 down*2",
         )
-    },
-    Case {
-        differences: &[(13, "── 9 more, press t ", "───── 9 more below ")],
-        ..top("80x24, a port open to anyone", "state-worst", "enter")
     },
     Case {
         // The fixture has only the tunnel of the first host. Not a task: the fixture's choice.
-        differences: &[(0, "atlas-staging  1 tunnel ", "atlas-staging 0 tunnels ")],
-        ..top(
+        differences: &[("atlas-staging  1 tunnel ", "atlas-staging 0 tunnels ")],
+        ..case(
             "80x24, long alias in a warning",
             "state-worst-closed",
-            "enter",
+            "enter 2 down*2",
         )
     },
+    Case {
+        // It names the program, which the design does not.
+        rows: (
+            10,
+            &[
+                "││ able to connect to python3 on port 4000 on     ││",
+                "││ this machine.                                  ││",
+                "││                                                ││",
+                "││ enter cancel  s server only  y open to anyone  ││",
+                "│└────────────────────────────────────────────────┘│",
+            ],
+        ),
+        ..case(
+            "80x24, warning before opening to anyone",
+            "state-main",
+            "enter 2 down e",
+        )
+    },
+    case(
+        "80x24, choosing the server port",
+        "state-main",
+        "enter 2 down p",
+    ),
+    case("80x24, all tunnels", "state-main", "t"),
+    Case {
+        // The design has one blank less in this row, so its values do not end below each other.
+        differences: &[(
+            "              every 10 seconds        │",
+            "               every 10 seconds       │",
+        )],
+        ..case("80x24, settings", "state-main", "enter down*9 ,")
+    },
+    case("80x24, stop all and quit", "state-main", "t Q"),
+    Case {
+        // It names the program, which the design does not.
+        rows: (
+            11,
+            &[
+                "││ there. It may be open to anyone. It leads to   ││",
+                "││ python3 on port 4000 on this machine. Nothing  ││",
+                "││ is open yet.                                   ││",
+                "││                                                ││",
+                "││ enter cancel  y open anyway                    ││",
+                "│└────────────────────────────────────────────────┘│",
+            ],
+        ),
+        ..case(
+            "No scan tool: exposing always asks first",
+            "state-no-scan-tool",
+            "down*2 enter 2 down enter reply-cannot-tell-no-scan",
+        )
+    },
+    Case {
+        // It names the program, which the design does not.
+        rows: (
+            10,
+            &[
+                "││ It leads to python3 on port 4000 on this       ││",
+                "││ machine. Nothing is open yet.                  ││",
+                "││                                                ││",
+                "││ enter cancel  y open to anyone                 ││",
+                "│└────────────────────────────────────────────────┘│",
+            ],
+        ),
+        ..case(
+            "Asked for server only, the server would open it to anyone",
+            "state-main",
+            "enter 2 down enter reply-would-open-to-anyone",
+        )
+    },
+    Case {
+        // It names the program, which the design does not.
+        rows: (
+            11,
+            &[
+                "││ anyone. It leads to python3 on port 4000 on    ││",
+                "││ this machine. Nothing is open yet.             ││",
+                "││                                                ││",
+                "││ enter cancel  y open anyway                    ││",
+                "│└────────────────────────────────────────────────┘│",
+            ],
+        ),
+        ..case(
+            "The scan cannot tell who could connect",
+            "state-main",
+            "enter 2 down enter reply-cannot-tell",
+        )
+    },
+    case("All tunnels, problems first", "state-problems", "t"),
+    case(
+        "All tunnels, problems first, NO_COLOR",
+        "state-problems",
+        "t",
+    ),
+    case("All tunnels, none yet", "state-no-tunnels", "t"),
+    // In the fixture the tunnel to atlas-staging was not made first.
+    case("80x24, 14 tunnels", "state-worst", "atlas-first t"),
+    case(
+        "80x24, tunnels of one host",
+        "state-worst",
+        "t f down enter",
+    ),
 ];
 
 fn design() -> BTreeMap<String, Vec<String>> {
@@ -339,6 +411,8 @@ fn run_case(case: &Case, expected: &[String]) -> Vec<String> {
             screen.prompt(word);
         } else if let Some(client) = word.strip_prefix("as-") {
             screen.app.client_id = Some(client.into());
+        } else if word == "atlas-first" {
+            (screen.app.state.as_mut().unwrap().tunnels).sort_by_key(|it| it.host_id.0 != "h2");
         } else {
             screen.keys(word);
         }
@@ -346,11 +420,9 @@ fn run_case(case: &Case, expected: &[String]) -> Vec<String> {
 
     let (design_keys, design_rows) = keys_of(expected);
     let own_rows = screen.view().keys.len().max(1);
-    assert!(
-        own_rows <= design_rows,
-        "{}: more keys than designed",
-        case.title
-    );
+    if own_rows > design_rows {
+        return vec![format!("more keys than designed\n{}", screen.text())];
+    }
     screen.size = (80, (24 - design_rows + own_rows) as u16);
     let actual = screen.lines();
     let (own_keys, _) = keys_of(&actual);
@@ -367,57 +439,27 @@ fn run_case(case: &Case, expected: &[String]) -> Vec<String> {
         .into_iter()
         .filter(|key| !is_later(key))
         .collect();
-    if case.other_tab {
-        // They belong to a row of the other tab, which cannot be selected.
-        let row_keys = [
-            "x stop",
-            "x cancel",
-            "x keep closed",
-            "enter expose, server only",
-        ];
-        if !case.keys.contains("tab") {
-            design_keys.retain(|key| !row_keys.contains(&key.as_str()));
-        }
-        // These are there only when the list beside the design's one has rows.
-        let list_keys = ["up/down move", "/ filter", "r rescan"];
-        let is_other = |key: &String| list_keys.contains(&key.as_str());
-        design_keys.retain(|key| !is_other(key));
-        let own: Vec<_> = own_keys
-            .iter()
-            .filter(|key| !is_other(key))
-            .cloned()
-            .collect();
-        if own != design_keys {
-            problems.push(format!("keys: {own:?}, not {design_keys:?}"));
-        }
-    } else if case.title == "The program behind a tunnel stopped" {
-        // The design has two key lines for a tunnel. This one also filters the ports; "tunnels
-        // pane focused" does not, and that is what is built.
-        design_keys.retain(|key| key != "/ filter" && key != "r rescan");
-        assert_eq!(own_keys, design_keys);
-    } else if own_keys != design_keys {
+    design_keys.retain(|key| !case.no_keys.contains(&key.as_str()));
+    let own: Vec<_> = (own_keys.iter())
+        .filter(|key| !case.more_keys.contains(&key.as_str()))
+        .collect();
+    if own != design_keys.iter().collect::<Vec<_>>() {
         problems.push(format!("keys: {own_keys:?}, not {design_keys:?}"));
     }
 
-    // From here on the design shows the other list.
-    let tabs = (expected.iter()).position(|line| line.contains(" 1 Server ports"));
     for (y, expected) in expected.iter().enumerate().take(panes) {
         let mut line = expected.clone();
-        for (_, from, to) in case.differences {
+        for (from, to) in case.differences {
             line = replace(&line, from, to);
         }
-        // Task 13 brings the tab.
-        if let Some(at) = line.find("   2 This machine ") {
-            let tab: String = line[at..].chars().take_while(|c| *c != '│').collect();
-            line = line.replace(&tab, &" ".repeat(tab.chars().count()));
+        let row = y
+            .checked_sub(case.rows.0)
+            .and_then(|row| case.rows.1.get(row));
+        if let Some(row) = row {
+            line = line.chars().take(28).chain(row.chars()).collect();
         }
-        let mut own = actual[y].clone();
-        if case.other_tab && tabs.is_some_and(|tabs| y >= tabs) {
-            // The pane with the hosts.
-            line = line.chars().take(28).collect();
-            own = own.chars().take(28).collect();
-        }
-        if line != own {
+        let own = &actual[y];
+        if line != *own {
             problems.push(format!("{y:2} design {line}\n   now    {own}"));
         }
     }
@@ -444,6 +486,7 @@ fn no_screen_is_forgotten() {
     let compared = CASES.iter().map(|case| case.title);
     let mut known: Vec<_> = compared
         .chain(LATER.iter().map(|(title, _)| *title))
+        .chain(CONTRADICTED.iter().map(|(title, _)| *title))
         .collect();
     known.sort_unstable();
     let wide = design.iter().filter(|(_, lines)| is_80_columns(lines));

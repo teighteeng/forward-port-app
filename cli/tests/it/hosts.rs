@@ -396,6 +396,19 @@ fn an_added_host_is_what_was_typed() {
     let mut client = screen(home);
     let state = client.state.clone().unwrap();
     assert_eq!(names(&state), [HOST, "byhand", "bypath", "bylast"]);
+    assert!(state.hosts.iter().all(|host| !host.also_in_ssh_config));
+
+    // The user's config gets one of the names: still the added one, and it says so.
+    let twice = [&config[..], b"\nHost byhand\n  HostName 127.0.0.8\n"].concat();
+    fs::write(config_of(home), twice).unwrap();
+    let state = client.wait_for_state(|state| get(state, "byhand").also_in_ssh_config);
+    assert_eq!(names(&state), [HOST, "byhand", "bypath", "bylast"]);
+    let added = get(&state, "byhand");
+    assert_eq!(added.source, HostSource::Added);
+    assert_eq!(added.target.clone().unwrap().address, "127.0.0.1".into());
+    assert!(!get(&state, "bypath").also_in_ssh_config);
+    fs::write(config_of(home), &config).unwrap();
+    client.wait_for_state(|state| !get(state, "byhand").also_in_ssh_config);
     for (n, name) in ["bylast", "byhand", "bypath"].into_iter().enumerate() {
         assert!(is_done(&client.act(&format!("f{n}"), remove(name))));
     }

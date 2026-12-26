@@ -304,7 +304,10 @@
           "host_id": "h1",
           "local_port": 4000,
           "server_port": 4000,
-          "open_to": "anyone"
+          "open_to": "anyone",
+          "program": {
+            "name": "python3"
+          }
         }
       }
     },

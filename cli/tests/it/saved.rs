@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 use crate::client::{Raw, is_done, signal, wait_until};
 use crate::crash::{assert_as_shown, is_connected, journal};
 use crate::exposes::{
-    PATIENCE, PUBLIC, Program, Tool, client, expose, failure, get, look, named, open, open_ports,
-    server_port, who, world,
+    PATIENCE, PUBLIC, Program, Tool, allow, client, expose, failure, get, look, named, open,
+    open_ports, server_port, who, world,
 };
 use crate::rig::{HOST, StateDir, free_port, write_ssh_config};
 use crate::tunnels::{World, ask, host, program};
@@ -226,7 +226,7 @@ fn a_public_port_opens_at_login_only_for_its_own_program() {
 
     // The answer of the user counts from then on.
     let tunnel_id = tunnel.id.clone();
-    done(&mut again, Action::AllowAnyone { tunnel_id });
+    done(&mut again, allow(tunnel_id));
     let agreed = &saved_file(&world)["tunnels"][0]["expose"]["behind"];
     assert_eq!(*agreed, json!({"program": "second"}));
     restart(&world, "4");
@@ -257,7 +257,7 @@ fn a_public_port_for_a_program_without_a_name_stays_closed_at_login() {
     let mut again = client(&world);
     here.says("real \"$@\"");
     let tunnel_id = public.id.clone();
-    done(&mut again, Action::AllowAnyone { tunnel_id });
+    done(&mut again, allow(tunnel_id));
     let behind = || saved_file(&world)["tunnels"][0]["expose"]["behind"].clone();
     wait_until("the name is saved", || behind()["program"].is_string());
     restart(&world, "three");

@@ -7,9 +7,12 @@ use crate::proto::prompt::{Prompt, Question};
 use crate::proto::state::{Connection, Host};
 use crate::proto::{HostId, State};
 use crate::tui::add_host::{AddForm, FIELDS};
-use crate::tui::app::{App, Dialog, Number, PortForm};
+use crate::tui::app::{App, Cursor, Dialog, Pane};
+use crate::tui::form::{Goal, Number, PortForm};
 use crate::tui::login::LoginForm;
-use crate::tui::text::{cut_start, width as cells};
+use crate::tui::settings::{Row, SettingsForm};
+use crate::tui::subject::Anyone;
+use crate::tui::text::{cut_middle, cut_start, width as cells};
 use crate::tui::words::ask;
 use crate::tui::{lists, text, words};
 
@@ -28,6 +31,8 @@ pub struct DialogBox {
     /// How many are out of sight.
     pub above: usize,
     pub below: usize,
+    /// The field or row that the keys are for is on the screen, if there is one.
+    pub shows_field: bool,
     pub keys: Vec<Vec<Hint>>,
 }
 
@@ -43,6 +48,17 @@ pub enum DialogLine {
         width: usize,
     },
     Problem(String),
+    /// Of a list in the dialog.
+    Row {
+        text: String,
+        value: String,
+        current: bool,
+    },
+}
+
+impl DialogLine {
+    /// The columns of a row, up to the end of its value.
+    pub const ROW: usize = 48;
 }
 
 /// A dialog before anybody knows how much of it fits.
@@ -107,6 +123,22 @@ impl Content {
         self.lines.push(DialogLine::Blank);
     }
 
+    /// The current one stays in sight.
+    fn row(&mut self, text: &str, value: &str, current: bool) {
+        if current {
+            self.field = Some((self.lines.len(), self.lines.len()));
+        }
+        let room = match value.is_empty() {
+            true => self.room(),
+            false => self.room().min(DialogLine::ROW) - cells(value) - 1,
+        };
+        self.lines.push(DialogLine::Row {
+            text: cut_middle(text, room.saturating_sub(2)),
+            value: value.into(),
+            current,
+        });
+    }
+
     fn field(&mut self, label: &str, value: &str, width: usize, has_keys: bool) {
         if has_keys {
             self.field = Some((self.lines.len(), self.lines.len()));
@@ -136,6 +168,8 @@ impl Content {
         let field = self.field.filter(|_| app.follows_field);
         first.dialog = window(first.dialog, field.map(|it| it.1), self.lines.len(), room);
         first.dialog = window(first.dialog, field.map(|it| it.0), self.lines.len(), room);
+        let end = first.dialog + room;
+        let shows_field = (self.field).is_none_or(|(at, _)| (first.dialog..end).contains(&at));
         let below = self.lines.len().saturating_sub(first.dialog + room);
         self.lines.truncate(first.dialog + room);
         self.lines.drain(..first.dialog);
@@ -150,6 +184,7 @@ impl Content {
             lines: self.lines,
             above: first.dialog,
             below,
+            shows_field,
             keys,
         }
     }
@@ -170,8 +205,17 @@ pub(super) fn build(
     };
     let state = app.state.as_ref()?;
     let host = |id: &HostId| lists::host(state, id);
-    let content = match app.dialog.as_ref()? {
+    let mut content = match app.dialog.as_ref()? {
         Dialog::Port(form) => port(form, beside(form.title.clone())),
+        Dialog::Anyone(question) => anyone(state, question, beside),
+        Dialog::Forget(tunnel) => {
+            let (title, text) = words::tunnels::forget(state, tunnel);
+            yes_or_no(beside(title), &text)
+        }
+        Dialog::Settings(form) => settings(state, form, wide),
+        Dialog::HiddenHosts(cursor) => hidden_hosts(state, cursor, wide),
+        Dialog::PickHost(cursor) => pick_host(state, cursor, wide),
+        Dialog::StopAll { is_sent } => stop_all(state, *is_sent, wide),
         Dialog::Disconnect(id) => {
             let (title, text) = words::disconnect(host(id)?, lists::tunnels(state, id).len());
             yes_or_no(beside(title), &text)
@@ -184,13 +228,112 @@ pub(super) fn build(
         Dialog::KeyChanged { host_id, is_copied } => key_changed(host(host_id)?, *is_copied, wide)?,
         Dialog::AddHost(form) => add_host(form, wide),
     };
+    // It says why nothing happened, below the text that was not read.
+    let is_said = |line: &DialogLine| matches!(line, DialogLine::Problem(_));
+    if app.is_too_early && !content.lines.iter().any(is_said) {
+        content.problem(Some(ask::TOO_EARLY));
+        content.blank();
+    }
+    if app.pane == Pane::All {
+        content.y = None;
+    }
     Some(content.fit(app, high, first))
+}
+
+fn anyone(state: &State, question: &Anyone, beside: impl Fn(String) -> Content) -> Content {
+    let title = words::tunnels::anyone_title(question);
+    yes_or_no(beside(title), &words::tunnels::anyone(state, question))
+}
+
+/// The columns of the design.
+const SETTINGS: usize = 58;
+
+fn settings(state: &State, form: &SettingsForm, wide: usize) -> Content {
+    use words::settings as say;
+    let mut content = Content::centered(SETTINGS, wide, say::TITLE.into());
+    content.y = Some(4);
+    let settings = &state.settings;
+    for row in Row::ALL {
+        let is_on = form.on == row;
+        match (row, &form.time) {
+            (Row::ScanTime, Some(time)) => {
+                content.field(&format!("> {}", say::NEW_TIME), &time.text, 9, true);
+                content.problem(form.problem.as_deref());
+            }
+            (Row::ScanTime, None) => content.row(say::SCAN, &say::scan_time(settings), is_on),
+            (Row::Reconnect, _) => content.row(say::RECONNECT, say::reconnect(settings), is_on),
+            (Row::HiddenHosts, _) => {
+                let number = lists::hidden(state).count().to_string();
+                content.row(say::HIDDEN, &number, is_on);
+            }
+        }
+    }
+    content.blank();
+    let about = match form.on {
+        Row::ScanTime => (form.time.is_some() && form.problem.is_none()).then_some(say::TIMES),
+        Row::Reconnect => Some(say::FOR_NEW_ONES),
+        Row::HiddenHosts => (lists::hidden(state).next().is_none()).then_some(say::NONE_HIDDEN),
+    };
+    if let Some(about) = about {
+        content.text(about);
+        content.blank();
+    }
+    if form.time.is_none()
+        && let Some(problem) = &form.problem
+    {
+        // Not about the row with the keys, which stays in sight.
+        content.wrapped(problem, DialogLine::Problem);
+        content.blank();
+    } else if let Some(problem) = state.settings_file_problem {
+        content.text(&words::settings_file(problem));
+        content.blank();
+    }
+    content
+}
+
+fn hidden_hosts(state: &State, cursor: &Cursor<HostId>, wide: usize) -> Content {
+    let mut content = Content::centered(SETTINGS, wide, words::settings::HIDDEN.into());
+    content.y = Some(4);
+    for host in lists::hidden(state) {
+        let is_on = cursor.selected.as_ref() == Some(&host.id);
+        content.row(host.name.as_str(), "", is_on);
+    }
+    content.blank();
+    content
+}
+
+fn pick_host(state: &State, cursor: &Cursor<Option<HostId>>, wide: usize) -> Content {
+    let mut content = Content::centered(SETTINGS, wide, words::tunnels::PICK_HOST.into());
+    content.y = Some(4);
+    let all = cursor.selected == Some(None);
+    content.row(words::tunnels::ALL_HOSTS, "", all);
+    for host in lists::hosts_with_tunnels(state) {
+        let is_on = cursor.selected.as_ref() == Some(&Some(host.id.clone()));
+        content.row(host.name.as_str(), "", is_on);
+    }
+    content.blank();
+    content
+}
+
+fn stop_all(state: &State, is_sent: bool, wide: usize) -> Content {
+    let (title, text) = match is_sent {
+        true => (
+            words::tunnels::STOPPING_TITLE.into(),
+            words::tunnels::STOPPING.into(),
+        ),
+        false => words::tunnels::stop_all(state),
+    };
+    let mut content = Content::centered(SETTINGS, wide, title);
+    content.is_warning = !is_sent;
+    content.text(&text);
+    content.blank();
+    content
 }
 
 fn port(form: &PortForm, mut content: Content) -> Content {
     content.is_warning = form.is_warning;
     // Under the tunnels when there are few of them, as the design has it.
-    content.y = Some(match form.is_warning || form.server.is_some() {
+    content.y = Some(match form.is_warning || form.program.is_some() {
         true => 7,
         false => 8,
     });
@@ -199,14 +342,26 @@ fn port(form: &PortForm, mut content: Content) -> Content {
     let mut field = |label: &str, number: &Number, has_keys| {
         content.field(label, &number.text, 9, has_keys);
     };
-    match &form.server {
-        None => field("Local port", &form.local, true),
-        Some(server) => {
+    let label = match form.picks_local() {
+        true => "Local port",
+        false => "Server port",
+    };
+    match &form.program {
+        None => field(label, &form.port, true),
+        Some(program) => {
             let sign = |has_keys| if has_keys { ">" } else { " " };
-            let label = format!("{} Port on the server   ", sign(!form.on_local));
-            field(&label, server, !form.on_local);
-            let label = format!("{} Port on this machine ", sign(form.on_local));
-            field(&label, &form.local, form.on_local);
+            let places = ["Port on the server   ", "Port on this machine "];
+            let (from, to) = match form.goal {
+                Goal::Expose(_) => (places[1], places[0]),
+                _ => (places[0], places[1]),
+            };
+            let from = format!("{} {from}", sign(!form.on_port));
+            field(&from, program, !form.on_port);
+            field(
+                &format!("{} {to}", sign(form.on_port)),
+                &form.port,
+                form.on_port,
+            );
         }
     }
     content.problem(form.problem.as_deref());

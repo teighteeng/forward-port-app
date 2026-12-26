@@ -305,21 +305,44 @@ fn control_keys_and_key_releases() {
     assert_eq!(keyboard::command(&view, release), None);
 }
 
-/// Every hint has a key that does something, and the keys of later tasks are not there.
+/// Every hint has a key that does something, and no key has two meanings on one screen.
 #[test]
-fn only_keys_that_work_are_shown() {
+fn every_key_that_is_shown_works() {
     for name in [
         "state-main",
         "state-worst",
         "state-problems",
         "state-open-to-anyone",
     ] {
-        for keys in ["", "enter", "enter down", "enter tab", "enter tab*2"] {
+        for keys in [
+            "",
+            "enter",
+            "enter down",
+            "enter tab",
+            "enter tab*2",
+            "enter 2",
+            "enter 2 down",
+            "enter 2 v end",
+            "t",
+            "t end",
+            "t f",
+            ",",
+            ", down*2 enter",
+        ] {
             let mut screen = Screen::of(name);
             let view = screen.keys(keys).view();
-            for hint in view.keys.iter().flatten() {
-                assert!(!hint.commands.is_empty(), "{hint:?}");
-                assert!(!["e", "s", "h", "t", ","].contains(&hint.key), "{hint:?}");
+            let dialog = view.dialog.iter().flat_map(|dialog| &dialog.keys);
+            let hints = dialog.chain(&view.keys).flatten();
+            let mut commands: Vec<_> = hints
+                .inspect(|hint| assert!(!hint.commands.is_empty(), "{hint:?}"))
+                .flat_map(|hint| &hint.commands)
+                .chain(&view.more_keys)
+                .collect();
+            commands.dedup();
+            for (number, (key, command)) in commands.iter().enumerate() {
+                let other = commands[..number].iter().find(|(other, _)| other == key);
+                let is_same = other.is_none_or(|(_, other)| other == command);
+                assert!(is_same, "{name}, {keys}: {command:?} and {other:?}");
             }
         }
     }

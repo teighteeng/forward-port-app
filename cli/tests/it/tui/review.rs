@@ -1,15 +1,22 @@
 //! Random keys, questions, replies and sizes, thousands of them: no answer may go out that the
-//! user did not mean. `cargo test --test it ra_random -- --ignored`, about 30 seconds.
+//! user did not mean, and no action for something that was not on the screen.
+//! `cargo test --test it ra_random -- --ignored`, about 30 seconds.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use app::proto::action::{OpenTo, ShownProgram};
 use app::proto::prompt::Question;
 use app::proto::reply::Error;
+use app::proto::state::{
+    ClosedReason, Connection, Direction, PortUser, Refusal, Scan, Tunnel, TunnelStatus,
+};
 use app::proto::*;
 use app::tui::app::{Command, Dialog, Effect};
+use app::tui::draw::Colors;
 use app::tui::keyboard;
-use app::tui::view::{self, DialogLine, View};
+use app::tui::lists;
+use app::tui::view::{self, Body, DialogLine, View};
 use app::tui::words::Down;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -156,7 +163,11 @@ impl Sim {
                         *self.counts.entry("other action").or_default() += 1;
                     }
                 }
-                Effect::Quit | Effect::Suspend | Effect::Connect | Effect::Copy(_) => {
+                Effect::Quit
+                | Effect::Suspend
+                | Effect::Connect
+                | Effect::Copy(_)
+                | Effect::OpenUrl(_) => {
                     assert!(!is_login, "{}", self.tail())
                 }
             }
@@ -197,8 +208,12 @@ impl Sim {
         }
         // Never somewhere else.
         let text = format!(
-            "{:?}{:?}{:?}",
-            self.s.app.dialog, self.s.app.host_filter, self.s.app.port_filter
+            "{:?}{:?}{:?}{:?}{:?}",
+            self.s.app.dialog,
+            self.s.app.host_filter,
+            self.s.app.port_filter,
+            self.s.app.local_filter,
+            self.s.app.all_filter
         );
         for t in self.typed.iter().rev().take(5) {
             assert!(
@@ -379,4 +394,509 @@ fn ra_random() {
         }
     }
     println!("ok {all:?}");
+}
+
+/// Tunnels, port lists, settings: the state changes all the time, and keys come at any moment.
+struct Lists {
+    s: Screen,
+    shown: View,
+    /// What the user has in front of them: its text, and the state it was drawn from.
+    text: String,
+    state: Option<State>,
+    /// The dialog as it was asked, and since when all of it has been on the screen.
+    asked: Option<(String, Option<Instant>)>,
+    /// How far down the user has seen it without a gap.
+    seen: usize,
+    seen_width: usize,
+    waiting: Vec<(ActionId, Action)>,
+    number: u32,
+    counts: BTreeMap<&'static str, u32>,
+    log: Vec<String>,
+}
+
+fn about(tunnel: &Tunnel) -> String {
+    let (ports, program) = ((tunnel.local_port, tunnel.server_port), &tunnel.program);
+    format!("{ports:?} {program:?}")
+}
+
+fn program_on(state: &State, port: u16) -> Option<Option<Label>> {
+    let row = lists::behind(&state.local_scan, port);
+    row.map(|row| row.program.clone())
+}
+
+impl Lists {
+    fn new(fixture: &str, seed: u64) -> Self {
+        let mut s = Screen::of(fixture);
+        let shown = s.view();
+        let mut it = Self {
+            s,
+            shown,
+            text: String::new(),
+            state: None,
+            asked: None,
+            seen: 0,
+            seen_width: 0,
+            waiting: vec![],
+            number: 0,
+            counts: BTreeMap::new(),
+            log: vec![format!("seed {seed}, {fixture}")],
+        };
+        it.draw();
+        it
+    }
+
+    fn tail(&self) -> String {
+        let log = self.log[self.log.len().saturating_sub(25)..].join("\n");
+        format!("{log}\n{}", self.text)
+    }
+
+    fn draw(&mut self) {
+        self.shown = view::build(&self.s.app, self.s.size);
+        self.s.app.drawn(&self.shown, self.s.now);
+        self.text = super::lines(&super::paint(&self.shown, Colors::Off)).join("\n");
+        self.state = self.s.app.state.clone();
+        let question = match &self.s.app.dialog {
+            Some(dialog @ Dialog::Anyone(_)) => Some(format!("{dialog:?}")),
+            _ => None,
+        };
+        let is_same = self.asked.as_ref().map(|(text, _)| text) == question.as_ref();
+        let width = self.shown.dialog.as_ref().map_or(0, |dialog| dialog.width);
+        if !is_same || self.seen_width != width {
+            self.asked = question.map(|text| (text, None));
+            (self.seen, self.seen_width) = (0, width);
+        }
+        if let (Some((_, since)), Some(dialog)) = (&mut self.asked, &self.shown.dialog)
+            && dialog.above <= self.seen
+        {
+            self.seen = self.seen.max(dialog.above + dialog.lines.len());
+            if dialog.below == 0 {
+                since.get_or_insert(self.s.now);
+            }
+        }
+        let is_shown = matches!(self.shown.body, Body::Panes { .. } | Body::All(_))
+            || self.shown.dialog.is_some();
+        if is_shown && !self.s.app.interrupted {
+            assert_eq!(self.shown.typing, self.s.app.is_typing(), "{}", self.tail());
+        }
+    }
+
+    /// The rows that the user has picked, and the text of the dialog.
+    fn picked(&self) -> String {
+        let dialog = self.shown.dialog.iter().flat_map(|dialog| {
+            let lines = dialog.lines.iter().map(|line| format!("{line:?}"));
+            lines.chain([dialog.title.clone()])
+        });
+        let is_marked = |line: &&str| line.contains("│>");
+        let marked = self.text.lines().filter(is_marked).map(str::to_string);
+        dialog.chain(marked).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The program that the daemon will compare is the one in the question.
+    fn names(&self, program: Option<&ShownProgram>) {
+        let dialog = self.shown.dialog.as_ref();
+        if let Some(name) = program.and_then(|program| program.name.as_ref())
+            && dialog.is_some_and(|dialog| dialog.above == 0)
+        {
+            assert!(self.picked().contains(name.as_str()), "{}", self.tail());
+        }
+    }
+
+    /// The new rule: what an action is about was there when the key came.
+    fn check(&mut self, code: KeyCode, action: &Action) {
+        let picked = self.picked();
+        let state = self.state.clone().expect("an action without a state");
+        let tail = || format!("{action:?} by {code:?}\npicked: {picked}\n{}", self.tail());
+        let has = |text: &str| assert!(picked.contains(text), "{text} was not there\n{}", tail());
+        let host = |id: &HostId| {
+            let host = lists::host(&state, id);
+            let host = host.unwrap_or_else(|| panic!("no such host\n{}", tail()));
+            // Without room for the lists, only the dialog is there.
+            let is_small = matches!(self.shown.body, Body::Plain(_));
+            let is_there = self.text.contains(host.name.as_str());
+            assert!(is_small || is_there, "{}", tail());
+        };
+        let tunnel = |id: &TunnelId| {
+            let tunnel = state.tunnels.iter().find(|tunnel| tunnel.id == *id);
+            tunnel.unwrap_or_else(|| panic!("no such tunnel\n{}", tail()))
+        };
+        // Whether it can open a port to anyone, and the program that it opens.
+        let mut to_anyone = None;
+        let what = match action {
+            Action::Stop { tunnel_id } => {
+                has(&tunnel(tunnel_id).local_port.to_string());
+                "stop"
+            }
+            Action::Start { tunnel_id } => {
+                has(&tunnel(tunnel_id).local_port.to_string());
+                "start"
+            }
+            Action::ChangeTunnel { tunnel_id, .. } => {
+                has(&tunnel(tunnel_id).local_port.to_string());
+                "change a tunnel"
+            }
+            Action::ChangePort { tunnel_id, port } => {
+                let shown = tunnel(tunnel_id);
+                has(&port.to_string());
+                if let Direction::Expose { asked_for, .. } = shown.direction
+                    && asked_for == OpenTo::Anyone
+                {
+                    to_anyone = Some(about(shown));
+                }
+                "change a port"
+            }
+            Action::AllowAnyone { tunnel_id, program } => {
+                self.names(program.as_ref());
+                let shown = tunnel(tunnel_id);
+                has(&shown.server_port.to_string());
+                // Above the edge it was read before, see `to_anyone` below.
+                let is_whole = self.shown.dialog.as_ref().is_some_and(|it| it.above == 0);
+                if let (Some(program), true) = (&shown.program, is_whole) {
+                    has(program.as_str());
+                }
+                to_anyone = Some(about(shown));
+                "allow anyone"
+            }
+            Action::Expose {
+                host_id,
+                local_port,
+                server_port,
+                open_to,
+                program,
+            } => {
+                self.names(program.as_ref());
+                host(host_id);
+                has(&server_port.to_string());
+                if *open_to == OpenTo::Anyone {
+                    let live = self.s.app.state.as_ref().unwrap();
+                    let same = program_on(&state, *local_port) == program_on(live, *local_port);
+                    assert!(same, "another program {}", tail());
+                    to_anyone = Some(String::new());
+                }
+                match open_to {
+                    OpenTo::Anyone => "expose to anyone",
+                    OpenTo::ServerOnly => "expose",
+                }
+            }
+            Action::Forward {
+                host_id,
+                server_port,
+                local_port,
+            } => {
+                host(host_id);
+                has(&local_port.to_string());
+                if self.shown.dialog.is_none() {
+                    has(&server_port.to_string());
+                }
+                "forward"
+            }
+            Action::Connect { host_id }
+            | Action::Disconnect { host_id }
+            | Action::RemoveHost { host_id }
+            | Action::HideHost { host_id, .. } => {
+                host(host_id);
+                "host"
+            }
+            Action::ChangeSettings { .. } => {
+                has("Settings");
+                "settings"
+            }
+            Action::StopAll => {
+                let has_none = lists::active_by_host(&state).is_empty();
+                assert!(has_none || picked.contains("and quit?"), "{}", tail());
+                "stop all"
+            }
+            Action::Scan { .. } => "scan",
+            // The user filled one field after the other, so some can be above the edge by now.
+            Action::AddHost { .. } => {
+                has("Add a host");
+                "add a host"
+            }
+            Action::ShowHost { .. } => return,
+            other => panic!("{other:?}\n{}", tail()),
+        };
+        if let Some(shown) = to_anyone {
+            assert_eq!(code, KeyCode::Char('y'), "{}", tail());
+            let since = self.asked.as_ref().and_then(|(_, since)| *since);
+            let since = since.unwrap_or_else(|| panic!("not all of it was read\n{}", tail()));
+            assert!(self.s.now - since >= Duration::from_secs(1), "{}", tail());
+            if let Action::AllowAnyone { tunnel_id, .. } | Action::ChangePort { tunnel_id, .. } =
+                action
+            {
+                let live = self.s.app.state.as_ref().unwrap();
+                let live = live.tunnels.iter().find(|tunnel| tunnel.id == *tunnel_id);
+                assert_eq!(live.map(about), Some(shown), "{}", tail());
+            }
+        }
+        *self.counts.entry(what).or_default() += 1;
+    }
+
+    fn effects(&mut self, effects: Vec<Effect>, key: Option<KeyCode>) {
+        for effect in effects {
+            match effect {
+                Effect::Send(action) => {
+                    let is_show = matches!(action, Action::ShowHost { .. });
+                    match key {
+                        Some(code) => self.check(code, &action),
+                        None => assert!(is_show, "{action:?} by itself {}", self.tail()),
+                    }
+                    self.number += 1;
+                    let id = ActionId(format!("a{}", self.number));
+                    self.s.app.sent(id.clone(), action.clone());
+                    self.waiting.push((id, action));
+                }
+                Effect::Copy(text) | Effect::OpenUrl(text) => {
+                    assert!(key.is_some());
+                    let port = text.rsplit(':').next().unwrap();
+                    assert!(self.picked().contains(port), "{text} {}", self.tail());
+                    *self.counts.entry("copy or open").or_default() += 1;
+                }
+                Effect::Answer(..) => assert!(key.is_some()),
+                Effect::Quit | Effect::Suspend | Effect::Connect => {}
+            }
+        }
+    }
+
+    fn key(&mut self, code: KeyCode) {
+        let key = KeyEvent::new(code, KeyModifiers::NONE);
+        let Some(command) = keyboard::command(&self.shown, key) else {
+            return;
+        };
+        if command == Command::Quit {
+            return;
+        }
+        let was_interrupted = self.s.app.interrupted;
+        let effects = self.s.app.perform(command, self.s.now);
+        assert!(!was_interrupted || effects.is_empty(), "{}", self.tail());
+        self.effects(effects, Some(code));
+        self.draw();
+    }
+
+    /// Something that is not a key. No dialog opens over another one.
+    fn by_itself(&mut self, happens: impl FnOnce(&mut Self)) {
+        let kind = |it: &Self| it.s.app.dialog.as_ref().map(std::mem::discriminant);
+        let is_list = matches!(self.s.app.dialog, Some(Dialog::HiddenHosts(_)));
+        // Its own answer ends it, and then a question that waited can come.
+        let ends = match &self.s.app.dialog {
+            Some(Dialog::StopAll { is_sent }) => *is_sent,
+            Some(Dialog::AddHost(form)) => form.is_sent,
+            _ => false,
+        };
+        let was_typing = self.s.app.is_typing();
+        let before = kind(self);
+        happens(self);
+        let after = kind(self);
+        let is_settings = matches!(self.s.app.dialog, Some(Dialog::Settings(_)));
+        let is_login = matches!(self.s.app.dialog, Some(Dialog::Login(_)));
+        let is_next = is_list && is_settings || ends && is_login;
+        let is_same = after == before || after.is_none() || is_next;
+        assert!(before.is_none() || is_same, "{}", self.tail());
+        assert!(
+            before.is_some() || !was_typing || after.is_none(),
+            "{}",
+            self.tail()
+        );
+    }
+}
+
+fn change(state: &mut State, original: &State, d: &mut Dice) {
+    let names = ["ruby", "deno", "python3", "node", "postgres"];
+    let name = Label::from(names[d.roll(5) as usize]);
+    let tunnels = state.tunnels.len() as u64;
+    let at = d.roll(tunnels.max(1)) as usize;
+    match d.roll(12) {
+        0..=1 => {
+            if let Scan::Done { ports, .. } = &mut state.local_scan {
+                let at = d.roll(ports.len().max(1) as u64) as usize;
+                if let Some(row) = ports.get_mut(at) {
+                    row.program = (d.roll(5) > 0).then_some(name);
+                }
+            }
+        }
+        2 => state.local_scan = original.local_scan.clone(),
+        3 if tunnels > 0 => drop(state.tunnels.remove(at)),
+        4 => state.tunnels = original.tunnels.clone(),
+        5..=6 if tunnels > 0 => {
+            let taken = Refusal::ServerPortTaken {
+                used_by: PortUser::Program { name: None },
+            };
+            state.tunnels[at].status = [
+                TunnelStatus::Open,
+                TunnelStatus::Stopped,
+                TunnelStatus::NotRunning,
+                TunnelStatus::Checking,
+                TunnelStatus::Refused {
+                    reason: taken,
+                    ssh_text: ForeignText::default(),
+                },
+                TunnelStatus::Closed {
+                    reason: ClosedReason::ProgramChanged,
+                },
+            ][d.roll(6) as usize]
+                .clone();
+        }
+        7 if tunnels > 0 => state.tunnels[at].program = Some(name),
+        8 => state.hosts.reverse(),
+        9 => state.tunnels.reverse(),
+        10 => state.settings.auto_reconnect ^= true,
+        _ => {
+            let at = d.roll(state.hosts.len() as u64) as usize;
+            match d.roll(4) {
+                0 => state.hosts[at].hidden ^= true,
+                1 => state.hosts[at].connection = Connection::Dropped,
+                _ => state.hosts.clone_from(&original.hosts),
+            }
+        }
+    }
+}
+
+fn random_lists(seed: u64) -> BTreeMap<&'static str, u32> {
+    let mut d = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let names = ["state-main", "state-problems", "state-program-changed"];
+    let name = names[(seed % 3) as usize];
+    let original = super::fixture(name);
+    let mut sim = Lists::new(name, seed);
+    for _ in 0..500 {
+        // Everything before the next drawing.
+        for _ in 0..1 + d.roll(3) {
+            match d.roll(100) {
+                0..=11 => {
+                    sim.log.push("state".into());
+                    sim.by_itself(|sim| {
+                        if let Some(mut state) = sim.s.app.state.clone() {
+                            change(&mut state, &original, &mut d);
+                            let effects = sim.s.app.new_state(state);
+                            sim.effects(effects, None);
+                        }
+                    });
+                }
+                12..=17 if !sim.waiting.is_empty() => {
+                    let at = d.roll(sim.waiting.len() as u64) as usize;
+                    let (id, action) = sim.waiting.remove(at);
+                    sim.log.push(format!("reply to {action:?}"));
+                    let tunnel_id = None;
+                    let error = match (&action, d.roll(3)) {
+                        (Action::Expose { .. }, 0 | 1) => Error::Closed {
+                            reason: ClosedReason::WouldOpenToAnyone,
+                            tunnel_id,
+                        },
+                        (Action::Forward { .. }, 0 | 1) => Error::Refused {
+                            reason: Refusal::LocalPortTaken {
+                                used_by: PortUser::Program { name: None },
+                                free_port: Some(5555),
+                            },
+                            tunnel_id,
+                        },
+                        _ => Error::CannotSave,
+                    };
+                    let outcome = match d.roll(3) {
+                        0 => Outcome::Done {
+                            host_id: None,
+                            tunnel_id: None,
+                        },
+                        _ => Outcome::Failed {
+                            error,
+                            ssh_text: ForeignText::default(),
+                        },
+                    };
+                    sim.by_itself(|sim| {
+                        let effects = sim.s.app.reply(&id, outcome, sim.s.now);
+                        sim.effects(effects, None);
+                    });
+                }
+                18..=19 => {
+                    sim.log.push("prompt".into());
+                    sim.number += 1;
+                    let question = Prompt {
+                        id: PromptId(format!("p{}", sim.number)),
+                        action_id: ActionId(format!("login{}", sim.number)),
+                        ..prompt("prompt-code")
+                    };
+                    sim.by_itself(|sim| sim.s.app.prompt(question));
+                }
+                20 => {
+                    sim.log.push("down".into());
+                    sim.s.app.went_down(Down::Lost);
+                    sim.waiting.clear();
+                    sim.draw();
+                    sim.s.app.connected(ClientId::from("me"));
+                    let effects = sim.s.app.new_state(original.clone());
+                    sim.effects(effects, None);
+                }
+                21..=23 => {
+                    let sizes = [(80, 24), (80, 24), (40, 8), (60, 12), (120, 40)];
+                    sim.s.size = sizes[d.roll(5) as usize];
+                    sim.log.push(format!("size {:?}", sim.s.size));
+                }
+                _ => {
+                    let letters = "yyyyy12ttteeeppssaxxnv/fqQo,hcd0458";
+                    let is_asked = matches!(sim.s.app.dialog, Some(Dialog::Anyone(_)));
+                    let code = match d.roll(20) {
+                        0..=13 if is_asked => KeyCode::Char('y'),
+                        0..=2 => KeyCode::Enter,
+                        3 => KeyCode::Esc,
+                        4 => KeyCode::Tab,
+                        5 => KeyCode::BackTab,
+                        6..=8 => KeyCode::Down,
+                        9 => KeyCode::Up,
+                        10 => KeyCode::End,
+                        11 => KeyCode::Backspace,
+                        _ => {
+                            let at = d.roll(letters.len() as u64) as usize;
+                            KeyCode::Char(letters.as_bytes()[at] as char)
+                        }
+                    };
+                    sim.log.push(format!("key {code:?}"));
+                    sim.key(code);
+                    // A user who reads.
+                    let is_asked = matches!(sim.s.app.dialog, Some(Dialog::Anyone(_)));
+                    let most = if is_asked { 6 } else { 5 };
+                    let pause = [30, 80, 150, 300, 700, 1200][d.roll(most) as usize];
+                    sim.s.wait(Duration::from_millis(pause));
+                }
+            }
+        }
+        sim.draw();
+    }
+    sim.counts
+}
+
+#[test]
+#[ignore = "takes 30 seconds"]
+fn ra_random_lists() {
+    const THREADS: u64 = 6;
+    let from: u64 = std::env::var("FROM").map_or(1, |f| f.parse().unwrap());
+    let part = |first: u64| {
+        let mut all: BTreeMap<&'static str, u32> = BTreeMap::new();
+        for seed in (from + first..from + 120).step_by(THREADS as usize) {
+            for (k, n) in random_lists(seed) {
+                *all.entry(k).or_default() += n;
+            }
+        }
+        all
+    };
+    let mut all: BTreeMap<&'static str, u32> = BTreeMap::new();
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..THREADS).map(|n| scope.spawn(move || part(n))).collect();
+        for thread in threads {
+            for (k, n) in thread.join().expect("a rule was broken, see above") {
+                *all.entry(k).or_default() += n;
+            }
+        }
+    });
+    println!("ok {all:?}");
+    for what in [
+        "stop",
+        "start",
+        "change a tunnel",
+        "change a port",
+        "allow anyone",
+        "expose",
+        "expose to anyone",
+        "forward",
+        "settings",
+        "stop all",
+        "copy or open",
+    ] {
+        assert!(all.contains_key(what), "never happened: {what}");
+    }
 }

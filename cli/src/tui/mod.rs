@@ -9,11 +9,14 @@
 pub mod add_host;
 pub mod app;
 pub mod draw;
+pub mod form;
 pub mod keyboard;
 mod link;
 pub mod lists;
 pub mod login;
 pub mod seen;
+pub mod settings;
+pub mod subject;
 pub mod terminal;
 pub mod text;
 pub mod view;
@@ -199,8 +202,7 @@ impl Program {
             Event::Daemon(message) => match message {
                 DaemonMessage::State(state) => self.app.new_state(state),
                 DaemonMessage::Reply { id, outcome } => {
-                    self.app.reply(&id, outcome, Instant::now());
-                    vec![]
+                    self.app.reply(&id, outcome, Instant::now())
                 }
                 DaemonMessage::Prompt(prompt) => {
                     self.app.prompt(prompt);
@@ -250,6 +252,11 @@ impl Program {
                 }
                 Effect::Connect => self.connect()?,
                 Effect::Copy(text) => terminal::copy(&text)?,
+                Effect::OpenUrl(url) => {
+                    if terminal::open_url(&url).is_err() {
+                        self.app.cannot_open(&url);
+                    }
+                }
                 // An error shows up as an end when reading.
                 Effect::Send(action) => {
                     let writer = self.writer.as_mut();

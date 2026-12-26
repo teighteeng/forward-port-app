@@ -143,9 +143,15 @@ impl Pty {
         self.screen.lock().unwrap().text()
     }
 
-    /// In base64.
+    /// As every terminal reads it.
     pub fn clipboard(&self) -> Option<String> {
-        self.screen.lock().unwrap().clipboard.clone()
+        let base64 = self.screen.lock().unwrap().clipboard.clone()?;
+        let decoded = Command::new("/bin/sh")
+            .args(["-c", "printf %s \"$0\" | openssl base64 -d -A"])
+            .arg(base64)
+            .output()
+            .unwrap();
+        Some(String::from_utf8(decoded.stdout).unwrap())
     }
 
     /// Everything the program has ever written, as it came.

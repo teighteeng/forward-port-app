@@ -3,7 +3,7 @@
 use super::{Block, FilterLine, First, banner, window};
 use crate::proto::state::{Connection, Host, Refusal, Scan, Tunnel, TunnelStatus};
 use crate::proto::{ClientId, State};
-use crate::tui::app::{App, Pane};
+use crate::tui::app::{App, Pane, Tab};
 use crate::tui::lists;
 use crate::tui::text::wrap;
 use crate::tui::words::{self, Message, Status};
@@ -57,9 +57,12 @@ pub struct TunnelRow {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ports {
     pub focused: bool,
-    pub tab: String,
+    /// The two lists, and whether each one is the one below.
+    pub tabs: [(String, bool); 2],
     pub filter: Option<FilterLine>,
     pub rows: Vec<PortRow>,
+    /// The line after the rows, about the ports of the system.
+    pub system: Option<String>,
     /// In place of rows.
     pub message: Option<Block>,
     /// "1-10 of 14".
@@ -88,8 +91,17 @@ pub(super) fn message(app: &App, host: &Host) -> Option<Message> {
         .iter()
         .filter(|tunnel| tunnel.status == TunnelStatus::Stopped);
     let is_asked = app.is_asked_about(&host.id);
-    words::connection(host, stopped.count(), app.client_id.as_ref(), is_asked)
-        .or_else(|| words::scan(host, state.settings.scan_every_seconds))
+    words::connection(host, stopped.count(), app.client_id.as_ref(), is_asked).or_else(|| {
+        match (app.tab, &host.scan) {
+            // Nothing can be opened there from this side either.
+            (_, Scan::NoShell) | (Tab::Server, _) => {
+                words::scan(host, state.settings.scan_every_seconds)
+            }
+            (Tab::ThisMachine, _) => {
+                words::tunnels::local_scan(&state.local_scan, app.shows_system)
+            }
+        }
+    })
 }
 
 /// Whether nothing but a message is of any use. Never while there are tunnels to look at.
@@ -115,6 +127,8 @@ pub(super) fn build(
     let focused = app.pane != Pane::Hosts;
     let only_message = is_only_message(state, host);
     let star = if focused && only_message { "* " } else { "" };
+    let mut texts = words::reconnecting(state);
+    texts.extend(words::same_name(host));
     let mut pane = DetailPane {
         x,
         width,
@@ -123,7 +137,7 @@ pub(super) fn build(
         title: format!("{star}{}", host.name.as_str()),
         login: words::login(host),
         status: words::host_long(host, client),
-        banner: banner(&words::reconnecting(state), width.saturating_sub(6), 4),
+        banner: banner(&texts, width.saturating_sub(6), 4),
         body: DetailBody::Message(Block::new(&Message::default(), width, 0)),
     };
     // The frame and the login. A banner has its own line above it.
@@ -139,7 +153,11 @@ pub(super) fn build(
     }
 
     // The lines above both lists, the tabs, and the line at the bottom with the one above it.
-    room = room.saturating_sub(5 + usize::from(app.port_filter.is_on()));
+    let filter = match app.tab {
+        Tab::Server => &app.port_filter,
+        Tab::ThisMachine => &app.local_filter,
+    };
+    room = room.saturating_sub(5 + usize::from(filter.is_on()));
     let least = if message.is_some() { 4 } else { 1 };
     // Also the heading.
     let for_tunnels = room.saturating_sub(least + 1);
@@ -198,13 +216,13 @@ fn tunnels(
     }
     first.tunnels = from;
 
-    let hidden = || all[..from].iter().chain(&all[to..]);
-    let open = (hidden().filter(|tunnel| lists::maybe_anyone(tunnel))).count();
+    let hidden = all[..from].iter().chain(&all[to..]);
+    let open = (hidden.filter(|tunnel| lists::maybe_anyone(tunnel))).count();
     let mut more = Vec::new();
     if open > 0 {
         more.push(words::hidden_open(open));
     }
-    more.extend(words::hidden(from, all.len() - to));
+    more.extend(words::hidden_tunnels(from + all.len() - to));
     let rows = rows.drain(from..to).collect();
     Tunnels {
         title: format!("{}Tunnels {}", if focused { "* " } else { "" }, all.len()),
@@ -218,7 +236,7 @@ fn tunnels(
     }
 }
 
-fn row(state: &State, tunnel: &Tunnel, width: usize) -> TunnelRow {
+pub(super) fn row(state: &State, tunnel: &Tunnel, width: usize) -> TunnelRow {
     let program = words::program(tunnel.program.as_ref()).to_string();
     let who = words::who(tunnel);
     let is_forward = lists::who(tunnel).is_none();
@@ -267,20 +285,30 @@ fn ports(
 ) -> Ports {
     let focused = app.pane == Pane::Ports;
     let is_connected = matches!(host.connection, Connection::Connected { .. });
-    let (number, left_out) = match &host.scan {
-        Scan::Done {
-            ports,
-            ports_left_out,
-            ..
-        } if is_connected => (Some(ports.len()), *ports_left_out as usize),
-        _ => (None, 0),
+    let is_server = app.tab == Tab::Server;
+    let (scan, filter, cursor, first) = match app.tab {
+        Tab::Server => (&host.scan, &app.port_filter, &app.ports, &mut first.ports),
+        Tab::ThisMachine => (
+            &state.local_scan,
+            &app.local_filter,
+            &app.local_ports,
+            &mut first.local_ports,
+        ),
     };
-    let number = number.map_or_else(String::new, |number| format!(" {}", number + left_out));
+    let (left_out, may_miss) = match scan {
+        Scan::Done {
+            ports_left_out,
+            may_miss_ports,
+            ..
+        } => (*ports_left_out as usize, *may_miss_ports),
+        _ => (0, false),
+    };
     let mut pane = Ports {
         focused,
-        tab: format!("[ 1 Server ports{number} ]"),
-        filter: FilterLine::of(&app.port_filter),
+        tabs: tabs(state, host, is_connected, is_server),
+        filter: FilterLine::of(filter),
         rows: vec![],
+        system: None,
         message: None,
         range: None,
         footer: String::new(),
@@ -291,37 +319,91 @@ fn ports(
         let tunnel = tunnels.iter().find(|tunnel| Some(&tunnel.id) == selected);
         pane.footer = tunnel.map_or_else(String::new, |tunnel| words::tunnel_flags(tunnel));
     }
-    let rows = lists::ports(&host.scan, &app.port_filter.text);
-    let message = message
-        .or_else(|| (rows.is_empty()).then(|| words::no_port_matches(&app.port_filter.text)));
+    let rows = match is_server {
+        true => lists::ports(scan, &filter.text),
+        false => lists::local_ports(scan, &filter.text, app.shows_system),
+    };
+    let message =
+        message.or_else(|| (rows.is_empty()).then(|| words::no_port_matches(&filter.text)));
     if let Some(message) = message {
         pane.message = Some(Block::new(&message, width, room));
         return pane;
     }
+    let system = lists::system_ports(scan);
+    // A filter looks at all of them.
+    if !is_server && system > 0 && filter.text.trim().is_empty() {
+        pane.system = Some(words::tunnels::system_ports(system, app.shows_system));
+    }
+    let room = match pane.system {
+        Some(_) if room > 1 => room - 1,
+        _ => room,
+    };
 
     let ids: Vec<_> = rows.iter().map(|(id, _)| id.clone()).collect();
-    let selected = app.ports.index(&ids).filter(|_| focused);
-    first.ports = window(first.ports, selected, rows.len(), room);
-    let end = (first.ports + room).min(rows.len());
-    pane.range = Some(words::range(first.ports + 1, end, rows.len(), left_out));
+    let selected = cursor.index(&ids).filter(|_| focused);
+    *first = window(*first, selected, rows.len(), room);
+    let first = *first;
+    let end = (first + room).min(rows.len());
+    let range = words::range(first + 1, end, rows.len(), left_out, may_miss);
+    pane.range = Some(range);
+    let tunnel_of = |port| match is_server {
+        true => (lists::forwards_of(state, host, port).first()).map(|it| words::port_tunnel(it)),
+        false => {
+            (lists::exposes_of(state, host, port).first()).map(|it| words::tunnels::exposed(it))
+        }
+    };
     if let Some(selected) = selected {
         let port = rows[selected].1;
-        let has_tunnel = !lists::forwards_of(state, host, port).is_empty();
-        pane.footer = words::port(port, lists::reached_instead(&host.scan, port), has_tunnel);
+        let has_tunnel = tunnel_of(port).is_some();
+        pane.footer = words::port(port, lists::reached_instead(scan, port), has_tunnel);
     }
-    pane.rows = (rows[first.ports..end].iter().enumerate())
+    pane.rows = (rows[first..end].iter().enumerate())
         .map(|(number, (_, port))| {
             let (address, more_addresses) = words::addresses(port);
             PortRow {
-                current: selected == Some(first.ports + number),
+                current: selected == Some(first + number),
                 port: port.port.to_string(),
                 program: words::program(port.program.as_ref()).to_string(),
                 address,
                 more_addresses,
-                tunnel: (lists::forwards_of(state, host, port).first())
-                    .map(|tunnel| words::port_tunnel(tunnel)),
+                tunnel: tunnel_of(port),
             }
         })
         .collect();
     pane
+}
+
+/// With the number of ports where it is known. The ones of the system do not count here.
+fn tabs(state: &State, host: &Host, is_connected: bool, is_server: bool) -> [(String, bool); 2] {
+    let number = |scan: &Scan| match scan {
+        Scan::Done {
+            ports,
+            ports_left_out,
+            ..
+        } => format!(" {}", ports.len() + *ports_left_out as usize),
+        _ => String::new(),
+    };
+    let server = match is_connected {
+        true => number(&host.scan),
+        false => String::new(),
+    };
+    let this = match &state.local_scan {
+        Scan::Done {
+            ports,
+            ports_left_out,
+            ..
+        } => {
+            let system = lists::system_ports(&state.local_scan);
+            format!(" {}", ports.len() - system + *ports_left_out as usize)
+        }
+        _ => String::new(),
+    };
+    let tab = |text: String, is_shown| match is_shown {
+        true => (format!("[ {text} ]"), true),
+        false => (format!("  {text}  "), false),
+    };
+    [
+        tab(format!("1 Server ports{server}"), is_server),
+        tab(format!("2 This machine{this}"), !is_server),
+    ]
 }

@@ -39,6 +39,16 @@ impl Seen {
         self.all.is_some()
     }
 
+    /// Whether a yes counts now. One that is too early was meant for something else, and so are the
+    /// ones that follow it without a pause.
+    pub fn says_yes(&mut self, now: Instant) -> bool {
+        let is_read = self.is_read(now);
+        if !is_read && self.is_all() {
+            self.all = Some(now);
+        }
+        is_read
+    }
+
     /// All of it was there, and long enough.
     pub fn is_read(&self, now: Instant) -> bool {
         (self.all).is_some_and(|all| now.duration_since(all) >= TIME_TO_READ)

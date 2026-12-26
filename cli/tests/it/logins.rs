@@ -1009,6 +1009,7 @@ fn a_question_has_two_minutes() {
         local_port: 4000,
         server_port: free_port(),
         open_to: app::proto::action::OpenTo::ServerOnly,
+        program: None,
     };
     late.start("a1", expose);
     prompt(&mut late);

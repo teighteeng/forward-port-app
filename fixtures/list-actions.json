@@ -116,6 +116,42 @@
         "type": "action",
         "id": "a9",
         "action": {
+          "type": "expose",
+          "host_id": "h1",
+          "local_port": 4000,
+          "server_port": 4000,
+          "open_to": "anyone",
+          "program": {
+            "name": "python3"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a10",
+        "action": {
+          "type": "expose",
+          "host_id": "h1",
+          "local_port": 4000,
+          "server_port": 4000,
+          "open_to": "anyone",
+          "program": {}
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a11",
+        "action": {
           "type": "start",
           "tunnel_id": "t5"
         }
@@ -127,7 +163,7 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a10",
+        "id": "a12",
         "action": {
           "type": "stop",
           "tunnel_id": "t2"
@@ -140,7 +176,7 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a11",
+        "id": "a13",
         "action": {
           "type": "allow_anyone",
           "tunnel_id": "t3"
@@ -153,7 +189,23 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a12",
+        "id": "a14",
+        "action": {
+          "type": "allow_anyone",
+          "tunnel_id": "t3",
+          "program": {
+            "name": "node"
+          }
+        }
+      }
+    },
+    {
+      "type": "message",
+      "from": "menu_bar",
+      "to": "daemon",
+      "message": {
+        "type": "action",
+        "id": "a15",
         "action": {
           "type": "change_port",
           "tunnel_id": "t3",
@@ -167,7 +219,7 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a13",
+        "id": "a16",
         "action": {
           "type": "change_tunnel",
           "tunnel_id": "t2",
@@ -181,7 +233,7 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a14",
+        "id": "a17",
         "action": {
           "type": "change_tunnel",
           "tunnel_id": "t1",
@@ -196,7 +248,7 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a15",
+        "id": "a18",
         "action": {
           "type": "add_host",
           "name": "spruce-api",
@@ -212,7 +264,7 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a16",
+        "id": "a19",
         "action": {
           "type": "add_host",
           "name": "maple-db",
@@ -230,7 +282,7 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a17",
+        "id": "a20",
         "action": {
           "type": "remove_host",
           "host_id": "h12"
@@ -243,7 +295,7 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a18",
+        "id": "a21",
         "action": {
           "type": "hide_host",
           "host_id": "h10",
@@ -257,7 +309,7 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a19",
+        "id": "a22",
         "action": {
           "type": "change_settings",
           "scan_every_seconds": 30
@@ -270,7 +322,7 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a20",
+        "id": "a23",
         "action": {
           "type": "change_settings",
           "auto_reconnect": false
@@ -283,7 +335,7 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a21",
+        "id": "a24",
         "action": {
           "type": "stop_all"
         }
@@ -295,7 +347,7 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a22",
+        "id": "a25",
         "action": {
           "type": "check_connections",
           "cause": "network_changed"
@@ -308,7 +360,7 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a23",
+        "id": "a26",
         "action": {
           "type": "check_connections",
           "cause": "woke_up"
@@ -321,7 +373,7 @@
       "to": "daemon",
       "message": {
         "type": "action",
-        "id": "a24",
+        "id": "a27",
         "action": {
           "type": "report_environment",
           "path": "/usr/local/bin:/usr/bin:/bin",

@@ -84,6 +84,9 @@ pub struct Host {
     pub id: HostId,
     pub name: Label,
     pub source: HostSource,
+    /// For an added host: the SSH config also has a host with this name, and this one is used.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub also_in_ssh_config: bool,
     pub hidden: bool,
     /// Missing when the settings are not read, because reading them can run commands from
     /// the SSH config.

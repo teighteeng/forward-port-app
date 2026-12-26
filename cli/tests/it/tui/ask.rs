@@ -294,13 +294,7 @@ fn a_changed_host_key_is_shown_and_never_accepted() {
     pty.wait_for("Fingerprint now");
     pty.send("c");
     pty.wait_for("sent to the clipboard");
-    // As every terminal reads it.
-    let decoded = Command::new("/bin/sh")
-        .args(["-c", "printf %s \"$0\" | openssl base64 -d -A"])
-        .arg(pty.clipboard().unwrap())
-        .output()
-        .unwrap();
-    let command = String::from_utf8(decoded.stdout).unwrap();
+    let command = pty.clipboard().unwrap();
     assert!(command.starts_with("ssh-keygen "), "{command}");
     assert_eq!(fs::read_to_string(&known).unwrap(), wrong);
     pty.send("\u{1b}");

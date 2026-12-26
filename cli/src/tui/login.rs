@@ -114,13 +114,11 @@ impl LoginForm {
                 self.is_emptied();
             }
             Command::Submit if is_text => return self.submit(seen.is_read(now)),
-            Command::Trust if !is_text => match seen.is_read(now) {
-                false => self.problem = Some(ask::TOO_EARLY),
-                true => {
-                    self.is_sent = true;
-                    return Some(Answer::TrustHostKey);
-                }
-            },
+            // Only ever as a [`Command::Yes`], which has looked whether it counts.
+            Command::Trust if !is_text => {
+                self.is_sent = true;
+                return Some(Answer::TrustHostKey);
+            }
             Command::Cancel => return Some(Answer::Cancel),
             _ => {}
         }
