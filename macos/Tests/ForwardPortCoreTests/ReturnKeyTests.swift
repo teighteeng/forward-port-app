@@ -84,8 +84,8 @@ final class ReturnKeyTests: XCTestCase {
                     XCTAssertFalse(choice.isDefault, "\(what): \(choice.title)")
                 }
             }
-            for form in forms where form.confirm == "Open to Anyone" || form.confirm == "Open Anyway"
-            {
+            for form in forms
+            where form.confirm == "Open to Anyone" || form.confirm == "Open Anyway" {
                 seen.insert("form: " + form.confirm)
                 XCTAssertFalse(form.confirmIsDefault, what)
             }

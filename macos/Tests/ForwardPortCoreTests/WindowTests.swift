@@ -112,7 +112,8 @@ final class WindowTests: XCTestCase {
             }
         }
         for text in texts.map({ $0.joined(separator: "\n") }) {
-            for bad in ["nil", "Optional", "\u{2014}", "()", "1 tunnels", " .", "1 active tunnels"] {
+            for bad in ["nil", "Optional", "\u{2014}", "()", "1 tunnels", " .", "1 active tunnels"]
+            {
                 XCTAssertFalse(text.contains(bad), "\(bad) in \(text)")
             }
         }
@@ -480,7 +481,8 @@ final class WindowTests: XCTestCase {
         _ = model.handle(.state(try Fixtures.state("state-main")))
         _ = model.handle(.prompt(try prompt("prompt-code")))
         XCTAssertEqual(model.windows, [.login(2)])
-        _ = model.show(try Fixtures.state("state-main"), sample: "x", prompt: try prompt("prompt-code"))
+        _ = model.show(
+            try Fixtures.state("state-main"), sample: "x", prompt: try prompt("prompt-code"))
         XCTAssertEqual(model.windows, [.login(3)])
     }
 
@@ -830,7 +832,8 @@ final class WindowTests: XCTestCase {
             data.windows.map(\.title),
             [
                 "Code", "Jump host password", "Key passphrase", "New host key", "Password again",
-                "Proxy command", "Server imitates", "Login failed", "Settings", "Settings need approval",
+                "Proxy command", "Server imitates", "Login failed", "Settings",
+                "Settings need approval",
                 "Add host", "Add host name taken",
             ])
         let inMenuBar = try XCTUnwrap(data.samples.first { $0.title == "Login in menu bar" })

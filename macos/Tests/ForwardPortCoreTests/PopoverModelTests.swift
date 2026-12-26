@@ -142,7 +142,8 @@ final class PopoverModelTests: XCTestCase {
             (
                 "reply-cannot-tell",
                 "The scan cannot tell who could connect to port 4000 on atlas-staging. It may "
-                    + "be open to anyone. It leads to python3 on port 4000 on this Mac. Nothing is open yet.", "Open Anyway"
+                    + "be open to anyone. It leads to python3 on port 4000 on this Mac. Nothing is open yet.",
+                "Open Anyway"
             ),
             (
                 "reply-cannot-tell-no-scan",
@@ -166,7 +167,8 @@ final class PopoverModelTests: XCTestCase {
                 [
                     .send(
                         .expose(
-                            "h1", localPort: 4000, serverPort: 4000, openTo: .anyone, program: ShownProgram(name: "python3")))
+                            "h1", localPort: 4000, serverPort: 4000, openTo: .anyone,
+                            program: ShownProgram(name: "python3")))
                 ])
             XCTAssertNil(model.page.form)
         }

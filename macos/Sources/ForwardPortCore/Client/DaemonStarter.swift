@@ -115,7 +115,7 @@ public enum DaemonStarter {
         argv.append(nil)
         var envp = environment.map { strdup("\($0.key)=\($0.value)") }
         envp.append(nil)
-        defer { (argv + envp).forEach { free($0) } }
+        defer { for pointer in argv + envp { free(pointer) } }
 
         var pid: pid_t = 0
         let code = posix_spawn(&pid, program, &files, &settings, argv, envp)

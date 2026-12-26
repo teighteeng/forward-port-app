@@ -145,7 +145,8 @@ public struct TunnelRow: Equatable, Sendable, Identifiable {
             .send(.changeTunnel(tunnel.id, saved: !tunnel.saved)))
         let flags = [
             tunnel.startAtLogin
-                ? (loginItem ?? .on == .on ? "starts at login" : "starts when Forward Port first opens") : nil,
+                ? (loginItem ?? .on == .on
+                    ? "starts at login" : "starts when Forward Port first opens") : nil,
             tunnel.autoReconnect ? "reconnects" : nil,
         ].compactMap { $0 }.joined(separator: ", ")
         self.flags = flags.prefix(1).uppercased() + flags.dropFirst()
@@ -230,7 +231,8 @@ struct TunnelWords {
             var unsure = false
             if case .cannotTell = reason { unsure = true }
             choices = [
-                Choice(unsure ? "Open Anyway" : "Open to Anyone", 
+                Choice(
+                    unsure ? "Open Anyway" : "Open to Anyone",
                     .send(.allowAnyone(tunnel.id, program: yes))),
                 Choice("Keep Closed", .send(.stop(tunnel.id)), isDefault: true),
             ]
@@ -308,10 +310,12 @@ struct TunnelWords {
             return "The scan cannot tell who could connect to port \(port) on \(host.isolated). "
                 + "The tunnel stays closed until you choose."
         case .cannotTell(.noScan):
-            return "\(host.isolated) cannot be scanned, so Forward Port cannot check who could connect to "
+            return
+                "\(host.isolated) cannot be scanned, so Forward Port cannot check who could connect to "
                 + "port \(port) there. The tunnel stays closed until you choose."
         case .openedToAnyone:
-            return "You asked for server only, but \(host.isolated) opened port \(port) to anyone for a "
+            return
+                "You asked for server only, but \(host.isolated) opened port \(port) to anyone for a "
                 + "moment. Forward Port closed it at once."
         case .programChanged where tunnel.program == nil && tunnel.programBefore == nil:
             // After a crash or an update, or at login: no program was ever agreed on, or it is
@@ -405,12 +409,14 @@ extension Refusal {
         case .localPortNeedsAdmin(let freePort):
             return "Ports below 1024 need an administrator on this Mac." + free(freePort)
         case .serverPortTaken(let user):
-            return "Port \(serverPort) on \(host.isolated) is already used by \(user.name(in: state))."
+            return
+                "Port \(serverPort) on \(host.isolated) is already used by \(user.name(in: state))."
         case .serverPortNeedsRoot:
             let login = user.map { " You are logged in as \($0.isolated)." } ?? ""
             return "Ports below 1024 on \(host.isolated) need a root login.\(login)"
         case .serverSaidNo:
-            return "\(host.isolated) refused port \(serverPort) and gave no reason. Reverse tunnels are "
+            return
+                "\(host.isolated) refused port \(serverPort) and gave no reason. Reverse tunnels are "
                 + "probably turned off there."
         case .other:
             return "The tunnel could not open."

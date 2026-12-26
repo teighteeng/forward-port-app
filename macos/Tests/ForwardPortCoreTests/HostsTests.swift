@@ -104,7 +104,8 @@ final class HostsTests: XCTestCase {
         let name = try XCTUnwrap(idle.host("h1")?.name)
         for jump in ["h12", "me@h12:2222", "ssh://me@h12", "[h12]:22", "other,h12"] {
             let through = idle.changing("h1") { $0.target?.jumpHost = jump }
-            XCTAssertEqual(try entry(through), off("\u{2068}\(name)\u{2069} connects through it."), jump)
+            XCTAssertEqual(
+                try entry(through), off("\u{2068}\(name)\u{2069} connects through it."), jump)
         }
     }
 }

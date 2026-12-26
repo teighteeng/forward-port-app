@@ -62,7 +62,8 @@ final class SavedTunnelTests: XCTestCase {
 
         XCTAssertEqual(
             why(.hideHost("h1", hidden: true))?.contains("hosts.json"), true)
-        XCTAssertEqual(why(.changeSettings(autoReconnect: false)), "Nothing was done. " + Self.newer)
+        XCTAssertEqual(
+            why(.changeSettings(autoReconnect: false)), "Nothing was done. " + Self.newer)
         for action in [
             DaemonAction.changeTunnel("t1", saved: true), .changePort("t1", port: 1),
             .allowAnyone("t1"),
@@ -121,7 +122,8 @@ final class SavedTunnelTests: XCTestCase {
         let state = try Fixtures.state("state-main")
         let refusal = Refusal.localPortTaken(usedBy: .program("vite"), freePort: nil)
         XCTAssertEqual(
-            notice(.changePort("t1", port: 7000), .refused(refusal, tunnelId: "t1"), in: state)?.plain,
+            notice(.changePort("t1", port: 7000), .refused(refusal, tunnelId: "t1"), in: state)?
+                .plain,
             "Port 7000 on this Mac is used by vite.")
         XCTAssertNil(notice(.start("gone"), .refused(refusal, tunnelId: "gone"), in: state))
     }

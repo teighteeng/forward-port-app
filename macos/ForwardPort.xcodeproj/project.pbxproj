@@ -64,7 +64,10 @@
 				F0A000000000000000000013 /* xcode-add-fwd.sh */,
 				F0A000000000000000000041 /* Products */,
 			);
+			indentWidth = 4;
 			sourceTree = "<group>";
+			tabWidth = 4;
+			usesTabs = 0;
 		};
 		F0A000000000000000000041 /* Products */ = {
 			isa = PBXGroup;

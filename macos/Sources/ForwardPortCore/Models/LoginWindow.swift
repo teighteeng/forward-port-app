@@ -77,7 +77,9 @@ public struct LoginWindow: Equatable, Sendable {
     static let once = "Used once and not saved."
 
     /// `keyChanged` is for a failed login: the window with the details can be shown.
-    init(_ login: Login, hostName: String, keyChanged: Bool, touchKey: String?, opens: String? = nil) {
+    init(
+        _ login: Login, hostName: String, keyChanged: Bool, touchKey: String?, opens: String? = nil
+    ) {
         question = login.question
         isPaused = login.isPaused
         holdsText = login.pause?.holdsText == true
@@ -151,7 +153,8 @@ public struct LoginWindow: Equatable, Sendable {
             needsText = true
         case .password:
             title = "Password for \(account)"
-            text = "\(server.isolated) asks for the password of \(ask.loginUser.isolated).\(onTheWay)"
+            text =
+                "\(server.isolated) asks for the password of \(ask.loginUser.isolated).\(onTheWay)"
             field = "Password"
             problem = ask.wrongAnswer ? refused : nil
             warning = "This goes to \(server.isolated), so never type the passphrase of a key here."
@@ -375,8 +378,9 @@ extension PopoverModel {
 
     /// Whether "Show Window" has a window to show.
     func hasLogin(_ host: HostId) -> Bool {
-        samplePrompt?.hostId == host || logins.values.contains {
-            $0.prompt.hostId == host && $0.failure == nil
-        }
+        samplePrompt?.hostId == host
+            || logins.values.contains {
+                $0.prompt.hostId == host && $0.failure == nil
+            }
     }
 }
