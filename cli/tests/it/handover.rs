@@ -135,10 +135,17 @@ fn a_port_that_opens_is_open_before_the_handover() {
 /// It cannot wait for ever: a client gives up after 5 seconds.
 #[test]
 fn a_port_that_takes_too_long_goes_with_its_connection() {
-    let (world, mut client) = slow(3.0);
+    // Longer than the handover waits.
+    let (world, mut client) = slow(5.0);
     let master = world.master();
     client.start("a", expose(program("hello"), server_port(), OpenTo::Anyone));
     client.wait_for_state(|state| state.tunnels.len() == 2);
+    // After the first scan. Before that ssh was asked for nothing, and its connection could stay.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while journal(&world)["connections"][0]["probe"].is_null() {
+        assert!(Instant::now() < deadline, "there is no probe");
+        thread::sleep(Duration::from_millis(20));
+    }
     let mut newer = newer(&world, NEWER);
     let asked = Instant::now();
     assert_eq!(verdict(&mut newer), Verdict::HandingOver);
