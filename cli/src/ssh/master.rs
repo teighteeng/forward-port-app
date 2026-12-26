@@ -178,8 +178,7 @@ impl Master {
         let command = master.control_command(&["-O", "check"]);
         let output = master.call(command, b"", ADOPT_LIMIT).ok()?;
         // The socket can belong to another one.
-        let says = String::from_utf8_lossy(&output.stderr).into_owned();
-        (output.status.success() && says.contains(&format!("(pid={pid})"))).then_some(master)
+        names(&output, pid).then_some(master)
     }
 
     /// The name of its socket.
@@ -301,8 +300,24 @@ impl Master {
             self.limit_log();
             // ssh makes it right after the login, already open for connections.
             if self.socket.exists() {
-                process.ready = true;
-                return Ok(());
+                drop(process);
+                let is_ours = self.has_the_socket();
+                process = self.lock();
+                let runs = matches!(process.phase, Phase::Running(_)) && !process.died;
+                match is_ours {
+                    // Its end is on the way.
+                    _ if !runs || process.closing => {}
+                    Some(true) => {
+                        process.ready = true;
+                        return Ok(());
+                    }
+                    Some(false) => {
+                        drop(process);
+                        self.close();
+                        return Err(Failure::other("another ssh has the socket"));
+                    }
+                    None => {}
+                }
             }
             if (process.counts_since).is_some_and(|since| since.elapsed() > CONNECT_LIMIT) {
                 drop(process);
@@ -317,6 +332,17 @@ impl Master {
             }
             let waited = (self.changed).wait_timeout(process, Duration::from_millis(20));
             process = waited.unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    /// An ssh of an earlier daemon that nobody could end yet can finish its login first. Then this
+    /// one goes on without a socket, and what is asked for would open in the other one, which is
+    /// ended a moment later. `None` when it does not answer in time.
+    fn has_the_socket(&self) -> Option<bool> {
+        let pid = self.pid()?;
+        match self.control(&["-O", "check"]) {
+            Ok(output) => Some(names(&output, pid)),
+            Err(_) => None,
         }
     }
 
@@ -609,6 +635,12 @@ impl Master {
     fn lock(&self) -> MutexGuard<'_, Process> {
         self.process.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Whether this answer to `-O check` comes from the master with this number.
+fn names(output: &Output, pid: u32) -> bool {
+    let says = String::from_utf8_lossy(&output.stderr);
+    output.status.success() && says.contains(&format!("(pid={pid})"))
 }
 
 const BAD_HOST_KEY: &str = "Host key verification failed";

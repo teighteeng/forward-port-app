@@ -219,26 +219,94 @@ fn stop_all_waits_for_the_end_of_a_connection_from_before() {
     assert!(world.state().tunnels.is_empty());
 }
 
+/// The daemon ends during a login, and nobody can list the processes for a while. The ssh of that
+/// login goes on and gets the socket before the one that the next daemon has started.
+#[test]
+fn an_ssh_from_before_that_gets_the_socket_first_is_not_taken_for_ours() {
+    let world = World::new();
+    let tunnel = world.forward(program("hello"));
+    let first = world.master();
+    let no_list = world.home.dir.join("no-list");
+    fs::write(&no_list, "").unwrap();
+    let path = with_ps(&world, &format!("[ -e {} ] && exit 1", no_list.display()));
+    world.home.kill_daemon_and_parent();
+    signal(first, "-KILL");
+    wait_until("the first ssh is gone", || !is_running(first));
+
+    // Both logins wait for the server.
+    let listener = format!("^sshd: .*{}/sshd_config.*listener", world.rig.dir.display());
+    let listener = processes(&["-f", &listener])[0].to_string();
+    let next_session = |other: Option<u32>| {
+        let started = Instant::now();
+        loop {
+            let found = processes(&["-P", &listener]);
+            if let Some(pid) = found.into_iter().find(|pid| Some(*pid) != other) {
+                signal(pid, "-STOP");
+                return pid;
+            }
+            assert!(started.elapsed() < PATIENCE, "no login");
+        }
+    };
+    let started = world.home.fwd(&["status"]).env("PATH", &path).status();
+    assert!(started.unwrap().success());
+    let connect = || Action::Connect {
+        host_id: HOST.into(),
+    };
+    client(&world).start("a", connect());
+    let old_session = next_session(None);
+    let old = world.master();
+    signal(world.home.daemons()[0], "-KILL");
+    let mut user = client(&world);
+    user.start("a", connect());
+    let session = next_session(Some(old_session));
+    assert_eq!(world.home.masters().len(), 2);
+
+    signal(old_session, "-CONT");
+    assert!(!is_done(&user.wait_for("a")));
+    let state = user.state.clone().unwrap();
+    assert_eq!(state.tunnels[0].status, TunnelStatus::Reconnecting);
+    assert_as_shown(&world);
+    // Its ssh is gone already.
+    let _ = Command::new("kill")
+        .args(["-CONT", &session.to_string()])
+        .output();
+    fs::remove_file(&no_list).unwrap();
+    let state = user.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Open);
+    assert_eq!(state.tunnels[0].id, tunnel.id);
+    assert_eq!(ask(tunnel.local_port).as_deref(), Some("hello"));
+    assert_ne!(world.master(), old);
+    assert_as_shown(&world);
+}
+
+fn processes(pgrep: &[&str]) -> Vec<u32> {
+    let output = Command::new("pgrep").args(pgrep).output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.lines().map(|line| line.parse().unwrap()).collect()
+}
+
+/// A `PATH` with a `ps` that runs these shell lines first.
+fn with_ps(world: &World, lines: &str) -> String {
+    let bin = world.home.dir.join("slow");
+    fs::create_dir(&bin).unwrap();
+    let script = format!("#!/bin/sh\n{lines}\nexec /usr/bin/ps \"$@\"\n");
+    write_private(&bin.join("ps"), &script);
+    fs::set_permissions(bin.join("ps"), fs::Permissions::from_mode(0o700)).unwrap();
+    format!("{}:/usr/bin:/bin", bin.display())
+}
+
 /// Right after the start, with an expose of the daemon before it and the ssh that has its port.
 fn start_with_a_late_list(stopped: bool) -> (World, Tunnel, u32) {
     let world = world(PUBLIC);
     let mut before = client(&world);
     let tunnel = open(&mut before, program("hello"), OpenTo::Anyone);
     let master = world.master();
-    let bin = world.home.dir.join("slow");
-    fs::create_dir(&bin).unwrap();
-    let count = bin.join("count");
-    let script = format!(
-        "#!/bin/sh\necho >>{0}\n[ $(wc -l <{0}) -le 4 ] && sleep 3\nexec /usr/bin/ps \"$@\"\n",
-        count.display()
-    );
-    write_private(&bin.join("ps"), &script);
-    fs::set_permissions(bin.join("ps"), fs::Permissions::from_mode(0o700)).unwrap();
+    let count = world.home.dir.join("count");
+    let late = "echo >>COUNT\n[ $(wc -l <COUNT) -le 4 ] && sleep 3";
+    let path = with_ps(&world, &late.replace("COUNT", &count.display().to_string()));
     world.home.kill_daemon_and_parent();
     if stopped {
         signal(master, "-STOP");
     }
-    let path = format!("{}:/usr/bin:/bin", bin.display());
     let started = world.home.fwd(&["status"]).env("PATH", path).status();
     assert!(started.unwrap().success());
     (world, tunnel, master)
