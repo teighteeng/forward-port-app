@@ -16,7 +16,7 @@ use serde::Serialize;
 use crate::NAME;
 use crate::paths::Paths;
 use crate::proto::action::OpenTo;
-use crate::proto::reply::{Error, is_closed_until_a_crash, own_words};
+use crate::proto::reply::{Error, own_words};
 use crate::proto::{ForeignText, Outcome};
 use session::{Failure, Session};
 
@@ -423,10 +423,6 @@ fn talk(paths: &Paths, command: Command, json: bool) -> ExitCode {
             let said = ssh_text.lines().iter().map(|line| format!("\nssh: {line}"));
             let message = match own_words {
                 Some(text) => format!("{text} Try again."),
-                None if is_closed_until_a_crash(&error, &ssh_text) => {
-                    let text = ssh_text.lines().join(" ");
-                    format!("{text} Check that the disk has room and that the folder is writable.")
-                }
                 None => session.explain(&error) + &said.collect::<String>(),
             };
             if json {

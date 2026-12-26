@@ -1034,25 +1034,18 @@ fn a_stop_counts_in_a_folder_that_cannot_be_written() {
     assert_eq!(world.state().tunnels, []);
 }
 
-/// Not even the file in it.
+/// Not even the file in it: then as soon as that works.
 #[test]
-fn a_stop_that_is_not_remembered_says_so() {
+fn a_stop_that_nothing_remembers_is_written_later() {
     let world = world(PUBLIC);
     let mut client = client(&world);
     let tunnel = open(&mut client, program("hello"), OpenTo::Anyone);
     let folder = world.home.paths().state_dir;
     mode(&world.home.paths().session_file(), 0o400);
     mode(&folder, 0o500);
-    let port = tunnel.local_port.to_string();
-    let stop = world.home.fwd(&["stop", &port]).output().unwrap();
-    let text = String::from_utf8(stop.stderr).unwrap();
-    assert_eq!(stop.status.code(), Some(1), "{text}");
-    let says = "fwd: Closed. But Forward Port cannot write to its state folder, so after a crash,";
-    assert!(text.starts_with(says) && text.contains("Check"), "{text}");
+    stop(&mut client, &tunnel);
     assert_eq!(ask(tunnel.server_port), None);
-    client.wait_for_state(|state| state.tunnels.is_empty());
     assert!(has_tunnels(&world));
-    // As soon as that works.
     mode(&folder, 0o700);
     wait_until("it is written", || !has_tunnels(&world));
 }

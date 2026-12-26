@@ -8,9 +8,8 @@
 //!   daemon's own thread, in [`Daemon::write_journal`], after every event and before any client
 //!   hears of it.
 //! - A file that cannot be written is deleted: without one, the next daemon closes everything. In
-//!   a folder that cannot be written, the text is put into the old file. If even that fails, the old
-//!   one still says that a port is open, so a stop is not answered with "done", and every 2
-//!   seconds it is tried again.
+//!   a folder that cannot be written, the text is put into the old file. Until it
+//!   can be replaced again, that is tried every 2 seconds.
 //! - One from a newer build is replaced like a damaged one: every connection from before is closed
 //!   by then, so nothing in it is true any more. Left alone, it would make that newer build open
 //!   ports again that the user has closed meanwhile.
@@ -204,8 +203,6 @@ struct Now {
     session: Session,
     /// The file does not say the same.
     is_unwritten: bool,
-    /// And it still has tunnels that the next daemon would open again.
-    is_misleading: bool,
     /// Nothing may open any more.
     is_over: bool,
 }
@@ -245,13 +242,10 @@ impl Journal {
         let mut text = serde_json::to_vec_pretty(&stored)?;
         text.push(b'\n');
         let written = replace_file_fast(&self.file, &text);
-        now.is_misleading = false;
         if let Err(e) = &written {
             // The old one would let a daemon trust what is not true any more.
-            if fs::remove_file(&self.file).is_err() && overwrite(&self.file, &text).is_err() {
-                let left = fs::read(&self.file).map(|text| parse(&text));
-                now.is_misleading =
-                    matches!(left, Ok(Found::Session(left)) if !left.tunnels.is_empty());
+            if fs::remove_file(&self.file).is_err() {
+                let _ = overwrite(&self.file, &text);
             }
             if !now.is_unwritten {
                 log(&format!("cannot write session.json, so nothing opens: {e}"));
@@ -259,11 +253,6 @@ impl Journal {
         }
         now.is_unwritten = written.is_err();
         written
-    }
-
-    /// Whether a daemon after a crash would open again what is closed.
-    pub fn is_misleading(&self) -> bool {
-        self.lock().is_misleading
     }
 
     /// What the last daemon has left and this one goes on with.

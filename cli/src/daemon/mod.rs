@@ -41,7 +41,7 @@ use signal_hook::iterator::Signals;
 use crate::NAME;
 use crate::paths::Paths;
 use crate::proto::action::{Action, CheckCause};
-use crate::proto::reply::{Error, closed_until_a_crash};
+use crate::proto::reply::Error;
 use crate::proto::state::{DropCause, FileProblem, LoginShellProblem, Scan, TunnelStatus, Warning};
 use crate::proto::{
     ActionId, ClientId, ClientKind, ClientMessage, ClosingReason, DaemonMessage, ForeignText,
@@ -273,8 +273,6 @@ struct Daemon {
     /// Nobody ends them yet, for want of a thread. The connections that are not among them.
     kept_by_leftovers: Option<Vec<u32>>,
     handover: Handover,
-    /// Have stopped something, and get no "done" for it while the journal says that it is open.
-    stops: BTreeSet<Asker>,
     /// Have stopped everything, and hear about it when that ssh is gone too.
     stops_all: Vec<(Instant, Asker)>,
     journal: Arc<Journal>,
@@ -323,7 +321,6 @@ impl Daemon {
             leftovers_since: None,
             kept_by_leftovers: None,
             handover: Handover::default(),
-            stops: BTreeSet::new(),
             stops_all: vec![],
             journal: Arc::new(journal),
             saved,
@@ -423,12 +420,7 @@ impl Daemon {
             }
             self.sent = self.state.clone();
         }
-        for (asker, mut outcome) in std::mem::take(&mut self.replies) {
-            let is_stop = self.stops.remove(&asker);
-            if is_stop && self.journal.is_misleading() && matches!(outcome, Outcome::Done { .. }) {
-                outcome = failed(Error::Other, closed_until_a_crash());
-            }
-            let (client, id) = asker;
+        for ((client, id), outcome) in std::mem::take(&mut self.replies) {
             if let Some(client) = self.clients.get(&client) {
                 client.outbox.send(&DaemonMessage::Reply { id, outcome });
             }
@@ -498,7 +490,6 @@ impl Daemon {
             Event::Gone { id } => {
                 self.no_takeover(&id);
                 self.clients.remove(&id);
-                self.stops.retain(|(client, _)| *client != id);
                 self.cancel_logins_of(&id);
                 self.look_up_hosts();
             }
@@ -533,9 +524,6 @@ impl Daemon {
             return;
         };
         self.drop_held(&action);
-        if let Action::Stop { .. } | Action::Disconnect { .. } | Action::StopAll = action {
-            self.stops.insert(asker.clone());
-        }
         let outcome = match action {
             Action::Connect { host_id } => return self.connect(host_id, asker),
             Action::Disconnect { host_id } => return self.disconnect(host_id, asker),

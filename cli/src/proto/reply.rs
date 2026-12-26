@@ -110,20 +110,6 @@ pub fn cannot_look(local_port: u16) -> ForeignText {
     ForeignText::new(&format!("{CANNOT_LOOK} {local_port}. Nothing was opened."))
 }
 
-/// The daemon's own sentence, in `ssh_text` with [`Error::Other`], as the reply to `stop`,
-/// `disconnect` and `stop_all`: it is done, but not remembered.
-const UNTIL_A_CRASH: &str = "Closed. But Forward Port cannot write to its state folder, so after \
-                             a crash, what was open can open again.";
-
-pub fn closed_until_a_crash() -> ForeignText {
-    ForeignText::new(UNTIL_A_CRASH)
-}
-
-/// Whether it is that one. Clients show it as it is, and not as a quote of ssh.
-pub fn is_closed_until_a_crash(error: &Error, ssh_text: &ForeignText) -> bool {
-    *error == Error::Other && *ssh_text == closed_until_a_crash()
-}
-
 /// That sentence. Clients show it as it is, and not as a quote of ssh.
 pub fn own_words<'a>(reason: &Refusal, ssh_text: &'a ForeignText) -> Option<&'a str> {
     match ssh_text.lines() {

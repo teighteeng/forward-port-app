@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use app::proto::action::{OpenTo, ShownProgram};
-use app::proto::reply::{Error, Field, ValueProblem, cannot_look, closed_until_a_crash};
+use app::proto::reply::{Error, Field, ValueProblem, cannot_look};
 use app::proto::state::{
     CannotTell, ClosedReason, ConnectFailure, Connection, Direction, FileProblem, Refusal, Scan,
     TunnelStatus, Warning, WhoCanConnect,
@@ -1058,17 +1058,6 @@ fn stop_all_asks_and_then_quits() {
     let text = screen.words_from(0);
     assert!(text.contains("Not everything was stopped"), "{text}");
     assert!(text.contains("may still run"), "{text}");
-
-    let mut screen = after("state-main", "Q y");
-    let outcome = Outcome::Failed {
-        error: Error::Other,
-        ssh_text: closed_until_a_crash(),
-    };
-    screen.answer(Action::StopAll, outcome);
-    assert_eq!(screen.take_effects(), []);
-    let text = screen.words_from(0);
-    let says = "Closed. But Forward Port cannot write to its state folder";
-    assert!(text.contains(says) && !text.contains("ssh"), "{text}");
 
     // Without a tunnel there is nothing to ask.
     let mut screen = after("state-no-tunnels", "");

@@ -11,7 +11,7 @@ use super::text::{cut_middle, width};
 use crate::NAME;
 use crate::client::Update;
 use crate::proto::action::OpenTo;
-use crate::proto::reply::{Error, is_closed_until_a_crash, own_words};
+use crate::proto::reply::{Error, own_words};
 use crate::proto::state::{
     Answering, CannotTell, ClosedReason, ConnectFailure, Connection, Direction, DropCause,
     FileProblem, Host, ListeningPort, LoginShellProblem, PortUser, Reach, Refusal, Scan, Tunnel,
@@ -1186,9 +1186,6 @@ pub fn failure(
         && let Some(text) = own_words(reason, ssh_text)
     {
         return Some(Notice::new(text));
-    }
-    if is_closed_until_a_crash(error, ssh_text) {
-        return Some(Notice::new(ssh_text.lines().join(" ")));
     }
     let text = match error {
         Error::Refused { reason, tunnel_id } => match (action, tunnel_id) {
