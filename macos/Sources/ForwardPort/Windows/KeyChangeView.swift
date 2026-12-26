@@ -14,6 +14,7 @@ struct KeyChangeView: View {
             Text(change.advice)
             FactView(fact: change.command)
             if let problem = change.problem { WarningView(text: problem) }
+            if let opens = change.opens { WarningView(text: opens) }
             HStack(spacing: 8) {
                 if change.isTrying { BusyView(text: KeyChangeWindow.trying) }
                 Spacer(minLength: 0)

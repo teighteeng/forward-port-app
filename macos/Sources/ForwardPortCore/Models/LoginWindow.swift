@@ -77,7 +77,7 @@ public struct LoginWindow: Equatable, Sendable {
     static let once = "Used once and not saved."
 
     /// `keyChanged` is for a failed login: the window with the details can be shown.
-    init(_ login: Login, hostName: String, keyChanged: Bool, touchKey: String?) {
+    init(_ login: Login, hostName: String, keyChanged: Bool, touchKey: String?, opens: String? = nil) {
         question = login.question
         isPaused = login.isPaused
         holdsText = login.pause?.holdsText == true
@@ -85,7 +85,12 @@ public struct LoginWindow: Equatable, Sendable {
         touch = login.failure == nil ? touchKey.map(Words.touch) : nil
         if let message = login.failure?.message {
             title = message.title
-            text = message.text
+            // Only a connect opens the stopped tunnels, and only "Try Again" sends one.
+            if !keyChanged, case .connect = login.failure?.action, let opens {
+                text = message.text + " " + opens
+            } else {
+                text = message.text
+            }
             quote =
                 message.sshText.isEmpty ? nil : Quote(Message.sshTextTitle, message.sshText)
             isWaiting = false
@@ -198,7 +203,8 @@ extension PopoverModel {
         let host = state?.host(login.prompt.hostId)
         return LoginWindow(
             login, hostName: host?.name ?? login.prompt.loginHost,
-            keyChanged: host.flatMap(ShownKeyChange.init) != nil, touchKey: host?.touchKey)
+            keyChanged: host.flatMap(ShownKeyChange.init) != nil, touchKey: host?.touchKey,
+            opens: state?.connectingOpensToAnyone(login.prompt.hostId, "Trying again"))
     }
 
     /// `pauseSeconds` after the effect `startPause`, with its number.
@@ -291,7 +297,10 @@ extension PopoverModel {
         }
         guard let host = logins[id]?.prompt.hostId else { return [] }
         let action = action ?? .connect(host)
-        let message = failure(error, sshText: text, host, action)
+        var message = failure(error, sshText: text, host, action)
+        if case .refused(let refusal, _) = error, refusal.ownWords(text) != nil {
+            message.sshText = []
+        }
         logins[id]?.isAnswered = false
         logins[id]?.failure = LoginFailure(message: message, action: action)
         return showsNew(id)
