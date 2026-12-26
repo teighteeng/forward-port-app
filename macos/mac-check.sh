@@ -5,6 +5,7 @@
 # With --quick: the build, the icon, one Return key and one real server, about 5 minutes.
 # Checklist: docs/mac-check/README.md. Works with Bash 3.2, the Mac's version.
 set -uo pipefail
+unset CDPATH # cd would take ROOT from there
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="$HOME/Applications/Forward Port.app"
 HELPER="/bin/sleep 900" # as in MacCheck.swift
@@ -157,7 +158,7 @@ machine() {
   note "macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(uname -m)"
   note "$(xcodebuild -version 2>&1 | head -n 2 | tr '\n' ' ')"
   note "$(swift --version 2>/dev/null | head -n 1)"
-  note "$(cargo --version 2>&1 | head -n 1)"
+  note "$(cd -- "$ROOT/cli" && cargo --version 2>&1 | head -n 1)"
   note "$(ssh -V 2>&1)"
 }
 
@@ -529,7 +530,7 @@ rust_tests() {
   IFS= read -r answer
   case "$answer" in y | Y | yes) ;; *) return 0 ;; esac
   title "Tests of the Rust program"
-  if cargo test --manifest-path "$ROOT/cli/Cargo.toml" >"$TMP/rust.txt" 2>&1; then
+  if (cd -- "$ROOT/cli" && cargo test --locked) >"$TMP/rust.txt" 2>&1; then
     note "Passed: yes"
   else
     note "Passed: NO"
@@ -547,6 +548,8 @@ main() {
     1:-h | 1:--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
+  # swift obeys settings in the folder it is called from, see fwd-install-app. cargo runs in cli/.
+  cd -- "$ROOT/macos" || die "cannot open $ROOT/macos"
   [ "$(uname -s)" = Darwin ] || die "this needs a Mac, it cannot check anything on $(uname -s)"
   ! app_runs || die "Forward Port is running, quit it from its menu and run this again"
   if [ "$(xcode-select -p 2>/dev/null)" = /Library/Developer/CommandLineTools ] && [ -d "$XCODE" ]; then
