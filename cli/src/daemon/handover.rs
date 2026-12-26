@@ -176,7 +176,11 @@ impl Daemon {
         for other in &newer {
             other.outbox.end(ClosingReason::Handover);
         }
-        next.outbox.wait_done(Instant::now() + LAST_WORDS);
+        // Else the others see only a connection that ends, and take it for a crash.
+        let deadline = Instant::now() + LAST_WORDS;
+        for newer in newer.iter().chain([&next]) {
+            newer.outbox.wait_done(deadline);
+        }
         Some(End::Handover)
     }
 
