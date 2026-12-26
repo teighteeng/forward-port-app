@@ -825,6 +825,12 @@ impl Drop for Masters {
 
 /// Returns when a child of this process has ended.
 pub fn wait_without_reaping(pid: u32) {
+    // There, `waitid` also returns for a child that was only stopped (tested on macOS 27.3). Who
+    // reaps it next would wait for ever.
+    #[cfg(target_os = "macos")]
+    if Exit::of(pid).is_ok_and(|exit| exit.is_none_or(|exit| exit.wait().is_ok())) {
+        return;
+    }
     loop {
         // SAFETY: an all-zero `siginfo_t` is valid, and the call only writes into it.
         let result = unsafe {
@@ -854,6 +860,23 @@ fn short_hash(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stopped_process_has_not_ended() {
+        let mut child = Command::new("sleep").arg("60").spawn().unwrap();
+        let pid = child.id();
+        let (sender, ended) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            wait_without_reaping(pid);
+            sender.send(()).unwrap();
+        });
+        // SAFETY: a signal to a child that is not reaped yet.
+        assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGSTOP) }, 0);
+        assert!(ended.recv_timeout(Duration::from_millis(500)).is_err());
+        child.kill().unwrap();
+        assert_eq!(ended.recv_timeout(Duration::from_secs(10)), Ok(()));
+        child.wait().unwrap();
+    }
 
     #[test]
     fn a_failure_does_not_show_what_only_we_wanted_to_know() {

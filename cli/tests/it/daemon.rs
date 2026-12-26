@@ -77,12 +77,8 @@ fn ten_clients_at_once_start_one_daemon() {
 fn the_daemon_leaves_the_session_of_its_starter() {
     let home = StateDir::new();
     let pid = start(&home);
-    let ps = Command::new("ps")
-        .args(["-o", "sid=", "-p", &pid.to_string()])
-        .output()
-        .unwrap();
-    let session = String::from_utf8_lossy(&ps.stdout);
-    assert_eq!(session.trim(), pid.to_string());
+    // SAFETY: takes a number and touches no memory. The `ps` of macOS cannot show it.
+    assert_eq!(unsafe { libc::getsid(pid as i32) }, pid as i32);
 }
 
 #[test]

@@ -21,8 +21,8 @@ pub struct Pty {
     child: Option<Child>,
     /// The side of the person.
     main: File,
-    /// The side of the program. Open, so that its settings can still be read after the end.
-    terminal: OwnedFd,
+    /// The side of the program. Open, so that the settings outlive the program.
+    _terminal: OwnedFd,
     screen: Arc<Mutex<Emulator>>,
     before: libc::termios,
     /// Tells the thread that reads to close its copy of `main`.
@@ -38,7 +38,8 @@ fn size(columns: u16, rows: u16) -> libc::winsize {
     }
 }
 
-fn settings(terminal: &OwnedFd) -> libc::termios {
+/// From either side of it. On macOS, the side of the program is dead after the program's end.
+fn settings(terminal: &impl AsRawFd) -> libc::termios {
     // SAFETY: plain system calls on an open file, into memory of the right size.
     unsafe {
         let mut settings = std::mem::zeroed();
@@ -114,7 +115,7 @@ impl Pty {
         Pty {
             child: Some(child),
             main,
-            terminal,
+            _terminal: terminal,
             screen,
             before,
             is_closed,
@@ -201,12 +202,12 @@ impl Pty {
     }
 
     pub fn is_raw(&self) -> bool {
-        settings(&self.terminal).c_lflag & libc::ICANON == 0
+        settings(&self.main).c_lflag & libc::ICANON == 0
     }
 
     /// The terminal is as the program found it.
     pub fn assert_restored(&self) {
-        let after = settings(&self.terminal);
+        let after = settings(&self.main);
         assert_eq!(after.c_lflag, self.before.c_lflag);
         assert_eq!(after.c_iflag, self.before.c_iflag);
         assert_eq!(after.c_oflag, self.before.c_oflag);
@@ -365,6 +366,8 @@ impl Emulator {
                 (self.x, self.y) = (0, 0);
             }
             ("h" | "l", "?25") => self.is_cursor_hidden = command == "l",
+            // Whether a letter with Meta has eight bits. The shell of macOS sends it.
+            ("h" | "l", "?1034") => {}
             ("h" | "l", "?2004") => self.is_paste_marked = command == "h",
             _ => panic!("unknown sequence {:?}", &text[..end + 3]),
         }

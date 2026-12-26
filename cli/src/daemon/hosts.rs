@@ -88,8 +88,10 @@ impl Link {
     /// Somebody waits for the login, or for a scan.
     pub fn is_waited_for(&self) -> bool {
         let scans = &self.scans;
-        !(self.connected && self.askers.is_empty())
-            || !(scans.askers.is_empty() && scans.next.is_empty())
+        !(self.connected
+            && self.askers.is_empty()
+            && scans.askers.is_empty()
+            && scans.next.is_empty())
     }
 
     /// Who waits for something from it, also for no more than a scan.

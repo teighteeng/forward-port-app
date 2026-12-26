@@ -27,9 +27,8 @@ extension NotificationCenter {
         public static var OK: ModalResponse { ModalResponse() }
     }
     public class var shared: NSApplication { fatalError() }
-    public weak var delegate: (any NSApplicationDelegate)?
-    public var mainMenu: NSMenu?
-    public func run() {}
+    @discardableResult
+    public func sendAction(_ action: Selector, to target: Any?, from sender: Any?) -> Bool { true }
     public func activate() {}
     @available(*, deprecated) public func activate(ignoringOtherApps flag: Bool) {}
     public func terminate(_ sender: Any?) {}
@@ -175,25 +174,6 @@ extension NSPopoverDelegate {
     @MainActor public func popoverWillShow(_ notification: Notification) {}
     @MainActor public func popoverWillClose(_ notification: Notification) {}
     @MainActor public func popoverDidClose(_ notification: Notification) {}
-}
-
-open class NSMenu: NSObject {
-    public init(title: String) {}
-    public override init() {}
-    public func addItem(_ newItem: NSMenuItem) {}
-}
-
-open class NSMenuItem: NSObject {
-    public init(title string: String, action selector: Selector?, keyEquivalent charCode: String) {}
-    public weak var target: AnyObject?
-    public var submenu: NSMenu?
-}
-
-@MainActor open class NSText: NSView {
-    public func cut(_ sender: Any?) {}
-    public func copy(_ sender: Any?) {}
-    public func paste(_ sender: Any?) {}
-    public func selectAll(_ sender: Any?) {}
 }
 
 open class NSImage: NSObject {

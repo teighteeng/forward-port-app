@@ -291,7 +291,7 @@ fn glob(pattern: &[u8]) -> Vec<PathBuf> {
         let mut found: libc::glob_t = std::mem::zeroed();
         let mut paths = Vec::new();
         if libc::glob(pattern.as_ptr(), 0, None, &mut found) == 0 {
-            for place in 0..found.gl_pathc as usize {
+            for place in 0..found.gl_pathc {
                 let path = CStr::from_ptr(*found.gl_pathv.add(place)).to_bytes();
                 paths.push(PathBuf::from(OsStr::from_bytes(path)));
             }

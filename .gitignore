@@ -2,6 +2,9 @@
 target/
 macos/.build/
 macos/.swiftpm/
+xcuserdata/
+# The owner's signing team: the repo is public.
+macos/Local.xcconfig
 docs/design-src/canvas/
 .DS_Store
 # Secrets: never in git, never on Drive.

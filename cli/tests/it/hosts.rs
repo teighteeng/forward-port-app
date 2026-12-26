@@ -585,8 +585,9 @@ fn a_hosts_file_of_a_newer_build_is_left_alone() {
 fn slow_checks_block_nobody() {
     use std::os::fd::AsRawFd;
     let full = TcpListener::bind("127.0.0.1:0").unwrap();
-    // SAFETY: a plain system call on an open socket. Room for one connection that nobody takes.
-    assert_eq!(unsafe { libc::listen(full.as_raw_fd(), 0) }, 0);
+    // SAFETY: a plain system call on an open socket. Room for very few connections, which nobody
+    // takes. For macOS, 0 would mean as many as it allows.
+    assert_eq!(unsafe { libc::listen(full.as_raw_fd(), 1) }, 0);
     let address = full.local_addr().unwrap();
     let wait = Duration::from_millis(300);
     let mut waiting = Vec::new();
