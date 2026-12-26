@@ -43,6 +43,8 @@ pub struct Link {
     pub askers: Vec<Asker>,
     /// Only while it logs in, and only when it may ask.
     pub login: Option<Login>,
+    /// Somebody had to type or touch something for its login, so it should not end without need.
+    pub needs_somebody: bool,
     /// Has closed the connection before this one by stopping a tunnel, and may be asked something
     /// for the others. Hears that the tunnel is stopped when the login is over.
     pub stopper: Option<Asker>,
@@ -64,6 +66,7 @@ impl Link {
             connected: false,
             askers: vec![],
             login: None,
+            needs_somebody: false,
             stopper: None,
             scans: Scans::default(),
             probe: None,
@@ -846,6 +849,7 @@ impl Daemon {
         };
         link.connected = true;
         if let Some(login) = link.login.take() {
+            link.needs_somebody = login.needs_somebody;
             login.done();
         }
         let mut askers = std::mem::take(&mut link.askers);

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use app::proto::action::{Action, CheckCause, OpenTo};
 use app::proto::state::*;
-use app::proto::{ClientKind, State};
+use app::proto::{Answer, ClientKind, ClientMessage, Secret, State};
 
 use crate::client::{Raw, is_done, signal, wait_until};
 use crate::crash::{assert_as_shown, is_connected};
@@ -103,6 +103,65 @@ fn after_a_sleep_a_dead_connection_is_closed_after_the_second_test() {
     assert_eq!(state.tunnels[0].id, tunnel.id);
     assert_eq!(who(&state.tunnels[0]), WhoCanConnect::Anyone);
     assert_as_shown(&world);
+}
+
+/// It would not come back without its user. The next daemon knows that too, and one that finds
+/// nothing about it in the journal takes it for granted.
+#[test]
+fn a_connection_with_a_typed_login_is_left_to_ssh() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum After {
+        Login,
+        Crash,
+        CrashOfAnOlderBuild,
+    }
+    let try_out = |after: After| {
+        let world = exposes::world_that_asks();
+        world.ok(&["status"]);
+        let mut client = Raw::join_as(&world.home, ClientKind::Tui);
+        client.stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        let host_id = HOST.into();
+        client.start("a", Action::Connect { host_id });
+        let prompt_id = exposes::prompt(&mut client).id;
+        let text = Secret::new("secret".into());
+        let answer = Answer::Text { text };
+        client.send(&ClientMessage::Answer { prompt_id, answer });
+        assert!(is_done(&client.wait_for("a")));
+        let tunnel = open(&mut client, program("hello"), OpenTo::ServerOnly);
+        let (master, server) = (world.master(), process_with_port(tunnel.server_port));
+        if after != After::Login {
+            world.home.kill_daemon_and_parent();
+            let mut journal = crate::crash::journal(&world);
+            let connection = journal["connections"][0].as_object_mut().unwrap();
+            assert_eq!(connection["needs_somebody"], true);
+            if after == After::CrashOfAnOlderBuild {
+                connection.remove("needs_somebody");
+                let file = world.home.paths().session_file();
+                fs::write(file, journal.to_string()).unwrap();
+            }
+            client = exposes::client(&world);
+            client.wait_for_state(is_connected);
+        }
+
+        signal(server, "-STOP");
+        check(&mut client, CheckCause::WokeUp);
+        let started = Instant::now();
+        while !log(&world).contains("left to ssh") {
+            assert!(started.elapsed() < PATIENCE, "{after:?}: {}", log(&world));
+            thread::sleep(Duration::from_millis(50));
+        }
+        signal(server, "-CONT");
+        let state = world.state();
+        assert!(is_connected(&state), "{after:?}: {state:?}");
+        assert_eq!(world.master(), master);
+        assert_eq!(ask(tunnel.server_port).as_deref(), Some("hello"));
+        assert_as_shown(&world);
+    };
+    thread::scope(|scope| {
+        for after in [After::Login, After::Crash, After::CrashOfAnOlderBuild] {
+            scope.spawn(move || try_out(after));
+        }
+    });
 }
 
 #[test]

@@ -36,6 +36,8 @@ pub struct Login {
     answered: Vec<(u32, String)>,
     /// When each ssh asked for the first time.
     asked: BTreeMap<u32, Instant>,
+    /// The next login will most likely ask again. Not after a question about a new host key.
+    pub needs_somebody: bool,
 }
 
 struct Touch {
@@ -69,6 +71,7 @@ impl Login {
             touch: None,
             answered: vec![],
             asked: BTreeMap::new(),
+            needs_somebody: false,
         }
     }
 
@@ -152,6 +155,7 @@ impl Daemon {
         let start = *login.asked.entry(process).or_insert_with(Instant::now);
         let until = start + LOGIN_LIMIT;
         if asked.kind == "none" {
+            login.needs_somebody = true;
             login.touch = Some(Touch {
                 number,
                 until,
@@ -294,6 +298,7 @@ impl Daemon {
             }
         };
         if let Some(open) = login.questions.pop_front() {
+            login.needs_somebody |= !asks_for_key;
             login.answered.push((open.process, open.text));
             open.helper.answer(answer);
         }

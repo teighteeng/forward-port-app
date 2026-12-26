@@ -52,6 +52,10 @@ pub struct Connection {
     /// The `-R` text of a probe that may be open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe: Option<String>,
+    /// Whether somebody had to type or touch something for its login. Missing when that is not
+    /// known, and then it counts as yes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_somebody: Option<bool>,
     /// Tells it from earlier ones of the same host. Only for this daemon.
     #[serde(skip)]
     pub number: u64,
@@ -224,6 +228,8 @@ impl Journal {
                 host_id: host_id.clone(),
                 pid,
                 probe: None,
+                // The daemon knows it a moment later.
+                needs_somebody: None,
                 number,
             });
         });
@@ -278,9 +284,15 @@ impl Daemon {
     /// [`Journal::opens`].
     pub fn write_journal(&self) {
         let _ = self.journal.change(|session| {
-            session.connections.retain(|it| {
+            session.connections.retain_mut(|it| {
                 let link = self.links.get(&it.host_id);
-                link.is_some_and(|link| link.number == it.number)
+                let Some(link) = link.filter(|link| link.number == it.number) else {
+                    return false;
+                };
+                if link.is_connected() {
+                    it.needs_somebody = Some(link.needs_somebody);
+                }
+                true
             });
             session.tunnels.retain_mut(|entry| {
                 let Some(run) = self.runs.get(&entry.id) else {
@@ -369,6 +381,7 @@ mod tests {
                 host_id: "rig".into(),
                 pid: 12,
                 probe: Some("localhost:0:127.0.0.1:1".into()),
+                needs_somebody: Some(false),
                 number: 0,
             }],
             tunnels: vec![

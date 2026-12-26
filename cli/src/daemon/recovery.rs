@@ -211,14 +211,18 @@ impl Daemon {
             .collect();
         waiting.dedup();
         let mut connections = Vec::new();
-        let mut numbers = Vec::new();
+        let mut links = Vec::new();
         for (host_id, master) in &masters {
+            let mut before = session.connections.iter();
+            let before = before.find(|it| it.host_id == *host_id);
+            let needs_somebody = before.and_then(|it| it.needs_somebody).unwrap_or(true);
             self.last_number += 1;
-            numbers.push(self.last_number);
+            links.push((self.last_number, needs_somebody));
             connections.push(journal::Connection {
                 host_id: host_id.clone(),
                 pid: master.pid().unwrap_or(0),
                 probe: None,
+                needs_somebody: Some(needs_somebody),
                 number: self.last_number,
             });
         }
@@ -230,10 +234,12 @@ impl Daemon {
         if !masters.is_empty() {
             log(&format!("going on with {} connections", masters.len()));
         }
-        for ((host_id, master), number) in masters.into_iter().zip(numbers) {
+        for ((host_id, master), (number, needs_somebody)) in masters.into_iter().zip(links) {
             let open = open.remove(&host_id).unwrap_or_default();
             if !self.adopt(&host_id, master, number, open) {
                 waiting.push(host_id);
+            } else if let Some(link) = self.links.get_mut(&host_id) {
+                link.needs_somebody = needs_somebody;
             }
         }
         for host_id in waiting {

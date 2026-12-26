@@ -3,6 +3,10 @@
 //!
 //! One failed test proves nothing, because the network itself can still be on its way back. Only
 //! after a second one is the connection closed, and then it comes back like after any other drop.
+//!
+//! With one exception: where somebody had to type something for the login, it would not come back
+//! without them. If the network only needs longer, the connection is still good then, so it is left
+//! alone, and ssh itself ends it when the server says nothing for about a minute.
 
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -137,6 +141,11 @@ impl Daemon {
         if !test.is_second {
             log("a connection does not answer: testing it once more");
             test.again = Some(test.started + SECOND_TEST);
+            return;
+        }
+        if link.needs_somebody {
+            log("a connection does not answer: left to ssh, because a new one needs a login");
+            link.test = None;
             return;
         }
         log("a connection does not answer: closing it");
