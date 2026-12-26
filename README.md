@@ -1,7 +1,7 @@
 # Forward Port App
 
 `fwd` forwards and exposes ports over SSH: a terminal screen, commands and a macOS menu
-bar app on one shared background process. For the owner only, local git only.
+bar app on one shared background process. Built for one person's own use; not yet run on a Mac.
 
 `cli/` is the Rust program: the terminal screen, the commands, and also the background process
 that the Mac app uses. `macos/` is the menu bar app, `fixtures/` holds sample messages that the
