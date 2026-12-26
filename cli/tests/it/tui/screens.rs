@@ -6,7 +6,7 @@ use std::fmt::Write;
 use super::{Screen, message};
 use app::client::Update;
 use app::proto::action::OpenTo;
-use app::proto::state::{Direction, Scan, TunnelStatus, WhoCanConnect};
+use app::proto::state::{Connection, Direction, Scan, TunnelStatus, WhoCanConnect};
 use app::proto::{DaemonMessage, State};
 use app::tui::app::App;
 use app::tui::view;
@@ -376,6 +376,36 @@ fn all() -> String {
         screen.keys(keys);
         screen.size = *size;
         add(name, &mut screen);
+    }
+    // What waits for the user or for a scan, and what a key opens to anyone again.
+    let public = |status, needs_look, connection| {
+        let mut state = super::fixture("state-main");
+        let tunnel = &mut state.tunnels[0];
+        tunnel.direction = Direction::Expose {
+            asked_for: OpenTo::Anyone,
+            who_can_connect: WhoCanConnect::Nobody,
+        };
+        (tunnel.status, tunnel.needs_look) = (status, needs_look);
+        state.hosts[0].connection = connection;
+        state
+    };
+    let connected = Connection::Connected { response_ms: 12 };
+    let waits = public(TunnelStatus::Reconnecting, true, connected);
+    let dropped = public(TunnelStatus::Stopped, true, Connection::Dropped);
+    let needs_login = public(TunnelStatus::Stopped, true, Connection::NeedsLogin);
+    for size in [(80, 24), (60, 24), (40, 24), (40, 12)] {
+        for (name, state, keys) in [
+            ("Waits for a scan", &waits, "enter backtab"),
+            ("Waits for a scan, all tunnels", &waits, "t"),
+            ("Reconnect opens to anyone", &dropped, "enter"),
+            ("Log in opens to anyone", &needs_login, "enter"),
+        ] {
+            let mut screen = Screen::new(state.clone());
+            screen.app.hosts.selected = Some("h1".into());
+            screen.keys(keys);
+            screen.size = size;
+            add(&format!("{name}, {size:?}"), &mut screen);
+        }
     }
     // Everything that takes rows, at once.
     for size in [(80, 13), (60, 13), (40, 13), (80, 18)] {

@@ -739,6 +739,7 @@ fn change(state: &mut State, original: &State, d: &mut Dice) {
                 TunnelStatus::Stopped,
                 TunnelStatus::NotRunning,
                 TunnelStatus::Checking,
+                TunnelStatus::Reconnecting,
                 TunnelStatus::Refused {
                     reason: taken,
                     ssh_text: ForeignText::default(),
@@ -746,8 +747,9 @@ fn change(state: &mut State, original: &State, d: &mut Dice) {
                 TunnelStatus::Closed {
                     reason: ClosedReason::ProgramChanged,
                 },
-            ][d.roll(6) as usize]
+            ][d.roll(7) as usize]
                 .clone();
+            state.tunnels[at].needs_look = d.roll(2) == 0;
         }
         7 if tunnels > 0 => state.tunnels[at].program = Some(name),
         8 => state.hosts.reverse(),
@@ -757,7 +759,13 @@ fn change(state: &mut State, original: &State, d: &mut Dice) {
             let at = d.roll(state.hosts.len() as u64) as usize;
             match d.roll(4) {
                 0 => state.hosts[at].hidden ^= true,
-                1 => state.hosts[at].connection = Connection::Dropped,
+                1 => {
+                    state.hosts[at].connection = match d.roll(3) {
+                        0 => Connection::Dropped,
+                        1 => Connection::NeedsLogin,
+                        _ => Connection::NotConnected,
+                    }
+                }
                 _ => state.hosts.clone_from(&original.hosts),
             }
         }
