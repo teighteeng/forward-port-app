@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use app::proto::action::{Action, OpenTo};
 use app::proto::reply::{Error, Field, ValueProblem};
@@ -239,12 +239,7 @@ fn a_public_port_for_a_program_without_a_name_stays_closed_at_login() {
     boot(&world, "one");
     let here = Tool::new(world.home.dir.join("tool"));
     here.says("real \"$@\" | sed 's/users:.*//'");
-    let path = format!("{}:/usr/bin:/bin", here.folder.join("bin").display());
-    let begin = || {
-        let started = world.home.fwd(&["status"]).env("PATH", &path).output();
-        assert!(started.unwrap().status.success());
-        client(&world)
-    };
+    let begin = || begin_with(&world, &here);
     let mut before = begin();
     let public = open(&mut before, program("hello"), OpenTo::Anyone);
     save_for_login(&mut before, &public.id);
@@ -458,6 +453,21 @@ fn two_saved_ones_can_have_the_same_port_but_not_at_once() {
         (taken(&second), Some(port.id.clone()))
     );
 
+    // The list says it too, and also with a port that was picked for it.
+    let is_refused = |client: &Raw, id| matches!(status(client, id), TunnelStatus::Refused { .. });
+    assert!(is_refused(&before, &port.id));
+    let third = world.forward(program("c"));
+    let pick = |port_number| Action::ChangePort {
+        tunnel_id: port.id.clone(),
+        port: port_number,
+    };
+    assert!(!is_done(&act(&mut before, pick(third.local_port))));
+    assert!(is_refused(&before, &port.id));
+    let shown = get(before.state.as_ref().unwrap(), &port.id).local_port;
+    assert_eq!(shown, third.local_port);
+    assert_eq!(saved_file(&world)["tunnels"][0]["local_port"], shown);
+    assert!(!is_done(&act(&mut before, pick(port.local_port))));
+
     // At login the first one of the list gets it.
     restart(&world, "two");
     let mut client = client(&world);
@@ -615,8 +625,17 @@ fn a_damaged_list_is_kept_and_the_state_says_so() {
         "{ half"
     );
     assert_eq!(copies.next(), None);
-    let problem = client.state.as_ref().unwrap().saved_file_problem;
-    assert_eq!(problem, Some(FileProblem::Damaged));
+    // Each problem ends with its own file.
+    let state = client.state.as_ref().unwrap();
+    assert_eq!(state.saved_file_problem, None);
+    assert_eq!(state.settings_file_problem, Some(FileProblem::Damaged));
+    let settings = Action::ChangeSettings {
+        scan_every_seconds: Some(30),
+        auto_reconnect: None,
+    };
+    done(&mut client, settings);
+    let state = client.state.as_ref().unwrap();
+    assert_eq!(state.settings_file_problem, None);
     world.home.kill_daemon_and_parent();
     let state = world.state();
     assert_eq!(state.saved_file_problem, None);
@@ -862,4 +881,178 @@ fn a_server_port_of_somebody_else_is_waited_for_at_login() {
     client.wait_for_state(|state| is(state, &exposed.id, &TunnelStatus::Open));
     let twice = expose(program("b"), exposed.server_port, OpenTo::ServerOnly);
     assert!(!is_done(&act(&mut client, twice)));
+}
+
+/// A daemon whose own `ss` does what the tool says.
+fn begin_with(world: &World, tool: &Tool) -> Raw {
+    let path = format!("{}:/usr/bin:/bin", tool.folder.join("bin").display());
+    let started = world.home.fwd(&["status"]).env("PATH", path).output();
+    assert!(started.unwrap().status.success());
+    client(world)
+}
+
+/// Saving it is no yes to the program that has the port now.
+#[test]
+fn a_tunnel_saved_after_another_program_came_does_not_open_for_that_one() {
+    for has_name in [true, false] {
+        let world = world(PUBLIC);
+        boot(&world, "one");
+        let here = Tool::new(world.home.dir.join("tool"));
+        if !has_name {
+            here.says("real \"$@\" | sed 's/users:.*//'");
+        }
+        let mut before = begin_with(&world, &here);
+        let port = server_port();
+        let first = Program::start(&world, "first", port);
+        let tunnel = open(&mut before, port, OpenTo::Anyone);
+        drop(first);
+        here.says("real \"$@\"");
+        let _second = Program::start(&world, "second", port);
+        look(&mut before, &tunnel.id);
+        let state = before.wait_for_state(|state| is(state, &tunnel.id, &CHANGED));
+        assert_eq!(get(&state, &tunnel.id).program, named("second"));
+        save_for_login(&mut before, &tunnel.id);
+        let agreed = match has_name {
+            true => json!({"program": "first"}),
+            false => json!({}),
+        };
+        let behind = || saved_file(&world)["tunnels"][0]["expose"]["behind"].clone();
+        assert_eq!(behind(), agreed);
+        // Keep Closed.
+        stop(&mut before, &tunnel.id);
+        assert_eq!(behind(), agreed);
+
+        restart(&world, "two");
+        let mut client = begin_with(&world, &here);
+        client.wait_for_state(|state| is(state, &tunnel.id, &CHANGED));
+        assert!(open_ports(&world).is_empty(), "{has_name}");
+    }
+}
+
+#[test]
+fn a_public_port_that_never_had_a_program_stays_closed_at_login() {
+    let world = world(PUBLIC);
+    boot(&world, "one");
+    let port = server_port();
+    let mut before = client(&world);
+    let tunnel = open(&mut before, port, OpenTo::Anyone);
+    save_for_login(&mut before, &tunnel.id);
+    let nobody = json!({"open_to": "anyone"});
+    let agreed = || saved_file(&world)["tunnels"][0]["expose"].clone();
+    assert_eq!(agreed(), nobody);
+    restart(&world, "two");
+    let whoever = Program::start(&world, "whoever", port);
+    let mut client = client(&world);
+    let state = client.state.as_ref().unwrap();
+    assert!(is(state, &tunnel.id, &CHANGED));
+    assert_eq!(host(state, HOST).connection, Connection::NotConnected);
+    assert!(world.home.masters().is_empty());
+    drop(whoever);
+
+    // A setting of one that does not run says nothing about its program.
+    stop(&mut client, &tunnel.id);
+    for reconnects in [false, true] {
+        let setting = change(&tunnel.id, None, Some(reconnects), None);
+        done(&mut client, setting);
+        assert_eq!(agreed(), nobody);
+    }
+    // So the first one still counts for the user who starts it, and from then on at login.
+    done(&mut client, start(&tunnel.id));
+    let first = Program::start(&world, "first", port);
+    look(&mut client, &tunnel.id);
+    assert_eq!(status(&client, &tunnel.id), TunnelStatus::Open);
+    wait_until("its name is saved", || {
+        agreed()["behind"] == json!({"program": "first"})
+    });
+    drop(first);
+    restart(&world, "three");
+    let mut client = crate::exposes::client(&world);
+    client.wait_for_state(|state| is(state, &tunnel.id, &TunnelStatus::Open));
+}
+
+/// The scan time of the lists is not the one for what is behind a public port.
+#[test]
+fn a_long_scan_time_does_not_leave_a_public_port_to_another_program() {
+    let world = world(PUBLIC);
+    let port = server_port();
+    let first = Program::start(&world, "first", port);
+    let mut client = client(&world);
+    let settings = Action::ChangeSettings {
+        scan_every_seconds: Some(3600),
+        auto_reconnect: None,
+    };
+    done(&mut client, settings);
+    let tunnel = open(&mut client, port, OpenTo::Anyone);
+    client.wait_for_state(|state| get(state, &tunnel.id).program == named("first"));
+    // The scans that belong to the opening are over.
+    thread::sleep(Duration::from_secs(5));
+    drop(first);
+    let _second = Program::start(&world, "second", port);
+    let came = Instant::now();
+    client.wait_for_state(|state| is(state, &tunnel.id, &CHANGED));
+    assert!(came.elapsed() < Duration::from_secs(15));
+    assert!(open_ports(&world).is_empty());
+}
+
+/// The daemon ends before the tunnel is open on its new port.
+#[test]
+fn a_crash_does_not_bring_the_old_port_back() {
+    for (is_saved, ends_at_once) in [(true, true), (true, false), (false, false)] {
+        let mut world = World::new();
+        let tunnel = world.forward(program("a"));
+        let mut before = client(&world);
+        let settings = change(&tunnel.id, Some(is_saved), Some(false), None);
+        done(&mut before, settings);
+        world.rig.stop_server();
+        before.wait_for_state(|state| is(state, &tunnel.id, &TunnelStatus::Stopped));
+        // It takes the connection and never says a word.
+        let silent = std::net::TcpListener::bind(("127.0.0.1", world.rig.port)).unwrap();
+        let hook = file(&world, "test-end-after-saving");
+        if ends_at_once {
+            fs::write(&hook, "").unwrap();
+        }
+        let port = free_port();
+        let pick = Action::ChangePort {
+            tunnel_id: tunnel.id.clone(),
+            port,
+        };
+        before.start("pick", pick);
+        if ends_at_once {
+            wait_until("it is saved", || {
+                saved_file(&world)["tunnels"][0]["local_port"] == port
+            });
+            fs::remove_file(&hook).unwrap();
+        } else {
+            wait_until("it is in the journal", || {
+                journal(&world)["tunnels"][0]["local_port"] == port
+            });
+            world.home.kill_daemon_and_parent();
+        }
+        drop(silent);
+        world.rig.start_server_again("");
+        let mut client = client(&world);
+        let state = client.state.as_ref().unwrap();
+        assert_eq!(get(state, &tunnel.id).local_port, port);
+        done(&mut client, start(&tunnel.id));
+        assert_eq!(ask(port).as_deref(), Some("a"));
+        assert_eq!(ask(tunnel.local_port), None);
+        assert_as_shown(&world);
+    }
+}
+
+#[test]
+fn a_scan_opens_no_tunnel_that_waits_for_the_user() {
+    let world = World::new();
+    let (on, off) = (world.forward(program("on")), world.forward(program("off")));
+    let mut client = client(&world);
+    done(&mut client, change(&off.id, None, Some(false), None));
+    signal(world.master(), "-KILL");
+    client.wait_for_state(|state| {
+        is(state, &off.id, &TunnelStatus::Stopped) && is(state, &on.id, &TunnelStatus::Open)
+    });
+    let text = world.ok(&["scan", HOST]);
+    assert!(text.contains("PORT"), "{text}");
+    thread::sleep(Duration::from_secs(2));
+    assert!(is(&world.state(), &off.id, &TunnelStatus::Stopped));
+    assert_eq!(ask(off.local_port), None);
 }

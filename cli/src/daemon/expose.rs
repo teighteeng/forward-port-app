@@ -483,6 +483,22 @@ impl Daemon {
     pub fn exposes_something(&self) -> bool {
         self.runs.values().any(|run| run.watch.is_some())
     }
+
+    /// Whether another program could get a port that is open to anyone, or that opens to anyone
+    /// again with its connection.
+    pub fn exposes_to_anyone(&self) -> bool {
+        self.state.tunnels.iter().any(|tunnel| {
+            let is_asked = matches!(
+                tunnel.direction,
+                Direction::Expose {
+                    asked_for: OpenTo::Anyone,
+                    ..
+                }
+            );
+            is_asked && self.runs.contains_key(&tunnel.id)
+                || who(tunnel).is_some_and(WhoCanConnect::maybe_anyone)
+        })
+    }
 }
 
 fn watch_of<'a>(runs: &'a mut super::hosts::Runs, id: &TunnelId) -> Option<&'a mut Watch> {

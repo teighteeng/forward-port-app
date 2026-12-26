@@ -37,7 +37,7 @@ struct Version {
 pub struct Store<T> {
     file: PathBuf,
     is_fine: fn(&T) -> bool,
-    /// Why it could not be read at the start.
+    /// Why it could not be read at the start. Until it is replaced.
     pub problem: Option<FileProblem>,
     /// What is in the file for certain.
     written: Option<T>,
@@ -104,7 +104,7 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned> Store<T> {
         text.push(b'\n');
         (self.written, self.is_unsure) = (None, true);
         replace_file(&self.file, &text)?;
-        (self.written, self.is_unsure) = (Some(value.clone()), false);
+        (self.written, self.is_unsure, self.problem) = (Some(value.clone()), false, None);
         self.end_for_a_test();
         Ok(())
     }
@@ -231,6 +231,7 @@ mod tests {
             assert_eq!(folder.files(), ["settings.json"]);
             // Also when the new value is the default.
             store.write(&DEFAULT).unwrap();
+            assert_eq!(store.problem, None);
             store.write(&DEFAULT).unwrap();
             let files = folder.files();
             assert_eq!(files.len(), 2, "{files:?}");

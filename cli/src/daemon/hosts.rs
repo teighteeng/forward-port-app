@@ -32,6 +32,9 @@ const CLOSE_LIMIT: Duration = Duration::from_secs(2);
 /// For a "stop all" to be sure that nothing of an earlier daemon is left.
 const LEFTOVERS_LIMIT: Duration = Duration::from_secs(10);
 
+/// The longest time between two looks at what is behind a port that is open to anyone.
+const PUBLIC_CHECK: Duration = Duration::from_secs(10);
+
 const CANCELLED: Error = Error::LoginCancelled { timed_out: None };
 
 /// A connection, or the attempt to make one.
@@ -247,11 +250,15 @@ impl Daemon {
         } else {
             self.state.tunnels.retain(|tunnel| tunnel.id != *id);
         }
-        // Its last tunnel waited for the user, and now nothing does.
+        self.may_rest(&tunnel.host_id);
+    }
+
+    /// When its last tunnel has waited for the user and does not any more, a host is not `dropped`.
+    fn may_rest(&mut self, id: &HostId) {
         let is_dropped = |host: &Host| host.connection == Connection::Dropped;
         let mut hosts = self.state.hosts.iter();
-        if hosts.any(|host| host.id == tunnel.host_id && is_dropped(host)) {
-            self.host(&tunnel.host_id).connection = self.at_rest(&tunnel.host_id);
+        if hosts.any(|host| host.id == *id && is_dropped(host)) {
+            self.host(id).connection = self.at_rest(id);
         }
     }
 
@@ -532,11 +539,7 @@ impl Daemon {
             return self.open_when_connected(&host_id, asker);
         }
         if let Some(reason) = self.port_of_another(&tunnel) {
-            let error = Error::Refused {
-                reason,
-                tunnel_id: Some(id),
-            };
-            return self.reply(asker, refuse(error));
+            return self.refuse_port_of_another(id, reason, asker);
         }
         // Else a "start" would open the port for a program that nobody has agreed to.
         let behind = self.agreed(&tunnel);
@@ -564,10 +567,7 @@ impl Daemon {
             Direction::Forward => tunnel.local_port = port,
             Direction::Expose { .. } => tunnel.server_port = port,
         }
-        if let Some(reason) = self.port_of_another(&tunnel) {
-            let tunnel_id = Some(id);
-            return self.reply(asker, refuse(Error::Refused { reason, tunnel_id }));
-        }
+        let taken = self.port_of_another(&tunnel);
         let behind = self.agreed(&tunnel);
         if let Err(error) = self.save_ports(&tunnel) {
             return self.reply(asker, refuse(error));
@@ -576,7 +576,28 @@ impl Daemon {
         if let Some(before) = self.tunnel(&id) {
             *before = tunnel;
         }
-        self.run_tunnel(id, false, behind, asker);
+        match taken {
+            Some(reason) => self.refuse_port_of_another(id, reason, asker),
+            None => self.run_tunnel(id, false, behind, asker),
+        }
+    }
+
+    /// For a tunnel that does not run. It stays in the list and says why.
+    fn refuse_port_of_another(&mut self, id: TunnelId, reason: Refusal, asker: Asker) {
+        let ssh_text = ForeignText::default();
+        let status = TunnelStatus::Refused {
+            reason: reason.clone(),
+            ssh_text: ssh_text.clone(),
+        };
+        self.shut_tunnel(&id, status);
+        if let Some(host_id) = self.tunnel(&id).map(|tunnel| tunnel.host_id.clone()) {
+            self.may_rest(&host_id);
+        }
+        let tunnel_id = Some(id);
+        self.reply(
+            asker,
+            failed(Error::Refused { reason, tunnel_id }, ssh_text),
+        );
     }
 
     /// Whether another tunnel runs on the port that this one would open.
@@ -852,6 +873,11 @@ impl Daemon {
         due.iter().for_each(|id| self.scan_host(id, None));
         let screens = self.clients.values().any(|c| c.kind != ClientKind::Command);
         let is_wanted = screens || self.exposes_something();
+        // The setting is about lists. This is what closes a port when its program changes.
+        let every = match self.exposes_to_anyone() {
+            true => every.min(PUBLIC_CHECK),
+            false => every,
+        };
         if is_wanted && self.local_scans.is_due(every) && self.state.local_scan != Scan::NoTool {
             self.scan_this_machine(None);
         }

@@ -408,6 +408,7 @@ impl Daemon {
     fn publish(&mut self) {
         self.write_journal();
         self.update_saved();
+        self.update_file_problems();
         self.drop_gone_hosts();
         (self.state.tunnels.iter_mut()).for_each(|tunnel| tunnel.update_needs_look());
         if self.state != self.sent {

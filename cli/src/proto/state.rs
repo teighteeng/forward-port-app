@@ -27,11 +27,11 @@ pub struct State {
     pub hosts_file_problem: Option<FileProblem>,
     /// Only ever `damaged`: `saved.json` could not be read when the daemon started, so the tunnels
     /// that were saved in it are not listed. Before anything is saved again, a copy of it is made
-    /// next to it (`saved.damaged-<time>.json`). Stays for as long as this daemon runs. A file from
-    /// a newer build is the warning `saved_tunnels_need_newer_build` instead.
+    /// next to it (`saved.damaged-<time>.json`), and then this goes away. A file from a newer
+    /// build is the warning `saved_tunnels_need_newer_build` instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_file_problem: Option<FileProblem>,
-    /// Why `settings` started with the defaults: `settings.json` could not be used. A damaged one
+    /// Why `settings` are the defaults: `settings.json` could not be used. A damaged one
     /// is treated like a damaged `saved.json`. One from a newer build is left alone, and until it
     /// can be used, changing a setting fails with `cannot_save`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

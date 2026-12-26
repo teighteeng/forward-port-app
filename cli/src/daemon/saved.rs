@@ -16,7 +16,8 @@
 //! - The file has the program that the user agreed to. When another one has the port at login, or
 //!   takes it first, the port closes and the user is asked.
 //! - Without a name, nobody can tell whether it is the same program. So a tunnel open to anyone
-//!   then stays closed until the user chooses.
+//!   then stays closed until the user chooses, and so does one that never had a program: "the first
+//!   one counts" is only for a user who has just asked for it.
 //! - While a scan cannot tell which program has the port, it does not open either.
 //! - It happens once for each start of the system. The file says for which one it was done, and that
 //!   is written before anything opens. Else a daemon that ended because nobody needed it would open
@@ -38,7 +39,7 @@ use crate::proto::action::OpenTo;
 use crate::proto::reply::{Error, Field, ValueProblem};
 use crate::proto::state::{
     Answering, ClosedReason, Connection, Direction, FileProblem, Settings, Tunnel, TunnelStatus,
-    WhoCanConnect,
+    Warning, WhoCanConnect,
 };
 use crate::proto::{ForeignText, HostId, Outcome, TunnelId};
 
@@ -64,16 +65,16 @@ struct List {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Entry {
+pub struct Entry {
     id: TunnelId,
     host_id: HostId,
-    local_port: u16,
-    server_port: u16,
+    pub local_port: u16,
+    pub server_port: u16,
     /// Missing for a forward.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expose: Option<Agreement>,
-    auto_reconnect: bool,
-    start_at_login: bool,
+    pub auto_reconnect: bool,
+    pub start_at_login: bool,
 }
 
 /// What the user has agreed to.
@@ -81,7 +82,7 @@ struct Entry {
 struct Agreement {
     open_to: OpenTo,
     /// For which program. One without a name counts as another one at login. Missing when nothing
-    /// had the port so far: then the first one is meant.
+    /// had the port so far: then the first one is meant, but not at login.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     behind: Option<Behind>,
 }
@@ -132,12 +133,11 @@ impl Entry {
         self.expose.as_ref()?.behind.clone()
     }
 
-    /// Open to anyone for a program that nobody can tell from others.
+    /// Open to anyone for a program that nobody can tell from others, or for none so far.
     fn is_for_an_unknown_program(&self) -> bool {
         (self.expose.as_ref()).is_some_and(|agreement| {
             let has_no_name = |behind: &Behind| behind.program.is_none();
-            agreement.open_to == OpenTo::Anyone
-                && agreement.behind.as_ref().is_some_and(has_no_name)
+            agreement.open_to == OpenTo::Anyone && agreement.behind.as_ref().is_none_or(has_no_name)
         })
     }
 }
@@ -188,10 +188,9 @@ impl Saved {
         self.settings.problem
     }
 
-    /// The settings of this one that the file has, for a tunnel from the journal.
-    pub fn flags(&self, id: &TunnelId) -> Option<(bool, bool)> {
-        let entry = self.list.get(id)?;
-        Some((entry.auto_reconnect, entry.start_at_login))
+    /// What the file has about a tunnel from the journal.
+    pub fn get(&self, id: &TunnelId) -> Option<&Entry> {
+        self.list.get(id)
     }
 
     /// Whether the file says what it should. Not whether it is there: without a saved tunnel
@@ -250,14 +249,25 @@ impl Daemon {
 
     /// What the file has to say about a tunnel.
     fn entry_of(&self, tunnel: &Tunnel) -> Entry {
+        let is_other = tunnel.status
+            == TunnelStatus::Closed {
+                reason: ClosedReason::ProgramChanged,
+            };
+        let before = self.saved.list.get(&tunnel.id);
         let expose = match tunnel.direction {
             Direction::Forward => None,
             Direction::Expose { asked_for, .. } => Some(Agreement {
                 open_to: asked_for,
-                behind: match self.now_behind(tunnel) {
-                    Some(behind) => behind,
+                behind: match (self.now_behind(tunnel), before) {
+                    (Some(behind), _) => behind,
+                    // To change a setting is no new agreement.
+                    (None, Some(before)) => before.behind(),
+                    // The one that has the port now is the one that nobody has agreed to.
+                    (None, None) if is_other => Some(Behind {
+                        program: tunnel.program_before.clone(),
+                    }),
                     // When nobody knows it, that is not enough to open it to anyone at login.
-                    None => self.agreed(tunnel).or(if_anyone(asked_for)),
+                    (None, None) => self.agreed(tunnel).or(if_anyone(asked_for)),
                 },
             }),
         };
@@ -309,6 +319,17 @@ impl Daemon {
         let list = self.saved.list.clone();
         let written = self.saved.store.write(&list);
         self.saved.failed = written.is_err().then(Instant::now);
+    }
+
+    /// A file that could not be used is replaced by the first write, and a copy of a damaged one is
+    /// there by then.
+    pub fn update_file_problems(&mut self) {
+        let is_newer = |warning: &Warning| *warning == Warning::SavedTunnelsNeedNewerBuild;
+        if self.saved.problem().is_none() {
+            self.state.saved_file_problem = None;
+            self.state.warnings.retain(|warning| !is_newer(warning));
+        }
+        self.state.settings_file_problem = self.saved.settings_problem();
     }
 
     // Actions
@@ -553,7 +574,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<List>(&text).unwrap(), list);
         let unknown = list.tunnels.iter().map(Entry::is_for_an_unknown_program);
         let unknown: Vec<_> = unknown.collect();
-        assert_eq!(unknown, [false, false, true, false, false]);
+        assert_eq!(unknown, [false, true, true, false, false]);
         assert!(list.is_fine());
     }
 

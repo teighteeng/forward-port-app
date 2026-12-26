@@ -302,9 +302,17 @@ impl Daemon {
     fn restore(&mut self, entry: &Entry) -> (bool, Option<Opened>) {
         self.ensure_host(&entry.host_id);
         let is_open = entry.phase == Phase::Open;
-        let saved = self.saved.flags(&entry.id);
-        let (auto_reconnect, start_at_login) =
-            saved.unwrap_or((entry.auto_reconnect.unwrap_or(true), false));
+        let saved = self.saved.get(&entry.id);
+        let is_saved = saved.is_some();
+        let (auto_reconnect, start_at_login) = match saved {
+            Some(saved) => (saved.auto_reconnect, saved.start_at_login),
+            None => (entry.auto_reconnect.unwrap_or(true), false),
+        };
+        // That file is written first when the user picks another port.
+        let (local_port, server_port) = match saved.filter(|_| !is_open) {
+            Some(saved) => (saved.local_port, saved.server_port),
+            None => (entry.local_port, entry.server_port),
+        };
         let is_held = !is_open && !auto_reconnect && !entry.starting;
         let forwarded = Forwarded::new(entry.argument.clone());
         let mut opened = None;
@@ -330,13 +338,13 @@ impl Daemon {
             id: entry.id.clone(),
             host_id: entry.host_id.clone(),
             direction,
-            local_port: entry.local_port,
-            server_port: entry.server_port,
+            local_port,
+            server_port,
             status: status.clone(),
             answering: Answering::NotChecked,
             program,
             program_before: None,
-            saved: saved.is_some(),
+            saved: is_saved,
             auto_reconnect,
             start_at_login,
             needs_look: false,
@@ -350,9 +358,9 @@ impl Daemon {
                     })
                 });
                 let spec = Forward {
-                    local_port: entry.local_port,
+                    local_port,
                     address: entry.address,
-                    server_port: entry.server_port,
+                    server_port,
                 };
                 Some(Run::restored(Spec::Forward(spec), None, is_open))
             }

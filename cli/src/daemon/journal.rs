@@ -350,6 +350,12 @@ impl Daemon {
                 } else if is_open {
                     entry.phase = Phase::Open;
                 }
+                // Its port can have changed since. Also when it is sent: until its job starts, this
+                // entry is still the one from before.
+                if let (Phase::Waiting, Some(tunnel)) = (entry.phase, tunnel) {
+                    entry.local_port = tunnel.local_port;
+                    entry.server_port = tunnel.server_port;
+                }
                 // Before that, the watch does not know it yet.
                 if let (Phase::Open, Some(exposed), Some(watch)) =
                     (entry.phase, &mut entry.expose, &run.watch)
