@@ -21,6 +21,8 @@ pub enum Tool {
     LinuxNetstat,
     /// `netstat` on macOS and the BSDs.
     BsdNetstat,
+    /// Only on macOS, for a `netstat` that sees nothing.
+    Nettop,
     Lsof,
 }
 
@@ -30,15 +32,21 @@ impl Tool {
             Self::Ss => "ss",
             Self::LinuxNetstat => "linux-netstat",
             Self::BsdNetstat => "bsd-netstat",
+            Self::Nettop => "nettop",
             Self::Lsof => "lsof",
         }
     }
 
     fn of_marker(line: &str) -> Option<Self> {
         let name = line.strip_prefix("fwd-scan-tool ")?;
-        [Self::Ss, Self::LinuxNetstat, Self::BsdNetstat, Self::Lsof]
-            .into_iter()
-            .find(|tool| tool.name() == name)
+        let tools = [
+            Self::Ss,
+            Self::LinuxNetstat,
+            Self::BsdNetstat,
+            Self::Nettop,
+            Self::Lsof,
+        ];
+        tools.into_iter().find(|tool| tool.name() == name)
     }
 }
 
@@ -64,7 +72,9 @@ pub fn text(question: Question) -> String {
             "ss -ltnp".to_string(),
             ["-ltnpW", "-ltnp", "-ltn"].as_slice(),
             // It ends with 1 when it has nothing to show.
-            format!("{SHOWS_ALL}\n    has lsof && {{ tool lsof; {LSOF} 2>/dev/null; }}"),
+            format!(
+                "{SHOWS_ALL}\n    {NETTOP}\n    has lsof && {{ tool lsof; {LSOF} 2>/dev/null; }}"
+            ),
             format!("{LSOF}; [ $? -le 1 ]"),
         ),
         Question::Connections(port) => (
@@ -124,6 +134,12 @@ echo fwd-scan-no-tool
 
 /// As fields for programs: the usual table cuts names after nine characters.
 const LSOF: &str = "lsof -w -nP -iTCP -sTCP:LISTEN -FpcftnT";
+
+/// The netstat of macOS 27 prints nothing when the program that asks is not from Apple, and this
+/// one still shows every port (both tested on 27.3). One sample, with only the state of each.
+const NETTOP: &str = "\
+[ \"$system\" = Darwin ] && has nettop &&
+      { tool nettop; nettop -L 1 -m tcp -n -x -J state 2>/dev/null; }";
 
 /// FreeBSD can hide the sockets of other users and groups. Every other system prints nothing for
 /// these names. It never applies to root, and an unknown user counts as not root.

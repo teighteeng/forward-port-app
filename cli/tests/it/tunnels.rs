@@ -259,22 +259,7 @@ fn a_scan_shows_the_programs_of_the_server() {
     assert_eq!(tunnel.answering, Answering::Yes);
     assert_eq!(tunnel.program, ours.program);
     let silent = world.forward(1);
-    // The netstat of macOS 27 can print nothing to a program that is not from Apple (tested). What
-    // is not in the scan is then not known to be missing.
-    let is_blind = matches!(
-        scanned.scan,
-        Scan::Done {
-            may_miss_ports: true,
-            ..
-        }
-    );
-    assert!(!is_blind || cfg!(target_os = "macos"));
-    let expected = if is_blind {
-        Answering::NotChecked
-    } else {
-        Answering::No
-    };
-    assert_eq!(silent.answering, expected);
+    assert_eq!(silent.answering, Answering::No);
 }
 
 #[test]

@@ -18,9 +18,10 @@ use crate::proto::state::ListeningPort;
 const FIRST_FOR_EVERYONE: u16 = 1024;
 
 /// By their process names. Never one that a user starts on purpose.
-const MAC_PROGRAMS: [&str; 7] = [
+const MAC_PROGRAMS: [&str; 8] = [
     // AirPlay, on 5000 and 7000.
     "ControlCenter",
+    "AirPlay Receiver",
     "AirPlayXPCHelper",
     "rapportd",
     "sharingd",
@@ -63,6 +64,7 @@ mod tests {
             (80, Some("caddy"), false, false),
             (5000, Some("ControlCenter"), false, true),
             (5000, Some("ControlCe"), false, true),
+            (5000, Some("AirPlay Receiver"), false, true),
             (5000, Some("Control"), false, false),
             (5000, Some("python3"), false, false),
         ] {
