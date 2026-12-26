@@ -12,6 +12,7 @@ use app::proto::{
     Action, DaemonMessage, ForeignText, HostId, Label, Outcome, Prompt, State, TunnelId,
 };
 use app::tui::app::{Dialog, Effect, Pane};
+use app::tui::view::{Body, DetailBody, View};
 use app::tui::words::Down;
 use crossterm::event::KeyCode;
 
@@ -1204,6 +1205,86 @@ fn a_program_that_nobody_can_see_is_said_in_words() {
     assert!(screen.app.notice.is_none());
     let text = screen.words_from(28);
     assert!(text.contains(sentence) && !text.contains("ssh:"), "{text}");
+}
+
+/// The host of the tunnel belongs to the number, but one of them in sight is not enough.
+#[test]
+fn a_typed_digit_brings_the_number_back() {
+    let small = |screen: &mut Screen| {
+        let view = app::tui::view::build(&screen.app, (40, 8));
+        screen.app.drawn(&view, screen.now);
+        view
+    };
+    let has = |view: &View, what: &str| format!("{:?}", view.dialog).contains(what);
+    let mut only_the_host = 0;
+    // From the end of the text line by line to its start.
+    for lines in 1..6 {
+        let mut screen = after("state-main", "t end up p");
+        small(&mut screen);
+        for _ in 0..lines {
+            let view = small(&mut screen);
+            screen.press_on(&view, KeyCode::Up);
+        }
+        let view = small(&mut screen);
+        if has(&view, "Field") {
+            continue;
+        }
+        only_the_host += u32::from(has(&view, "Host "));
+        screen.press_on(&view, KeyCode::Enter);
+        assert_eq!(screen.take_effects(), [], "{lines}");
+        let mut again = after("state-main", "t end up p");
+        small(&mut again);
+        for _ in 0..lines {
+            let view = small(&mut again);
+            again.press_on(&view, KeyCode::Up);
+        }
+        let view = small(&mut again);
+        again.press_on(&view, KeyCode::Char('7'));
+        let view = small(&mut again);
+        assert!(has(&view, "value: \"7\"") && has(&view, "Host "));
+    }
+    assert!(only_the_host > 0);
+}
+
+/// Keys and a notice share the last rows with the list, and enter is for a row of the list.
+#[test]
+fn a_filter_and_a_notice_leave_a_row_to_the_ports() {
+    let failed = Outcome::Failed {
+        error: Error::Refused {
+            reason: Refusal::Other,
+            tunnel_id: None,
+        },
+        ssh_text: cannot_look(4000),
+    };
+    for size in [(50, 12), (59, 12), (40, 12), (79, 12), (80, 12)] {
+        let mut screen = after("state-main", "enter 2");
+        screen.size = size;
+        screen.keys("/ 4! enter");
+        screen.answer(expose(4000, 4000, OpenTo::Anyone), failed.clone());
+        assert!(screen.app.notice.is_some());
+        let view = screen.view();
+        let text = screen.text();
+        let Body::Panes {
+            detail: Some(detail),
+            ..
+        } = &view.body
+        else {
+            panic!("{text}");
+        };
+        let DetailBody::Lists {
+            ports: Some(ports), ..
+        } = &detail.body
+        else {
+            panic!("{text}");
+        };
+        assert!(ports.rows.iter().any(|row| row.current), "{size:?}\n{text}");
+        assert!(!view.notice.is_empty(), "{size:?}\n{text}");
+        let label = |key: &str| {
+            let mut hints = view.keys.iter().flatten();
+            hints.any(|hint| hint.key == key)
+        };
+        assert!(label("enter") && label("e") && label("esc"), "{text}");
+    }
 }
 
 /// The user has moved the text, and the number is below the edge.

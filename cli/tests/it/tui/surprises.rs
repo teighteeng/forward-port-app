@@ -174,6 +174,28 @@ fn a_dialog_opens_by_itself_only_beside_its_own_list() {
     assert!(!effects.iter().any(is_forward), "{effects:?}");
 }
 
+/// A key for the picture before can change the list behind it. Then nothing else says the host.
+#[test]
+fn a_dialog_that_opened_by_itself_names_its_host() {
+    for size in [(40, 24), (60, 24), (80, 24)] {
+        for (pane, says) in [
+            (Pane::Ports, false),
+            (Pane::Hosts, size.0 < 80),
+            (Pane::All, true),
+        ] {
+            let mut screen = port_taken("");
+            screen.size = size;
+            screen.app.pane = pane;
+            let text = screen.dialog_words();
+            assert_eq!(
+                text.contains("Host atlas-staging"),
+                says,
+                "{size:?}: {text}"
+            );
+        }
+    }
+}
+
 #[test]
 fn an_early_enter_does_not_answer_a_dialog_that_opened_by_itself() {
     let mut screen = port_taken("");

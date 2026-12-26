@@ -191,13 +191,22 @@ pub(super) fn fit(mut set: KeySet, wide: usize, high: usize) -> KeySet {
         _ => (high.saturating_sub(8) / 4).max(2),
     };
     let rows_of = |set: &KeySet| rows(set.hints.clone(), wide).len();
+    // Empty the filter first, and then there is another one.
+    let is_filtered = set.hints.iter().any(|hint| hint.label == "clear filter");
+    let less_needed = LESS_NEEDED.into_iter();
+    let less_needed = less_needed.chain(
+        is_filtered
+            .then_some(["/", "up/down"])
+            .into_iter()
+            .flatten(),
+    );
     if rows_of(&set) > most
         && let Some(last) = set.hints.last_mut()
         && last.commands == quit(true).commands
     {
         *last = quit(false);
     }
-    for key in LESS_NEEDED {
+    for key in less_needed {
         if rows_of(&set) <= most {
             break;
         }

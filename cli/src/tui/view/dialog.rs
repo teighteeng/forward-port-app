@@ -76,8 +76,27 @@ struct Content {
     is_warning: bool,
     lines: Vec<DialogLine>,
     layout: Layout,
-    /// The line with the field that has the keys, and the last one of what is wrong with it.
-    field: Option<(usize, usize)>,
+    field: Option<Focus>,
+}
+
+/// What the keys are for.
+#[derive(Clone, Copy)]
+struct Focus {
+    /// Its line.
+    at: usize,
+    /// The lines that belong to it: what it is about, and what is wrong with it.
+    first: usize,
+    last: usize,
+}
+
+impl Focus {
+    fn on(line: usize) -> Self {
+        Self {
+            at: line,
+            first: line,
+            last: line,
+        }
+    }
 }
 
 impl Content {
@@ -125,8 +144,8 @@ impl Content {
     fn problem(&mut self, text: Option<&str>) {
         let Some(text) = text else { return };
         self.wrapped(text, DialogLine::Problem);
-        if let Some((_, last)) = &mut self.field {
-            *last = self.lines.len() - 1;
+        if let Some(field) = &mut self.field {
+            field.last = self.lines.len() - 1;
         }
     }
 
@@ -137,7 +156,7 @@ impl Content {
     /// The current one stays in sight.
     fn row(&mut self, text: &str, value: &str, current: bool) {
         if current {
-            self.field = Some((self.lines.len(), self.lines.len()));
+            self.field = Some(Focus::on(self.lines.len()));
         }
         let room = match value.is_empty() {
             true => self.room(),
@@ -152,7 +171,7 @@ impl Content {
 
     fn field(&mut self, label: &str, value: &str, width: usize, has_keys: bool) {
         if has_keys {
-            self.field = Some((self.lines.len(), self.lines.len()));
+            self.field = Some(Focus::on(self.lines.len()));
         }
         let width = width.min(self.room().saturating_sub(cells(label) + 1));
         self.lines.push(DialogLine::Field {
@@ -172,9 +191,10 @@ impl Content {
         let added = title.len();
         self.lines
             .splice(0..0, title.into_iter().map(DialogLine::Strong));
-        if let Some((first, last)) = &mut self.field {
-            *first += added;
-            *last += added;
+        if let Some(field) = &mut self.field {
+            field.at += added;
+            field.first += added;
+            field.last += added;
         }
     }
 
@@ -193,10 +213,22 @@ impl Content {
         }
         let room = fits(keys.len());
         let field = self.field.filter(|_| app.follows_field);
-        first.dialog = window(first.dialog, field.map(|it| it.1), self.lines.len(), room);
-        first.dialog = window(first.dialog, field.map(|it| it.0), self.lines.len(), room);
+        first.dialog = window(
+            first.dialog,
+            field.map(|it| it.last),
+            self.lines.len(),
+            room,
+        );
+        first.dialog = window(
+            first.dialog,
+            field.map(|it| it.first),
+            self.lines.len(),
+            room,
+        );
         let end = first.dialog + room;
-        let shows_field = (self.field).is_none_or(|(at, _)| (first.dialog..end).contains(&at));
+        let shown = first.dialog..end;
+        let shows_field = (self.field)
+            .is_none_or(|field| shown.contains(&field.first) && shown.contains(&field.at));
         let below = self.lines.len().saturating_sub(first.dialog + room);
         self.lines.truncate(first.dialog + room);
         self.lines.drain(..first.dialog);
@@ -234,13 +266,20 @@ pub(super) fn build(
     let host = |id: &HostId| lists::host(state, id);
     let mut content = match app.dialog.as_ref()? {
         Dialog::Port(form) => {
-            // The lists behind it say which host it is about, when they have room.
-            let is_alone = wide < super::MIN_SIZE.0.into() || high < super::MIN_SIZE.1.into();
             let id = match &form.goal {
                 Goal::Forward(id) | Goal::Expose(id) => id,
                 Goal::Change(tunnel) => &tunnel.host_id,
             };
-            let name = host(id).filter(|_| is_alone).map(|host| host.name.as_str());
+            // The host behind it says it too, when it is that one and has room, or the text of
+            // another server port does.
+            let is_alone = wide < super::MIN_SIZE.0.into() || high < super::MIN_SIZE.1.into();
+            let is_behind = left < wide && app.opened.as_ref() == Some(id);
+            let is_said = match &form.goal {
+                Goal::Change(tunnel) => !tunnel.is_forward && !form.is_warning,
+                Goal::Forward(_) | Goal::Expose(_) => false,
+            };
+            let name = host(id).filter(|_| is_alone || !(is_behind || is_said));
+            let name = name.map(|host| host.name.as_str());
             port(form, name, beside(form.title.clone()))
         }
         Dialog::Anyone(question) => anyone(state, question, beside),
@@ -455,8 +494,8 @@ fn port(form: &PortForm, host: Option<&str>, mut content: Content) -> Content {
             );
         }
     }
-    if let Some((first, _)) = content.field.as_mut().filter(|_| host.is_some()) {
-        *first = start;
+    if let Some(field) = content.field.as_mut().filter(|_| host.is_some()) {
+        field.first = start;
     }
     content.problem(form.problem.as_deref());
     content.blank();
