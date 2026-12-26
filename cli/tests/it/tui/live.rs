@@ -2,12 +2,12 @@
 //! and what the screen says then.
 
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use app::proto::state::{TunnelStatus, WhoCanConnect};
 
 use super::pty::Pty;
-use crate::client::{signal, wait_until};
+use crate::client::signal;
 use crate::exposes::{self, PUBLIC, Program, named, server_port, who};
 use crate::tunnels::{World, ask, program};
 
@@ -17,12 +17,24 @@ fn open(world: &World) -> Pty {
     pty
 }
 
+/// As long as the screen gets: a busy machine takes several seconds to open a port.
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + super::pty::LIMIT;
+    while !done() {
+        assert!(Instant::now() < deadline, "never: {what}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// The list of this machine's ports, with only this one.
 fn machine(pty: &mut Pty, port: u16) {
     pty.send("\r");
     pty.wait_for("connected,");
     pty.send("2");
-    pty.wait_for("[ 2 This machine");
+    // The list is there. Before that there is nothing to filter, and the digits are keys.
+    pty.wait("the ports of this machine", |text| {
+        text.contains("[ 2 This machine") && text.contains("/ filter")
+    });
     pty.send(&format!("r/{port}\r"));
     pty.wait_for(&format!("on 127.0.0.1:{port}"));
 }
@@ -194,7 +206,7 @@ fn a_small_window_shows_the_whole_question_before_a_yes() {
     pty.resize(39, 8);
     pty.wait_for("too small");
     pty.resize(40, 8);
-    pty.wait_for("would be open to a");
+    pty.wait_for("open to anyone?");
     read();
     for _ in 0..8 {
         assert_eq!(ask(server), None);

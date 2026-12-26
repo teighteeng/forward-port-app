@@ -22,7 +22,10 @@ fn open_this_machine(pty: &mut Pty, port: u16) {
     pty.send("\r");
     pty.wait_for("connected,");
     pty.send("2");
-    pty.wait_for("[ 2 This machine");
+    // The list is there. Before that there is nothing to filter, and the digits are keys.
+    pty.wait("the ports of this machine", |text| {
+        text.contains("[ 2 This machine") && text.contains("/ filter")
+    });
     // The scan can be older than the program.
     pty.send(&format!("r/{port}\r"));
     pty.wait_for(&format!("on 127.0.0.1:{port}"));
