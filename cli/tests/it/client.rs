@@ -1,6 +1,6 @@
 //! A client of the daemon, and what the tests around it share.
 
-use std::io::{BufReader, ErrorKind, Write};
+use std::io::{ErrorKind, Write};
 use std::os::unix::net::UnixStream;
 use std::process::Command;
 use std::thread;
@@ -36,7 +36,7 @@ pub fn signal(pid: u32, signal: &str) {
 /// A client that talks line by line, so it can also do what a real one never does.
 pub struct Raw {
     pub stream: UnixStream,
-    pub reader: LineReader<BufReader<UnixStream>>,
+    pub reader: LineReader<UnixStream>,
     /// The newest one that [`Raw::join`] or [`Raw::wait_for`] read.
     pub state: Option<State>,
 }
@@ -48,7 +48,7 @@ impl Raw {
 
     pub fn over(stream: UnixStream) -> Raw {
         stream.set_read_timeout(Some(SOON * 2)).unwrap();
-        let reader = LineReader::new(BufReader::new(stream.try_clone().unwrap()));
+        let reader = LineReader::new(stream.try_clone().unwrap());
         Raw {
             stream,
             reader,
@@ -61,7 +61,8 @@ impl Raw {
     }
 
     pub fn read(&mut self) -> Option<DaemonMessage> {
-        self.reader.read().expect("read from the daemon")
+        let message = self.reader.read();
+        message.unwrap_or_else(|e| panic!("{e:?}, after {:?}", self.state))
     }
 
     pub fn hello(&mut self, protocol: u32, build: u64, can_take_over: bool) -> Welcome {

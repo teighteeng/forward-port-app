@@ -10,7 +10,7 @@ use app::proto::{PROTOCOL, Verdict};
 
 use super::pty::Pty;
 use crate::client::{Raw, signal, wait_until};
-use crate::rig::{Rig, StateDir, free_port};
+use crate::rig::{StateDir, free_port};
 use crate::tunnels::{World, ask, program};
 
 fn open(home: &StateDir) -> Pty {
@@ -75,24 +75,6 @@ fn a_port_is_forwarded_and_stopped_by_keys() {
     assert_eq!(state.tunnels.len(), 1);
     assert_eq!(state.tunnels[0].status, TunnelStatus::Open);
     assert_eq!(ask(state.tunnels[0].local_port).as_deref(), Some("hello"));
-}
-
-/// Until it can ask (plan, task 13), it says so and ends the login without an empty password.
-#[test]
-fn a_question_is_cancelled_with_a_notice() {
-    let rig = Rig::start_with("Match all\n  PasswordAuthentication yes");
-    let log = rig.dir.join("sshd.log");
-    let world = World::with(rig, |config| config.replace("/client_key", "/host_key"));
-    let mut pty = open_list(&world.home);
-    pty.wait_for("> rig");
-    pty.send("\r");
-    pty.wait_for("This version cannot ask for");
-    wait_until("every ssh is gone", || world.home.masters().is_empty());
-    thread::sleep(Duration::from_millis(500));
-    let log = std::fs::read_to_string(log).unwrap();
-    assert!(!log.contains("Failed password"), "{log}");
-    pty.send("q");
-    assert!(pty.wait_for_end().success());
 }
 
 #[test]
@@ -209,13 +191,14 @@ fn ctrl_z_and_fg() {
     }
     // A stop from outside cannot restore the terminal, but the way back takes it again.
     signal(home.clients()[0], "-STOP");
-    pty.wait_for("Stopped");
+    // The shell writes "Stopped" where the cursor is, maybe over the end of a line.
+    pty.wait_for("[1]");
     // As a shell with line editing does.
     pty.send("stty sane\n");
     pty.wait("the shell", |_| !pty.is_raw());
     pty.send("fg\n");
     pty.wait("the list", |text| {
-        text.contains("> two") && !text.contains("Stopped") && pty.is_raw()
+        text.contains("> two") && !text.contains("[1]") && pty.is_raw()
     });
     pty.send("q");
     pty.wait_for("ready> ");

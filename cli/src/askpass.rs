@@ -7,7 +7,7 @@
 
 use std::env;
 use std::ffi::OsString;
-use std::io::{self, BufReader, Write};
+use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::ExitCode;
@@ -62,7 +62,7 @@ fn ask(socket: &Path, request: &AskpassRequest) -> Result<AskpassReply, ()> {
         .write_all(&to_line(request).map_err(drop)?)
         .map_err(drop)?;
     // As long as the user needs. The daemon has the time limit.
-    match LineReader::new(BufReader::new(stream)).read() {
+    match LineReader::new(stream).read() {
         Ok(Some(reply)) => Ok(reply),
         _ => Err(()),
     }

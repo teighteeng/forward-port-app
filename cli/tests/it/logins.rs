@@ -24,7 +24,7 @@ use app::proto::{Answer, ClientKind, ClientMessage, DaemonMessage, Outcome, Prom
 
 use crate::client::{Raw, is_done, signal, wait_until};
 use crate::rig::{
-    HOST, Rig, StateDir, free_port, locked_key, user, write_private, write_ssh_config,
+    HOST, Relay, Rig, StateDir, free_port, locked_key, user, write_private, write_ssh_config,
 };
 use crate::tunnels::{World, config_port, host};
 
@@ -146,7 +146,7 @@ fn runs(pid: u32) -> bool {
     String::from_utf8_lossy(&ps.unwrap().stdout).contains("/fwd ")
 }
 
-fn failed_passwords(world: &World) -> usize {
+pub fn failed_passwords(world: &World) -> usize {
     let log = fs::read_to_string(world.rig.dir.join("sshd.log")).unwrap();
     log.matches("Failed password").count()
 }
@@ -316,7 +316,7 @@ pub fn helpers_of(world: &World) -> Vec<u32> {
         .collect()
 }
 
-fn trusting(rig: &Rig, key: &Path) {
+pub fn trusting(rig: &Rig, key: &Path) {
     let public = fs::read_to_string(key.with_extension("pub")).unwrap();
     let mut keys = (fs::OpenOptions::new().append(true))
         .open(rig.dir.join("authorized_keys"))
@@ -649,22 +649,14 @@ fn a_question_after_the_login_gets_a_no() {
 #[test]
 fn a_login_of_a_killed_daemon_sends_no_password() {
     let rig = Rig::start_with("Match all\n  PasswordAuthentication yes");
-    // ssh waits for the server until the test lets it go on.
-    let relay = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = relay.local_addr().unwrap().port();
-    let sshd = rig.port;
+    let relay = Relay::before(&rig);
     let world = World::with(rig, |config| {
-        let config = config.replace("/client_key", "/host_key");
-        let config = config.replace("ConnectTimeout 5", "HostKeyAlias relayed");
-        config.replace(&format!("Port {sshd}"), &format!("Port {port}"))
+        relay.in_config(&config.replace("/client_key", "/host_key"))
     });
-    let known = world.rig.dir.join("known_hosts");
-    let key = fs::read_to_string(&known).unwrap();
-    let (_, key) = key.split_once(' ').unwrap();
-    fs::write(&known, format!("relayed {key}")).unwrap();
+    relay.hold(true);
     let mut client = screen(&world.home, ClientKind::Tui);
     client.start("a1", connect(HOST));
-    let (near, _) = relay.accept().unwrap();
+    let login = relay.held();
     let orphan = world.home.masters()[0];
     world.home.kill_daemon_and_parent();
     assert_eq!(world.home.masters(), [orphan]);
@@ -672,15 +664,7 @@ fn a_login_of_a_killed_daemon_sends_no_password() {
     assert!(world.home.masters().is_empty());
 
     // If it was still there, it would get as far as its question now.
-    let far = std::net::TcpStream::connect(("127.0.0.1", sshd)).unwrap();
-    let pipe = |mut from: std::net::TcpStream, mut to: std::net::TcpStream| {
-        thread::spawn(move || {
-            let _ = std::io::copy(&mut from, &mut to);
-            let _ = to.shutdown(std::net::Shutdown::Both);
-        });
-    };
-    pipe(near.try_clone().unwrap(), far.try_clone().unwrap());
-    pipe(far, near);
+    relay.let_through(login);
     assert_killed_in_silence(&world);
     drop(next);
 }
@@ -1052,7 +1036,7 @@ fn a_question_has_two_minutes() {
 
 /// Every file below a folder that has this text.
 #[cfg(target_os = "linux")]
-fn files_with(folder: &Path, text: &str) -> Vec<String> {
+pub fn files_with(folder: &Path, text: &str) -> Vec<String> {
     let mut found = vec![];
     for entry in fs::read_dir(folder).unwrap().flatten() {
         let path = entry.path();

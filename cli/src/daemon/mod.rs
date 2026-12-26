@@ -138,7 +138,7 @@ pub enum Event {
 pub fn run(paths: &Paths) -> ExitCode {
     claim::close_inherited_files();
     claim::leave_terminal();
-    forbid_core_files();
+    crate::wipe::forbid_core_files();
     let program = crate::program().map_err(|e| format!("cannot find this program: {e}"));
     let started = paths
         .make_state_dir()
@@ -175,17 +175,6 @@ pub fn run(paths: &Paths) -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-/// A typed answer is in the memory of this process, of the helper and of ssh, and a crash must not
-/// write that to a file. Every process started here has the same limit.
-fn forbid_core_files() {
-    let none = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: only reads `none`.
-    unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) };
 }
 
 fn watch_signals(events: SyncSender<Event>) -> Result<(), String> {

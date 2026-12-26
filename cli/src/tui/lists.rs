@@ -4,7 +4,7 @@
 use crate::proto::state::{
     Connection, Direction, Host, ListeningPort, Scan, Tunnel, TunnelStatus, WhoCanConnect,
 };
-use crate::proto::{HostId, State};
+use crate::proto::{ClientId, HostId, State};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
@@ -58,12 +58,16 @@ pub fn maybe_anyone(tunnel: &Tunnel) -> bool {
     }
 }
 
-/// Whether there is a connection to end, also one that is still being made.
-pub fn can_disconnect(host: &Host) -> bool {
-    matches!(
-        host.connection,
-        Connection::Connected { .. } | Connection::Connecting | Connection::Reconnecting { .. }
-    )
+/// Whether there is a connection to end, also one that is still being made. The login of another
+/// client is not ours to end.
+pub fn can_disconnect(host: &Host, client: Option<&ClientId>) -> bool {
+    match &host.connection {
+        Connection::Connected { .. } | Connection::Connecting | Connection::Reconnecting { .. } => {
+            true
+        }
+        Connection::LoggingIn { client_id, .. } => Some(client_id) == client,
+        _ => false,
+    }
 }
 
 /// `None` for a forward.

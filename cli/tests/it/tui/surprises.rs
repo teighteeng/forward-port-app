@@ -215,18 +215,18 @@ fn a_hidden_host_with_a_warning_is_counted_with_a_sign() {
     let mut screen = Screen::new(many_hosts(69, 0));
     let text = screen.text();
     assert!(
-        text.contains(" more below ") && !text.contains("! 4"),
+        text.contains(" more below ") && !text.contains("! 5"),
         "{text}"
     );
     let text = screen.keys("end").text();
     assert!(
-        text.lines().next().unwrap().contains("─ ! 48 above ─"),
+        text.lines().next().unwrap().contains("─ ! 49 above ─"),
         "{text}"
     );
 
     let mut screen = Screen::new(many_hosts(69, 68));
     let text = screen.text();
-    assert!(text.contains("─ ! 49 more below ─"), "{text}");
+    assert!(text.contains("─ ! 50 more below ─"), "{text}");
     let text = screen.keys("end").text();
-    assert!(text.contains("─ 48 above ─"), "{text}");
+    assert!(text.contains("─ 49 above ─"), "{text}");
 }

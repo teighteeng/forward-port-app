@@ -1,4 +1,4 @@
-//! What the user typed for a login.
+//! What the user typed for a login. Its memory is overwritten when it goes, see [`crate::wipe`].
 
 use std::fmt;
 
@@ -11,12 +11,24 @@ use serde::{Deserialize, Deserializer, Serializer};
 /// ```compile_fail,E0277
 /// serde_json::to_string(&app::proto::Secret::new("not-a-real-password".into()));
 /// ```
-#[derive(PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 pub struct Secret(String);
 
 impl Secret {
     pub fn new(typed: String) -> Self {
         Self(typed)
+    }
+
+    pub fn push(&mut self, letter: char) {
+        self.0.push(letter);
+    }
+
+    pub fn pop(&mut self) {
+        self.0.pop();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// The text itself. Never for a log, a file, an argument or an error message.

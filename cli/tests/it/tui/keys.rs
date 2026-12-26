@@ -319,10 +319,7 @@ fn only_keys_that_work_are_shown() {
             let view = screen.keys(keys).view();
             for hint in view.keys.iter().flatten() {
                 assert!(!hint.commands.is_empty(), "{hint:?}");
-                assert!(
-                    !["e", "s", "a", "h", "t", ","].contains(&hint.key),
-                    "{hint:?}"
-                );
+                assert!(!["e", "s", "h", "t", ","].contains(&hint.key), "{hint:?}");
             }
         }
     }

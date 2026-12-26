@@ -1,6 +1,6 @@
 //! One client's side of the socket: threads that turn lines into events for the daemon.
 
-use std::io::{self, BufReader, Read};
+use std::io::{self, Read};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
 use std::sync::mpsc::SyncSender;
@@ -43,19 +43,19 @@ pub fn accept(listener: UnixListener, events: SyncSender<Event>) {
     }
 }
 
-type Reader = LineReader<BufReader<TimedStream>>;
+type Reader = LineReader<TimedStream>;
 
 /// Reads until the other side leaves or its connection is closed.
 fn serve(stream: UnixStream, number: u64, events: SyncSender<Event>) {
     let Ok(write_half) = stream.try_clone() else {
         return;
     };
-    let mut reader = LineReader::new(BufReader::new(TimedStream {
+    let mut reader = LineReader::new(TimedStream {
         stream,
         deadline: Some(Instant::now() + HELLO_LIMIT),
-    }));
+    });
     let first = reader.read();
-    if reader.get_mut().get_mut().no_deadline().is_err() {
+    if reader.get_mut().no_deadline().is_err() {
         return;
     }
     let first = match first {

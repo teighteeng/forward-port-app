@@ -159,19 +159,10 @@ fn a_program_without_a_name_is_not_called_another_one() {
     (tunnel.program, tunnel.program_before) = (None, None);
     let (local, port) = (tunnel.local_port, tunnel.server_port);
     let mut screen = Screen::new(state);
-    // Only the pane on the right.
-    let pane = |line: String| line.chars().skip(29).take(48).collect::<String>();
-    let lines: Vec<_> = screen
-        .keys("enter tab")
-        .lines()
-        .into_iter()
-        .map(pane)
-        .collect();
-    let text = lines.join(" ");
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = screen.keys("enter tab").words_from(28);
     let expected = format!(
-        "Forward Port cannot see whether port {local} on this machine still belongs to the same \
-         program. Port {port} was open to anyone, so Forward Port closed it until you choose."
+        "Forward Port does not know which program port {local} on this machine is meant for. \
+         Port {port} on atlas-staging would be open to anyone, so it stays closed until you choose."
     );
     assert!(text.contains(&expected), "{text}");
     assert!(!text.contains("Another program"), "{text}");

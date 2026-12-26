@@ -44,6 +44,8 @@ pub struct First {
     pub hosts: usize,
     pub tunnels: usize,
     pub ports: usize,
+    /// Of the text in the dialog.
+    pub dialog: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -121,12 +123,33 @@ pub fn build(app: &App, size: (u16, u16)) -> View {
     if size.0 >= MIN_SIZE.0 && size.1 >= MIN_SIZE.1 {
         return panes(app, size);
     }
+    // The keys of a dialog, or of what came in its place, must not turn into others here.
+    let shows_dialog = size.0 >= dialog::MIN_SIZE.0 && size.1 >= dialog::MIN_SIZE.1;
+    let message = match app.dialog.is_some() && !shows_dialog {
+        true => words::too_small_to_ask(size.0, size.1),
+        false => words::too_small(size.0, size.1),
+    };
     let block = Block::new(
-        &words::too_small(size.0, size.1),
+        &message,
         size.0.into(),
         usize::from(size.1).saturating_sub(1),
     );
-    let keys = vec![keys::quit()];
+    if app.dialog.is_some() && shows_dialog {
+        let set = keys::of(app);
+        let mut view = View {
+            body: Body::Plain(block),
+            typing: set.typing,
+            more_keys: set.more,
+            ..empty(app, size)
+        };
+        view.dialog = dialog::build(app, 0, size, &mut view.first);
+        return view;
+    }
+    let keys = match (app.interrupted, app.dialog.is_some()) {
+        (true, _) => keys::of(app).hints,
+        (false, true) => vec![],
+        (false, false) => vec![keys::quit()],
+    };
     View {
         body: Body::Plain(block),
         keys: keys::rows(keys, size.0.into()),
@@ -154,6 +177,7 @@ fn empty(app: &App, (width, height): (u16, u16)) -> View {
             hosts: app.hosts.first,
             tunnels: app.tunnels.first,
             ports: app.ports.first,
+            dialog: app.scroll,
         },
     }
 }
@@ -187,7 +211,7 @@ pub fn panes(app: &App, size: (u16, u16)) -> View {
     };
     let hosts = hosts::build(app, left, high, &mut view.first);
     let detail = detail::build(app, left, wide - left, high, &mut view.first);
-    view.dialog = dialog::build(app, left, wide);
+    view.dialog = dialog::build(app, left, size, &mut view.first);
     view.body = Body::Panes { hosts, detail };
     view
 }

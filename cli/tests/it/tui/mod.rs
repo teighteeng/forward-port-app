@@ -1,10 +1,13 @@
 //! The terminal screen: against the design, against the fixtures the design does not have, by
 //! keys, and in a real terminal.
 
+mod ask;
 mod design;
 mod keys;
+mod login;
 mod odd_data;
 mod pty;
+mod review;
 mod screens;
 mod session;
 mod surprises;
@@ -105,10 +108,21 @@ impl Screen {
         self.now += time;
     }
 
+    /// A question of a login, long enough on the screen for keys to count.
+    pub fn prompt(&mut self, name: &str) -> &mut Self {
+        let DaemonMessage::Prompt(prompt) = message(name) else {
+            panic!("{name} is not a prompt");
+        };
+        self.app.prompt(prompt);
+        self.view();
+        self.wait(Duration::from_secs(2));
+        self
+    }
+
     /// In any size, also one that the program does not draw yet.
     pub fn view(&mut self) -> View {
         let view = view::panes(&self.app, self.size);
-        self.app.drawn(view.first);
+        self.app.drawn(&view, self.now);
         view
     }
 
@@ -119,7 +133,10 @@ impl Screen {
 
     /// While the user still sees this view.
     pub fn press_on(&mut self, view: &View, code: KeyCode) {
-        let key = KeyEvent::new(code, KeyModifiers::NONE);
+        self.press_key(view, KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn press_key(&mut self, view: &View, key: KeyEvent) {
         if let Some(command) = keyboard::command(view, key) {
             let effects = self.app.perform(command, self.now);
             self.effects.extend(effects);
@@ -134,6 +151,12 @@ impl Screen {
                 letters.chars().for_each(|c| self.press(KeyCode::Char(c)));
                 continue;
             }
+            if let Some(letter) = word.strip_prefix("ctrl-") {
+                let code = KeyCode::Char(letter.parse().unwrap());
+                let view = self.view();
+                self.press_key(&view, KeyEvent::new(code, KeyModifiers::CONTROL));
+                continue;
+            }
             let (word, times) = word.split_once('*').unwrap_or((word, "1"));
             let code = match word {
                 "up" => KeyCode::Up,
@@ -144,6 +167,8 @@ impl Screen {
                 "backtab" => KeyCode::BackTab,
                 "backspace" => KeyCode::Backspace,
                 "end" => KeyCode::End,
+                "pageup" => KeyCode::PageUp,
+                "pagedown" => KeyCode::PageDown,
                 "home" => KeyCode::Home,
                 _ => KeyCode::Char(word.parse().unwrap_or_else(|_| panic!("no key {word}"))),
             };
@@ -163,6 +188,32 @@ impl Screen {
 
     pub fn text(&mut self) -> String {
         self.lines().join("\n")
+    }
+
+    /// The words from this column on, without lines, for a text that is wrapped.
+    pub fn words_from(&mut self, column: usize) -> String {
+        let cut = |line: String| line.chars().skip(column).collect::<String>();
+        let lines: Vec<_> = self.lines().into_iter().map(cut).collect();
+        let text = lines.join(" ").replace(['│', '─'], " ");
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The words in the dialog, without lines.
+    pub fn dialog_words(&mut self) -> String {
+        use app::tui::view::DialogLine;
+        let dialog = self.view().dialog.expect("no dialog");
+        let mut words = vec![dialog.title];
+        for line in dialog.lines {
+            words.push(match line {
+                DialogLine::Blank => continue,
+                DialogLine::Text(text) | DialogLine::Strong(text) | DialogLine::Problem(text) => {
+                    text
+                }
+                DialogLine::Field { label, value, .. } => format!("{label} {value}"),
+            });
+        }
+        let words = words.join(" ");
+        words.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     /// What the last keys made the program do.

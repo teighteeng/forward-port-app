@@ -15,7 +15,8 @@ name = "write-fixtures"
 path = "tests/it/fixtures/write.rs"
 
 [dependencies]
-crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events"] }
+# Without use-dev-tty, keys that come together with a resize wait for the next key.
+crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events", "use-dev-tty"] }
 libc = "0.2"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"] }
 serde = { version = "1", features = ["derive"] }

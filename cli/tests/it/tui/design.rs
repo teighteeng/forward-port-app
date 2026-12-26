@@ -11,7 +11,6 @@ use super::Screen;
 
 /// Keys of the design that do not work yet, by what the key line says, and their tasks.
 const KEYS_LATER: &[(&str, &str, u8)] = &[
-    ("a", "add host", 13),
     ("a", "auto reconnect", 13),
     ("h", "hide host", 13),
     (",", "settings", 13),
@@ -38,7 +37,6 @@ const LATER: &[(&str, u8)] = &[
     ("80x10, too short", 14),
     ("80x12, the lowest height", 14),
     ("80x24, help", 14),
-    ("80x24, add host", 13),
     ("No scan tool: exposing always asks first", 13),
     (
         "Asked for server only, the server would open it to anyone",
@@ -48,13 +46,6 @@ const LATER: &[(&str, u8)] = &[
     ("All tunnels, problems first", 13),
     ("All tunnels, problems first, NO_COLOR", 13),
     ("All tunnels, none yet", 13),
-    ("Key passphrase, only for ssh's own question", 13),
-    ("Password, after a wrong try", 13),
-    ("2FA code", 13),
-    ("A server that imitates the passphrase question", 13),
-    ("First connection, confirm host key", 13),
-    ("Host key changed, blocked", 13),
-    ("Host key changed, host on port 2222", 13),
     ("80x24, 14 tunnels", 13),
     ("80x24, tunnels of one host", 13),
 ];
@@ -119,11 +110,50 @@ const CASES: &[Case] = &[
         "enter",
     ),
     case("Dropped, automatic reconnect off", "state-dropped", "enter"),
-    // Its message says what does not work yet, until task 13. It is in `screens.txt`.
-    top(
+    case(
         "Needs login after a failed reconnect",
         "state-needs-login",
         "enter",
+    ),
+    case(
+        "Key passphrase, only for ssh's own question",
+        "state-login-in-terminal",
+        "as-c2 down enter prompt-key-passphrase",
+    ),
+    case(
+        "Password, after a wrong try",
+        "state-login-in-terminal",
+        "as-c2 down enter prompt-password-again",
+    ),
+    case(
+        "2FA code",
+        "state-login-in-terminal",
+        "as-c2 down enter prompt-code",
+    ),
+    case(
+        "A server that imitates the passphrase question",
+        "state-login-in-terminal",
+        "as-c2 down enter prompt-server-imitates",
+    ),
+    case(
+        "First connection, confirm host key",
+        "state-login-in-terminal",
+        "as-c2 down enter prompt-new-host-key",
+    ),
+    case(
+        "Host key changed, blocked",
+        "state-host-key-changed",
+        "down enter enter",
+    ),
+    case(
+        "Host key changed, host on port 2222",
+        "state-host-key-changed-port",
+        "down*5 enter enter",
+    ),
+    case(
+        "80x24, add host",
+        "state-main",
+        "a spruce-api! tab 203.0.113.24! tab*2 deploy! tab*3",
     ),
     case(
         "Login open in the menu bar app",
@@ -303,11 +333,15 @@ fn replace(line: &str, from: &str, to: &str) -> String {
 fn run_case(case: &Case, expected: &[String]) -> Vec<String> {
     let mut screen = Screen::of(case.fixture);
     for word in case.keys.split_whitespace() {
-        let Some(name) = word.strip_prefix("reply-") else {
+        if word.starts_with("reply-") {
+            screen.refuse(word);
+        } else if word.starts_with("prompt-") {
+            screen.prompt(word);
+        } else if let Some(client) = word.strip_prefix("as-") {
+            screen.app.client_id = Some(client.into());
+        } else {
             screen.keys(word);
-            continue;
-        };
-        screen.refuse(&format!("reply-{name}"));
+        }
     }
 
     let (design_keys, design_rows) = keys_of(expected);

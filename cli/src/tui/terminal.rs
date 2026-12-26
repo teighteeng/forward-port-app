@@ -1,7 +1,8 @@
 //! Takes the terminal over and gives it back, whatever happens in between.
 
-use std::io::{self, IsTerminal, Stdout, stdout};
+use std::io::{self, IsTerminal, Stdout, Write, stdout};
 use std::mem::ManuallyDrop;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::cursor::{Hide, Show};
@@ -62,6 +63,44 @@ fn give_back() {
     }
 }
 
+/// Asks the terminal to put this into its clipboard, which also works over ssh. It never says
+/// whether it did. The Terminal app of macOS does not, so there it goes in directly too.
+pub fn copy(text: &str) -> io::Result<()> {
+    if cfg!(target_os = "macos") {
+        let _ = put_into_pasteboard(text);
+    }
+    let mut out = stdout();
+    write!(out, "\x1b]52;c;{}\x07", base64(text.as_bytes()))?;
+    out.flush()
+}
+
+fn put_into_pasteboard(text: &str) -> io::Result<()> {
+    let mut program = Command::new("/usr/bin/pbcopy")
+        .stdin(Stdio::piped())
+        .spawn()?;
+    if let Some(mut input) = program.stdin.take() {
+        input.write_all(text.as_bytes())?;
+    }
+    program.wait().map(drop)
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::new();
+    for three in bytes.chunks(3) {
+        let number = (0..3).fold(0, |number, place| {
+            number << 8 | usize::from(*three.get(place).unwrap_or(&0))
+        });
+        for place in 0..4 {
+            text.push(match place <= three.len() {
+                true => LETTERS[number >> (18 - 6 * place) & 63].into(),
+                false => '=',
+            });
+        }
+    }
+    text
+}
+
 impl Screen {
     pub fn open() -> io::Result<Self> {
         let hook = std::panic::take_hook();
@@ -112,5 +151,33 @@ impl Screen {
 impl Drop for Screen {
     fn drop(&mut self) {
         give_back();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::base64;
+
+    #[test]
+    fn base64_is_the_usual_one() {
+        let texts = [
+            "",
+            "f",
+            "fo",
+            "foo",
+            "foob",
+            "ssh-keygen -R \"[a]:22\"",
+            "é>?",
+        ];
+        let expected = [
+            "",
+            "Zg==",
+            "Zm8=",
+            "Zm9v",
+            "Zm9vYg==",
+            "c3NoLWtleWdlbiAtUiAiW2FdOjIyIg==",
+            "w6k+Pw==",
+        ];
+        assert_eq!(texts.map(|text| base64(text.as_bytes())), expected);
     }
 }

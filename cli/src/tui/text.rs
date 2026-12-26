@@ -47,6 +47,15 @@ pub fn cut_end(text: &str, cells: usize) -> String {
     }
 }
 
+/// Without its start if it is too long, for a text that is being typed.
+pub fn cut_start(text: &str, cells: usize) -> String {
+    match width(text) <= cells {
+        true => text.to_string(),
+        false if cells == 0 => String::new(),
+        false => format!("~{}", tail(text, cells - 1)),
+    }
+}
+
 /// Without its middle, for names: the end is what tells two hosts apart.
 pub fn cut_middle(text: &str, cells: usize) -> String {
     if width(text) <= cells || cells < 8 {

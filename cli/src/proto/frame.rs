@@ -7,10 +7,12 @@
 //! both cases. [`super::state::Scan::done`] keeps a server with very many ports far below it.
 
 use std::fmt;
-use std::io::{self, BufRead, Read};
+use std::io::{self, Read};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+use crate::wipe::wipe;
 
 /// In bytes, the newline included. The worst case of the design (60 hosts, 200 ports, 12
 /// tunnels) stays under a hundredth of it.
@@ -51,16 +53,24 @@ impl fmt::Display for ReadError {
 
 impl std::error::Error for ReadError {}
 
+/// Reads ahead by itself, and keeps nothing of a line that is done: it can be a typed answer.
 pub struct LineReader<R> {
     reader: R,
     line: Vec<u8>,
+    /// What came after the line, from `next` on.
+    ahead: Vec<u8>,
+    next: usize,
 }
 
-impl<R: BufRead> LineReader<R> {
+impl<R: Read> LineReader<R> {
+    const AHEAD: usize = 8 * 1024;
+
     pub fn new(reader: R) -> Self {
         Self {
             reader,
             line: Vec::new(),
+            ahead: Vec::with_capacity(Self::AHEAD),
+            next: 0,
         }
     }
 
@@ -72,28 +82,42 @@ impl<R: BufRead> LineReader<R> {
     /// without its newline was cut off and does not count.
     pub fn read<T: DeserializeOwned>(&mut self) -> Result<Option<T>, ReadError> {
         while self.line.last() != Some(&b'\n') {
-            let room = MAX_LINE - self.line.len();
-            if room == 0 {
+            if self.line.len() == MAX_LINE {
                 return Err(ReadError::TooLong);
             }
-            let read = (&mut self.reader)
-                .take(room as u64)
-                .read_until(b'\n', &mut self.line)
-                .map_err(ReadError::Io)?;
-            if read == 0 {
+            if self.next == self.ahead.len() && !self.read_ahead().map_err(ReadError::Io)? {
                 return Ok(None);
             }
+            let ahead = &mut self.ahead[self.next..];
+            let end = ahead.iter().position(|&byte| byte == b'\n');
+            let taken = end.map_or(ahead.len(), |end| end + 1);
+            let taken = taken.min(MAX_LINE - self.line.len());
+            self.line.extend_from_slice(&ahead[..taken]);
+            wipe(&mut ahead[..taken]);
+            self.next += taken;
         }
-        let message = serde_json::from_slice(&self.line).map_err(|_| ReadError::BadMessage);
-        self.line.clear();
-        message.map(Some)
+        let line = std::mem::take(&mut self.line);
+        let message = serde_json::from_slice(&line);
+        message.map(Some).map_err(|_| ReadError::BadMessage)
+    }
+
+    /// `false` at the end.
+    fn read_ahead(&mut self) -> io::Result<bool> {
+        self.next = 0;
+        self.ahead.resize(Self::AHEAD, 0);
+        let read = loop {
+            match self.reader.read(&mut self.ahead) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                read => break read,
+            }
+        };
+        self.ahead.truncate(*read.as_ref().unwrap_or(&0));
+        read.map(|read| read > 0)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::BufReader;
-
     use super::*;
     use crate::proto::{ActionId, ClientMessage};
 
@@ -122,9 +146,13 @@ mod tests {
 
     #[test]
     fn reads_line_by_line_and_drops_a_cut_off_end() {
-        // A small buffer, so that lines arrive in pieces.
-        let bytes = &b"\"a1\"\n\"a2\"\n\"a3\""[..];
-        let mut reader = LineReader::new(BufReader::with_capacity(3, bytes));
+        struct Pieces<'a>(&'a [u8]);
+        impl io::Read for Pieces<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                (&mut self.0).take(3).read(buf)
+            }
+        }
+        let mut reader = LineReader::new(Pieces(b"\"a1\"\n\"a2\"\n\"a3\""));
         assert_eq!(reader.read().unwrap(), Some(ActionId::from("a1")));
         assert_eq!(reader.read().unwrap(), Some(ActionId::from("a2")));
         assert_eq!(reader.read::<ActionId>().unwrap(), None);
@@ -146,10 +174,18 @@ mod tests {
             }
         }
         let slow = Slow(vec![b"1\"\n", b"", b"\"a"]);
-        let mut reader = LineReader::new(BufReader::new(slow));
+        let mut reader = LineReader::new(slow);
         let result = reader.read::<ActionId>();
         assert!(matches!(result, Err(ReadError::Io(_))), "{result:?}");
         assert_eq!(reader.read().unwrap(), Some(ActionId::from("a1")));
+    }
+
+    #[test]
+    fn a_line_that_is_done_leaves_nothing_behind() {
+        let mut reader = LineReader::new(&b"\"typed\"\n\"next\"\n"[..]);
+        assert_eq!(reader.read().unwrap(), Some(ActionId::from("typed")));
+        assert!(reader.line.is_empty());
+        assert_eq!(reader.ahead, b"\0\0\0\0\0\0\0\0\"next\"\n");
     }
 
     #[test]

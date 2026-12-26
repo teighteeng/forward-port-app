@@ -9,6 +9,10 @@ pub mod proto;
 pub mod scan;
 pub mod ssh;
 pub mod tui;
+pub mod wipe;
+
+#[global_allocator]
+static ALLOCATOR: wipe::WipingAllocator = wipe::WipingAllocator;
 
 /// The command name, from Cargo.toml.
 pub const NAME: &str = env!("CARGO_PKG_NAME");
