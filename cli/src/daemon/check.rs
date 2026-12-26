@@ -11,6 +11,7 @@
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use super::hosts::always_ends;
 use super::link::Report;
 use super::{Daemon, log};
 use crate::proto::HostId;
@@ -115,8 +116,10 @@ impl Daemon {
             is_second,
         });
         let master = link.master.clone();
+        let panics = self.panics("check");
         let test = move || {
-            let answers = master.answers();
+            // ssh still notices by itself, only later.
+            let answers = always_ends(panics, || master.answers(), true);
             reporter.send(Report::Tested { number, answers });
         };
         if let Err(e) = thread::Builder::new().spawn(test) {

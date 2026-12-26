@@ -223,18 +223,20 @@ pub fn reply_all(replies: &mut Vec<(Asker, Outcome)>, askers: Vec<Asker>, outcom
     replies.extend(askers.into_iter().map(|asker| (asker, outcome.clone())));
 }
 
-/// Also when it panics: without a result, no other scan of the same machine would ever start, and
-/// nobody would notice another program behind a port that is open to anyone.
-fn always_ends(panics: bool, scan: impl FnOnce() -> Scan) -> Scan {
-    let scan = || match panics {
+/// For work in a thread of its own that somebody waits for: also a panic has a result.
+pub fn always_ends<T>(panics: bool, work: impl FnOnce() -> T, otherwise: T) -> T {
+    let work = || match panics {
         true => panic!("a test wants this"),
-        false => scan(),
+        false => work(),
     };
-    catch_unwind(AssertUnwindSafe(scan)).unwrap_or_else(|_| {
-        log("a scan has panicked, it counts as failed");
-        let ssh_text = ForeignText::default();
-        Scan::Failed { ssh_text }
-    })
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or(otherwise)
+}
+
+/// Without a result, no other scan of the same machine would ever start, and nobody would notice
+/// another program behind a port that is open to anyone.
+fn failed_scan() -> Scan {
+    let ssh_text = ForeignText::default();
+    Scan::Failed { ssh_text }
 }
 
 /// Nothing goes through it any more.
@@ -771,8 +773,8 @@ impl Daemon {
     }
 
     /// Only in a test.
-    fn scan_panics(&self) -> bool {
-        set_by_a_test(&self.paths, "scan-panics").is_some()
+    pub fn panics(&self, what: &str) -> bool {
+        set_by_a_test(&self.paths, &format!("{what}-panics")).is_some()
     }
 
     /// Only for a host that is connected.
@@ -787,9 +789,9 @@ impl Daemon {
         let Some(reporter) = self.reporter(id) else {
             return;
         };
-        let panics = self.scan_panics();
+        let panics = self.panics("scan");
         let scan = move || {
-            let scan = always_ends(panics, || scan::server(&master));
+            let scan = always_ends(panics, || scan::server(&master), failed_scan());
             reporter.send(Report::Scanned(scan));
         };
         match thread::Builder::new().spawn(scan) {
@@ -857,9 +859,10 @@ impl Daemon {
             return;
         }
         let events = self.events.clone();
-        let panics = self.scan_panics();
+        let panics = self.panics("scan");
         let scan = move || {
-            let _ = events.send(Event::LocalScan(always_ends(panics, scan::this_machine)));
+            let scan = always_ends(panics, scan::this_machine, failed_scan());
+            let _ = events.send(Event::LocalScan(scan));
         };
         match thread::Builder::new().spawn(scan) {
             Ok(_) if self.state.local_scan == Scan::NotScanned => {
