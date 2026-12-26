@@ -39,6 +39,98 @@ fn wait_until_answers(world: &World, port: u16, program: &str) {
     }
 }
 
+/// There is no question on the command line, so it names the program and agrees to no other one.
+#[test]
+fn a_command_opens_a_port_to_anyone_for_the_program_that_it_names() {
+    let (world, here, mut client) = with_local_tool();
+    let (port, server) = (server_port(), server_port());
+    let run = |words: &[&str]| {
+        let args = [words, &["--anyone", "--yes", "--json"]].concat();
+        let output = world.home.fwd(&args).output().unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        let outcome = serde_json::from_slice(&output.stdout);
+        (output.status.success(), text, outcome.map(failure).ok())
+    };
+    let (local, remote) = (port.to_string(), server.to_string());
+    let expose = ["expose", HOST, &local, &remote];
+    let named_first = |name: &str| {
+        format!(
+            "fwd: opening port {server} on rig to anyone who can reach it, for {name} on port \
+             {port} of this machine\n"
+        )
+    };
+
+    let settings = Action::ChangeSettings {
+        scan_every_seconds: Some(3600),
+        auto_reconnect: None,
+    };
+    assert!(is_done(&client.act("t", settings)));
+
+    // Nothing is there, and nobody knows what will come.
+    let (is_ok, text, error) = run(&expose);
+    assert!(!is_ok && error == Some(Error::NotPossible), "{text}");
+    assert!(
+        text.starts_with(&format!("fwd: no program has port {port}")),
+        "{text}"
+    );
+    let first = Program::start(&world, "first", port);
+    here.says(NO_SCAN);
+    let (is_ok, text, error) = run(&expose);
+    assert!(
+        !is_ok && matches!(error, Some(Error::Refused { .. })),
+        "{text}"
+    );
+    assert!(
+        text.contains("could not be scanned") && text.contains("open fwd"),
+        "{text}"
+    );
+    assert_eq!(world.state().tunnels, []);
+
+    here.says(A_SCAN);
+    let (is_ok, text, _) = run(&expose);
+    assert!(is_ok, "{text}");
+    assert_eq!(text, named_first("first"));
+    wait_until_answers(&world, server, "first");
+
+    drop(first);
+    let second = Program::start(&world, "second", port);
+    assert!(is_done(&client.act("s", Action::Scan { host_id: None })));
+    let is_closed = |state: &State| matches!(state.tunnels[0].status, TunnelStatus::Closed { .. });
+    let id = client.wait_for_state(is_closed).tunnels[0].id.0.clone();
+    // Yet another one, while the tunnel still shows the second.
+    drop(second);
+    let third = Program::start(&world, "third", port);
+    let (is_ok, text, _) = run(&["start", &id]);
+    assert!(is_ok, "{text}");
+    assert_eq!(text, named_first("third"));
+    wait_until_answers(&world, server, "third");
+    drop(third);
+
+    // The program changes after it was named: the second scan of the three is the daemon's last
+    // look before it opens the port.
+    world.ok(&["stop", &id]);
+    let fourth = Program::start(&world, "fourth", port);
+    assert!(is_done(&client.act("u", Action::Scan { host_id: None })));
+    let count = here.folder.join("count");
+    here.says(&format!(
+        "echo x >>{0}; if [ $(wc -l <{0}) = 1 ]; then real \"$@\"; else real \"$@\" | sed \
+         's/\"fourth\"/\"fifth\"/'; fi",
+        count.display()
+    ));
+    let (is_ok, text, error) = run(&expose);
+    assert_eq!(
+        text.lines().next().unwrap(),
+        named_first("fourth").trim_end()
+    );
+    let changed = Error::Closed {
+        reason: ClosedReason::ProgramChanged,
+        tunnel_id: None,
+    };
+    assert!(!is_ok && error == Some(changed), "{text}");
+    assert_eq!(ask(server), None);
+    drop(fourth);
+}
+
 /// It needs a connection, and one that comes from it is not the user who starts what has waited.
 #[test]
 fn a_scan_command_does_not_open_the_ports_that_wait_for_the_user() {

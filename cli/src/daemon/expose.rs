@@ -237,8 +237,15 @@ impl Daemon {
             let tunnel_id = Some(id);
             return self.reply(asker, refuse(Error::Refused { reason, tunnel_id }));
         }
+        // The list of ports can be newer than what the tunnel shows.
+        let scan = &self.state.local_scan;
+        let is_listed = |name: &Option<Label>| {
+            let listed = Here::look_first(scan, tunnel.local_port, None).behind;
+            listed.is_some_and(|listed| listed.program == *name)
+        };
         if let (Some(program), Some(now)) = (&program, &tunnel.program)
             && program.name.as_ref() != Some(now)
+            && !is_listed(&program.name)
         {
             self.scan_this_machine(None);
             let reason = ClosedReason::ProgramChanged;
