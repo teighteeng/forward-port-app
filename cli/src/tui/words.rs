@@ -2,11 +2,12 @@
 //! Names inside them are cut, so that one long name cannot fill the screen.
 
 pub mod ask;
+pub mod help;
 pub mod settings;
 pub mod tunnels;
 
 use super::lists;
-use super::text::cut_middle;
+use super::text::{cut_middle, width};
 use crate::NAME;
 use crate::client::Update;
 use crate::proto::action::OpenTo;
@@ -179,15 +180,30 @@ impl Down {
     }
 }
 
-pub fn too_small(width: u16, height: u16) -> Message {
-    message(
-        "Terminal too small",
-        format!(
-            "This one is {width} columns by {height} rows. Make it 80 by 24 or larger. Your \
-             tunnels keep running."
+pub fn too_small(width: u16, height: u16, least: (u16, u16)) -> Message {
+    let stays = "Your tunnels keep running.";
+    match width < least.0 {
+        true => message(
+            "Terminal too narrow",
+            format!(
+                "This one is {} wide. Make it {} or wider. {stays}",
+                count(width.into(), "column"),
+                least.0
+            ),
         ),
-    )
+        false => message(
+            "Terminal too short",
+            format!(
+                "This one is {} tall. Make it {} or taller. {stays}",
+                count(height.into(), "row"),
+                least.1
+            ),
+        ),
+    }
 }
+
+/// In place of lines that have no room. What it stands for must never be missing without a word.
+pub const MORE_TEXT: &str = "(more: make the terminal higher)";
 
 /// While a dialog is open that has no room.
 pub fn too_small_to_ask(width: u16, height: u16) -> Message {
@@ -281,7 +297,7 @@ pub fn host_short(state: &State, host: &Host, client: Option<&ClientId>) -> Stat
 }
 
 /// At the top of the host's own pane.
-pub fn host_long(host: &Host, client: Option<&ClientId>) -> Status {
+pub fn host_long(host: &Host, client: Option<&ClientId>, is_tiny: bool) -> Status {
     match &host.connection {
         _ if host.touch_key.is_some() => status("! touch your key", Tone::Warning),
         Connection::NotConnected => status("not connected", Tone::Plain),
@@ -290,6 +306,9 @@ pub fn host_long(host: &Host, client: Option<&ClientId>) -> Status {
             status("! waiting for login", Tone::Warning)
         }
         Connection::LoggingIn { .. } => status("logging in", Tone::Plain),
+        Connection::Connected { response_ms } if is_tiny => {
+            status(format!("{response_ms} ms"), Tone::Good)
+        }
         Connection::Connected { response_ms } => {
             status(format!("connected, {response_ms} ms"), Tone::Good)
         }
@@ -709,11 +728,26 @@ pub fn port(port: &ListeningPort, reached: Option<&ListeningPort>, has_tunnel: b
 }
 
 /// "1-10 of 14".
-pub fn range(first: usize, last: usize, all: usize, left_out: usize, may_miss: bool) -> String {
-    match (left_out, may_miss) {
-        (0, false) => format!("{first}-{last} of {all}"),
-        (0, true) => format!("{first}-{last} of {all}, there may be more"),
-        _ => format!("{first}-{last} of {all}, {left_out} more not listed"),
+pub fn range(
+    first: usize,
+    last: usize,
+    all: usize,
+    left_out: usize,
+    may_miss: bool,
+    cells: usize,
+) -> String {
+    let range = format!("{first}-{last} of {all}");
+    let [long, short] = match (left_out, may_miss) {
+        (0, false) => return range,
+        (0, true) => [", there may be more".into(), ", maybe more".into()],
+        _ => [
+            format!(", {left_out} more not listed"),
+            format!(", {left_out} not listed"),
+        ],
+    };
+    match width(&range) + width(&long) <= cells {
+        true => range + &long,
+        false => range + &short,
     }
 }
 
@@ -743,6 +777,26 @@ pub fn hidden(above: usize, below: usize) -> Vec<Status> {
     };
     let parts = [part(above, "above"), part(below, "more below")];
     parts.into_iter().flatten().collect()
+}
+
+/// Of the tunnels of all hosts, when there is no room for both numbers.
+pub fn hidden_in_all(number: usize) -> Vec<Status> {
+    (number > 0)
+        .then(|| status(format!("{number} more"), Tone::Plain))
+        .into_iter()
+        .collect()
+}
+
+/// Who can connect, if that can be anyone, else what the tunnel does. For one narrow column.
+pub fn tunnel_state(it: &Tunnel) -> Status {
+    match who(it) {
+        Some(who) if lists::maybe_anyone(it) => who,
+        _ if it.status == TunnelStatus::Reconnecting => status("retrying", Tone::Plain),
+        _ => match tunnel(it) {
+            Status { text, tone } if text == "not open yet" => status("not open", tone),
+            state => state,
+        },
+    }
 }
 
 /// What the tunnel does. Who can connect is [`who`].

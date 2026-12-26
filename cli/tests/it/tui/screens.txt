@@ -22,7 +22,7 @@
 │                          │├──────────────────────────────────────────────────┤
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
- x cancel  tab next pane  t all tunnels  q quit, tunnels stay
+ x cancel  tab next pane  t all tunnels  ? help  q quit, tunnels stay
 
 ## Reconnecting
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -48,7 +48,7 @@
 │                          │├──────────────────────────────────────────────────┤
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
- tab next pane  t all tunnels  q quit, tunnels stay
+ tab next pane  t all tunnels  ? help  q quit, tunnels stay
 
 ## Scan failed
 ┌─ Hosts 9 ────────────────┐┌─ pine-metrics ───────────────────────────────────┐
@@ -74,7 +74,7 @@
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
  p forward a port by number  r rescan  tab next pane  1 2 port lists
- t all tunnels  q quit, tunnels stay
+ t all tunnels  ? help  q quit, tunnels stay
 
 ## Two programs on one port
 ┌─ Hosts 9 ────────────────┐┌─ pine-metrics ───────────────────────────────────┐
@@ -100,7 +100,7 @@
 │                          ││  ssh reaches java on port 8080, not this one     │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
  up/down move  / filter  r rescan  tab next pane  1 2 port lists  t all tunnels
- q quit, tunnels stay
+ ? help  q quit, tunnels stay
 
 ## Forward refused
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -125,7 +125,7 @@
 │                          │├────────────────────────────────────── 1-9 of 14 ─┤
 │                          ││  redis-server, not saved                         │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
- up/down move  enter retry  x remove  tab next pane  t all tunnels
+ up/down move  enter retry  x remove  tab next pane  t all tunnels  ? help
  q quit, tunnels stay
 
 ## Host added
@@ -152,7 +152,7 @@
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  up/down move  enter open  / filter  a add host  d disconnect  h hide host
- , settings  t all tunnels  q quit, tunnels stay
+ , settings  t all tunnels  ? help  q quit, tunnels stay
 
 ## Login shell failed
 ┌─ * Hosts 9 ──────────────────────────────────────────────────────────────────┐
@@ -178,7 +178,7 @@
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  up/down move  enter open  / filter  a add host  d disconnect  h hide host
- , settings  t all tunnels  q quit, tunnels stay
+ , settings  t all tunnels  ? help  q quit, tunnels stay
 
 ## Saved tunnels need a newer build
 ┌─ * Hosts 9 ──────────────────────────────────────────────────────────────────┐
@@ -204,7 +204,7 @@
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  up/down move  enter open  / filter  a add host  d disconnect  h hide host
- , settings  t all tunnels  q quit, tunnels stay
+ , settings  t all tunnels  ? help  q quit, tunnels stay
 
 ## Added hosts need a newer build
 ┌─ * Hosts 11 ─────────────────────────────────────────────────────────────────┐
@@ -230,7 +230,7 @@
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  up/down move  enter open  / filter  a add host  d disconnect  h hide host
- , settings  t all tunnels  q quit, tunnels stay
+ , settings  t all tunnels  ? help  q quit, tunnels stay
 
 ## Expose, confirming
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -256,7 +256,7 @@
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
  up/down move  / filter  r rescan  tab next pane  1 2 port lists  t all tunnels
- q quit, tunnels stay
+ ? help  q quit, tunnels stay
 
 ## From a newer daemon
 ┌─ Hosts 1 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -282,7 +282,7 @@
 │                          │├──────────────────────────────────────────────────┤
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
- enter connect  tab next pane  t all tunnels  q quit, tunnels stay
+ enter connect  tab next pane  t all tunnels  ? help  q quit, tunnels stay
 
 ## Hosts dropped
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -308,7 +308,7 @@
 │                          │├──────────────────────────────────────────────────┤
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
- enter log in  tab next pane  t all tunnels  q quit, tunnels stay
+ enter log in  tab next pane  t all tunnels  ? help  q quit, tunnels stay
 
 ## Several problems
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -334,7 +334,7 @@
 │                          ││  python3, not saved                              │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
  up/down move  x stop  s save  c copy address  tab next pane  1 2 port lists
- t all tunnels  q quit, tunnels stay
+ t all tunnels  ? help  q quit, tunnels stay
 
 ## No tunnels
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -360,7 +360,7 @@
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
  up/down move  / filter  r rescan  tab next pane  1 2 port lists  t all tunnels
- q quit, tunnels stay
+ ? help  q quit, tunnels stay
 
 ## Host key changed
 ┌─ Hosts 9 ────────────────┐┌─ * atlas-staging ────────────────────────────────┐
@@ -385,7 +385,7 @@
 │                          ││                                                  │
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
- enter see what changed  r try again  tab next pane  t all tunnels
+ enter see what changed  r try again  tab next pane  t all tunnels  ? help
  q quit, tunnels stay
 
 ## Login open in a terminal
@@ -412,7 +412,7 @@
 │                          ││                                                  │
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
- tab next pane  t all tunnels  q quit, tunnels stay
+ tab next pane  t all tunnels  ? help  q quit, tunnels stay
 
 ## Host key of a jump host changed
 ┌─ Hosts 9 ────────────────┐┌─ * maple-db ─────────────────────────────────────┐
@@ -464,7 +464,7 @@
 │                          ││                                                  │
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
- x cancel  tab next pane  t all tunnels  q quit, tunnels stay
+ x cancel  tab next pane  t all tunnels  ? help  q quit, tunnels stay
 
 ## Remove a host
 ┌─ * Hosts 10 ─────────────────────────────────────────────────────────────────┐
@@ -542,7 +542,7 @@
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  up/down move  enter open  / filter  a add host  d disconnect  h hide host
- , settings  t all tunnels  q quit, tunnels stay
+ , settings  t all tunnels  ? help  q quit, tunnels stay
 
 ## 60 hosts before any is open
 ┌─ * Hosts 60 ──────────────────────────────────────────────────── ! 11 above ─┐
@@ -568,7 +568,7 @@
 │> ash-db                                                          not checked │
 └────────────────────────────────────────────────────────────── 29 more below ─┘
  up/down move  enter open  / filter  a add host  h hide host  , settings
- t all tunnels  q quit, tunnels stay
+ t all tunnels  ? help  q quit, tunnels stay
 
 ## Disconnect with tunnels, beside a host
 ┌─ * Hosts 9 ──────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -671,7 +671,7 @@
 │                          ││  rapportd on 0.0.0.0:49152                       │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
  up/down move  enter expose, server only  e open to anyone  p pick server port
- / filter  r rescan  tab next pane  1 2 port lists  t all tunnels
+ / filter  r rescan  tab next pane  1 2 port lists  t all tunnels  ? help
  q quit, tunnels stay
 
 ## This machine, only ports of the system
@@ -686,9 +686,8 @@
 │  cedar-build   reachable ││*  1 Server ports 14   [ 2 This machine 0 ]       │
 │  edge-gate     reachable ││                                                  │
 │  maple-db    not checked ││                                                  │
-│  maple-cache not checked ││                                                  │
-│  old-wiki    unreachable ││  Nothing to expose                               │
-│                          ││                                                  │
+│  maple-cache not checked ││  Nothing to expose                               │
+│  old-wiki    unreachable ││                                                  │
 │                          ││  Only programs of the system are listening on    │
 │                          ││  this machine. Press v to see them.              │
 │                          ││                                                  │
@@ -698,7 +697,8 @@
 │                          │├──────────────────────────────────────────────────┤
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
- r rescan  tab next pane  1 2 port lists  t all tunnels  q quit, tunnels stay
+ r rescan  tab next pane  1 2 port lists  t all tunnels  ? help
+ q quit, tunnels stay
 
 ## This machine, no scan tool
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -724,7 +724,7 @@
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
  p expose a port by number  tab next pane  1 2 port lists  t all tunnels
- q quit, tunnels stay
+ ? help  q quit, tunnels stay
 
 ## A scan that may miss ports
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -750,7 +750,7 @@
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
  up/down move  / filter  n port by number  r rescan  tab next pane
- 1 2 port lists  t all tunnels  q quit, tunnels stay
+ 1 2 port lists  t all tunnels  ? help  q quit, tunnels stay
 
 ## This machine, a scan that may miss ports
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -771,12 +771,12 @@
 │                          ││                                                  │
 │                          ││                                                  │
 │                          ││                                                  │
-│                          ││                                                  │
 │                          │├──────────────────── 1-4 of 4, there may be more ─┤
 │                          ││  node on 127.0.0.1:3000                          │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
  up/down move  x stop  s save  c copy address  / filter  n port by number
- r rescan  tab next pane  1 2 port lists  t all tunnels  q quit, tunnels stay
+ r rescan  tab next pane  1 2 port lists  t all tunnels  ? help
+ q quit, tunnels stay
 
 ## Expose a port by number
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -905,7 +905,7 @@
 │                          ││  postgres, saved                                 │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
  up/down move  enter start  p pick local port  x stop  s unsave
- a auto reconnect  tab next pane  1 2 port lists  t all tunnels
+ a auto reconnect  tab next pane  1 2 port lists  t all tunnels  ? help
  q quit, tunnels stay
 
 ## Another local port
@@ -1036,7 +1036,7 @@
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- esc clear filter  f pick host  q quit, tunnels stay
+ esc clear filter  f pick host  ? help  q quit, tunnels stay
 
 ## All tunnels, filtered
 ┌─ * Tunnels, all hosts ───────────────────────────────────────────────────────┐
@@ -1088,7 +1088,7 @@
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- esc hosts  q quit
+ esc hosts  ? help  q quit
 
 ## All tunnels, a damaged file
 ┌─ * Tunnels, all hosts ───────────────────────────────────────────────────────┐
@@ -1114,7 +1114,7 @@
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- esc hosts  q quit
+ esc hosts  ? help  q quit
 
 ## Pick a host
 ┌─ * Tunnels, all hosts ───────────────────────────────────────────────────────┐
@@ -1400,7 +1400,7 @@
    localhost:3000, for programs on atlas-staging, was sent to the clipboard. If
    pasting it gives nothing, your terminal does not allow that.
  up/down move  x stop  s save  c copy address  / filter  r rescan
- tab next pane  1 2 port lists  t all tunnels  q quit, tunnels stay
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay
 
 ## Opened in the browser
 ┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
@@ -1420,13 +1420,13 @@
 │                          ││>  5432  postgres       127.0.0.1  localhost:5432 │
 │                          ││   5672  beam.smp       0.0.0.0                   │
 │                          ││   6379  redis-server   127.0.0.1  localhost:6379 │
-│                          ││   8080  java           0.0.0.0                   │
-│                          │├────────────────────────────────────── 1-9 of 14 ─┤
+│                          │├────────────────────────────────────── 1-8 of 14 ─┤
 │                          ││  postgres on 127.0.0.1:5432                      │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
    Opening http://localhost:5432 in your browser.
  up/down move  x stop  s unsave  c copy address  o open in browser  / filter
- r rescan  tab next pane  1 2 port lists  t all tunnels  q quit, tunnels stay
+ r rescan  tab next pane  1 2 port lists  t all tunnels  ? help
+ q quit, tunnels stay
 
 ## Password of a jump host
 ┌─ Hosts 9 ────────────────┐┌─ * atlas-staging ────────────────────────────────┐
@@ -1530,7 +1530,625 @@
 │                          ││                                                  │
 │                          ││                                                  │
 └──────────────────────────┘└──────────────────────────────────────────────────┘
- x cancel  tab next pane  t all tunnels  q quit, tunnels stay
+ x cancel  tab next pane  t all tunnels  ? help  q quit, tunnels stay
+
+## Help
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│> ┌─ Keys ─────────────────────────────────────────────────────────────────┐──┤
+│  │  Server ports                       Marks                              │l │
+│  │  up/down    move                    !          needs a look            │g │
+│ O│  /          filter                  ?          nobody could check it   │g │
+│  │  r          rescan                  *          the pane in use         │g │
+│  │  tab        next pane               >          the row in use          │──┤
+│  │  1 2        port lists              ->         program on the server   │  │
+│  │  t          all tunnels             <-         program is here         │  │
+│  │  q          quit, tunnels stay      ~          a name goes on here     │  │
+│  │  ,          settings                                                   │  │
+│  │  shift-tab  pane before                                                │  │
+│  │  Q          stop all and quit                                          │  │
+│  │  pgup/pgdn  move by 10 rows                                            │2 │
+│  │  home/end   first and last row                                         │  │
+│  │                                                                        │9 │
+│  │ esc close                                                              │  │
+│  └────────────────────────────────────────────────────────────────────────┘  │
+│                          ││   9090  prometheus     127.0.0.1                 │
+│                          │├───────────────────────────────────── 1-11 of 14 ─┤
+│                          ││                                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+
+
+## Help, 60
+┌┌─ Keys ─────────────────────────────────────────────────┐┐
+││  Server ports                                          ││
+├│  up/down    move                                       │┤
+││  /          filter                                     ││
+││  r          rescan                                     ││
+││  tab        next pane                                  ││
+││  t          all tunnels                                ││
+├│  esc        hosts                                      │┤
+││  q          quit                                       ││
+││  ,          settings                                   ││
+││  shift-tab  pane before                                ││
+││  1 2        port lists                                 ││
+││  Q          stop all and quit                          ││
+││  pgup/pgdn  move by 10 rows                            ││
+││  home/end   first and last row                         ││
+││                                                        ││
+││  Marks                                                 ││
+││  !          needs a look                               ││
+││  ?          nobody could check it                      ││
+││  *          the pane in use                            ││
+├│  >          the row in use                             │┤
+││  ->         program on the server                      ││
+└│ esc close  pgup/pgdn scroll                            │┘
+ └───────────────────────────────────────── 2 more below ─┘
+
+## Help, 40
+┌┌─ Keys ─────────────────────────────┐┐
+││  Server ports                      ││
+├│  up/down    move                   │┤
+││  /          filter                 ││
+││  r          rescan                 ││
+││  tab        next pane              ││
+││  1 2        port lists             ││
+├│  t          all tunnels            │┤
+││  esc        hosts                  ││
+││  q          quit                   ││
+││  ,          settings               ││
+││  shift-tab  pane before            ││
+││  Q          stop all and quit      ││
+││  pgup/pgdn  move by 10 rows        ││
+││  home/end   first and last row     ││
+││                                    ││
+││  Marks                             ││
+││  !          needs a look           ││
+││  ?          nobody could check it  ││
+││  *          the pane in use        ││
+├│  >          the row in use         │┤
+││  ->         program on the server  ││
+└│ esc close  pgup/pgdn scroll        │┘
+ └───────────────────── 2 more below ─┘
+
+## Tunnels, 60
+┌─ < atlas-staging ────────────────────────────────────────┐
+│ deploy@192.0.2.17                       connected, 24 ms │
+├─ * Tunnels 3 ────────────────────────────────────────────┤
+│  This machine       Server                        Tunnel │
+│> localhost:5432  -> 5432  postgres             listening │
+│  localhost:6379  -> 6379  redis-server         listening │
+│  3000 node       <- 3000  server only          listening │
+├──────────────────────────────────────────────────────────┤
+│ [ 1 Server ports 14 ]   2 This machine 4                 │
+│     22  sshd               0.0.0.0                       │
+│     80  nginx              0.0.0.0                       │
+│    443  nginx              0.0.0.0                       │
+│   3100  grafana            127.0.0.1                     │
+│   4317  otelcol            127.0.0.1                     │
+│   5432  postgres           127.0.0.1      localhost:5432 │
+│   5672  beam.smp           0.0.0.0                       │
+│   6379  redis-server       127.0.0.1      localhost:6379 │
+│   8080  java               0.0.0.0                       │
+├────────────────────────────────────────────── 1-9 of 14 ─┤
+│  postgres, saved, reconnects                             │
+└──────────────────────────────────────────────────────────┘
+ up/down move  x stop  s unsave  c copy address
+ o open in browser  a auto reconnect  tab next pane
+ 1 2 port lists  t all tunnels  ? help  esc hosts  q quit
+
+## Tunnels, 40
+┌─ < atlas-staging ────────────────────┐
+│ deploy@192.0.2.17              24 ms │
+├─ * Tunnels 3 ────────────────────────┤
+│  This machine       Server     State │
+│> localhost:5432  -> 5432   listening │
+│  localhost:6379  -> 6379   listening │
+│  3000 node       <- 3000   listening │
+├──────────────────────────────────────┤
+│ [ 1 Server 14 ]  2 This machine 4    │
+│     22  sshd                         │
+│     80  nginx                        │
+│    443  nginx                        │
+│   3100  grafana                      │
+│   4317  otelcol                      │
+│   5432  postgres      localhost:5432 │
+│   5672  beam.smp                     │
+│   6379  redis-server  localhost:6379 │
+├────────────────────────── 1-8 of 14 ─┤
+│  postgres, saved, reconnects         │
+└──────────────────────────────────────┘
+ up/down move  x stop  s unsave
+ tab next pane  1 2 port lists
+ t all tunnels  ? help  esc hosts
+ q quit
+
+## Hosts, 60x12
+┌─ * Hosts 9 ──────────────────────────────────────────────┐
+│ Connected                                                │
+│>!atlas-staging                                 4 tunnels │
+│  pine-metrics                                  2 tunnels │
+│                                                          │
+│ Other hosts                                              │
+│  birch-web-1                                   reachable │
+│  birch-web-2                                   reachable │
+│  cedar-build                                   reachable │
+└─────────────────────────────────────────── 4 more below ─┘
+ up/down move  enter open  / filter  a add host  , settings
+ t all tunnels  ? help  q quit, tunnels stay
+
+## Hosts, 40x12
+┌─ * Hosts 9 ──────────────────────────┐
+│ Connected                            │
+│>!atlas-staging             4 tunnels │
+│  pine-metrics              2 tunnels │
+│                                      │
+│ Other hosts                          │
+│  birch-web-1               reachable │
+│  birch-web-2               reachable │
+│  cedar-build               reachable │
+└─────────────────────── 4 more below ─┘
+ up/down move  enter open  / filter
+ t all tunnels  ? help  q quit
+
+## Ports, 60x12
+┌─ < atlas-staging ────────────────────────────────────────┐
+│ deploy@192.0.2.17                       connected, 24 ms │
+├─ Tunnels 3, press t ─ ! 1 open to anyone ────────────────┤
+│*[ 1 Server ports 14 ]   2 This machine 4                 │
+│>    22  sshd               0.0.0.0                       │
+│     80  nginx              0.0.0.0                       │
+│    443  nginx              0.0.0.0                       │
+├────────────────────────────────────────────── 1-3 of 14 ─┤
+│  sshd on 0.0.0.0:22                                      │
+└──────────────────────────────────────────────────────────┘
+ up/down move  enter forward  p pick local port  / filter
+ r rescan  t all tunnels  ? help  esc hosts  q quit
+
+## Ports, 40x12
+┌─ < atlas-staging ────────────────────┐
+│ deploy@192.0.2.17              24 ms │
+├─ Tunnels 3 ─ ! 1 open to anyone ─────┤
+│*[ 1 Server 14 ]  2 This machine 4    │
+│>    22  sshd                         │
+│     80  nginx                        │
+│    443  nginx                        │
+├────────────────────────── 1-3 of 14 ─┤
+│  sshd on 0.0.0.0:22                  │
+└──────────────────────────────────────┘
+ up/down move  enter forward  / filter
+ ? help  esc hosts  q quit
+
+## Tunnels, 80x13
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging 4 tunnels │├─ * Tunnels 4 ────────────────────────────────────┤
+│  pine-metrics  2 tunnels ││  This machine       Server                Tunnel │
+│                          ││> 4000 python3    <- 4000  ! anyone     no answer │
+│ Other hosts              ││    python3 has stopped on this machine, but      │
+│  birch-web-1   reachable ││    port 4000 on atlas-staging is still open to   │
+│  birch-web-2   reachable ││    anyone.                                       │
+│  cedar-build   reachable │├──────────────────────────────── 3 more, press t ─┤
+│  edge-gate     reachable ││  python3, not saved                              │
+│  maple-db    not checked ││                                                  │
+└─────────── 2 more below ─┘└──────────────────────────────────────────────────┘
+ up/down move  x stop  s save  c copy address  t all tunnels  ? help  q quit
+
+## Tunnels, 40x12
+┌─ < atlas-staging ────────────────────┐
+│ deploy@192.0.2.17              24 ms │
+├─ * Tunnels 4 ────────────────────────┤
+│  This machine       Server     State │
+│> 4000 python3    <- 4000    ! anyone │
+│    python3 has stopped on this       │
+│    machine, but port 4000 on         │
+│    atlas-staging is still open to    │
+│    anyone.                           │
+└──────────────────── 3 more, press t ─┘
+ up/down move  x stop  t all tunnels
+ ? help  esc hosts  q quit
+
+## All tunnels, 40x12
+┌─ * Tunnels, all hosts ───────────────┐
+│  This machine       Server     State │
+│ Needs a look 3                       │
+│> 3000 node       <- 3000    ! closed │
+│  localhost:6379  -> 6379   no answer │
+├─── ! 1 open to anyone, 5 more below ─┤
+│  atlas-staging                       │
+│  (more: make the terminal higher)    │
+└──────────────────────────────────────┘
+ up/down move  e open to anyone
+ x keep closed  / filter  esc hosts
+ ? help  q quit
+
+## 80x16
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging 3 tunnels │├─ Tunnels 3, press t ─ ! 1 open to anyone ────────┤
+│ !pine-metrics   1 tunnel ││*[ 1 Server ports 14 ]   2 This machine 4         │
+│                          ││>    22  sshd           0.0.0.0                   │
+│ Other hosts              ││     80  nginx          0.0.0.0                   │
+│  birch-web-1   reachable ││    443  nginx          0.0.0.0                   │
+│  birch-web-2   reachable ││   3100  grafana        127.0.0.1                 │
+│  cedar-build   reachable ││   4317  otelcol        127.0.0.1                 │
+│  edge-gate     reachable ││   5432  postgres       127.0.0.1  localhost:5432 │
+│  maple-db    not checked ││   5672  beam.smp       0.0.0.0                   │
+│  maple-cache not checked │├────────────────────────────────────── 1-7 of 14 ─┤
+│  old-wiki    unreachable ││  sshd on 0.0.0.0:22                              │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  enter forward  p pick local port  / filter  r rescan
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay
+
+## 80x20
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│ !pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  3000 node       <- 3000  ! anyone     listening │
+│ Other hosts              ││  localhost:5432  -> 5432  postgres     listening │
+│  birch-web-1   reachable ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││*[ 1 Server ports 14 ]   2 This machine 4         │
+│  edge-gate     reachable ││>    22  sshd           0.0.0.0                   │
+│  maple-db    not checked ││     80  nginx          0.0.0.0                   │
+│  maple-cache not checked ││    443  nginx          0.0.0.0                   │
+│  old-wiki    unreachable ││   3100  grafana        127.0.0.1                 │
+│                          ││   4317  otelcol        127.0.0.1                 │
+│                          ││   5432  postgres       127.0.0.1  localhost:5432 │
+│                          │├────────────────────────────────────── 1-6 of 14 ─┤
+│                          ││  sshd on 0.0.0.0:22                              │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  enter forward  p pick local port  / filter  r rescan
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay
+
+## 80x23
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging 3 tunnels │├─ Tunnels 3 ──────────────────────────────────────┤
+│ !pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
+│                          ││  3000 node       <- 3000  ! anyone     listening │
+│ Other hosts              ││  localhost:5432  -> 5432  postgres     listening │
+│  birch-web-1   reachable ││  localhost:6379  -> 6379  redis-server listening │
+│  birch-web-2   reachable │├──────────────────────────────────────────────────┤
+│  cedar-build   reachable ││*[ 1 Server ports 14 ]   2 This machine 4         │
+│  edge-gate     reachable ││>    22  sshd           0.0.0.0                   │
+│  maple-db    not checked ││     80  nginx          0.0.0.0                   │
+│  maple-cache not checked ││    443  nginx          0.0.0.0                   │
+│  old-wiki    unreachable ││   3100  grafana        127.0.0.1                 │
+│                          ││   4317  otelcol        127.0.0.1                 │
+│                          ││   5432  postgres       127.0.0.1  localhost:5432 │
+│                          ││   5672  beam.smp       0.0.0.0                   │
+│                          ││   6379  redis-server   127.0.0.1  localhost:6379 │
+│                          ││   8080  java           0.0.0.0                   │
+│                          │├────────────────────────────────────── 1-9 of 14 ─┤
+│                          ││  sshd on 0.0.0.0:22                              │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ up/down move  enter forward  p pick local port  / filter  r rescan
+ tab next pane  1 2 port lists  t all tunnels  ? help  q quit, tunnels stay
+
+## Network changed, 40
+┌─ < atlas-staging ────────────────────┐
+│ deploy@~.0.2.17  reconnecting, try 3 │
+├──────────────────────────────────────┤
+│! The network changed. Reconnecting   │
+│  4 tunnels.                          │
+├─ Tunnels 3 ──────────────────────────┤
+│  This machine       Server     State │
+│  localhost:5432  -> 5432    retrying │
+│  localhost:6379  -> 6379    retrying │
+│  3000 node       <- 3000    retrying │
+├──────────────────────────────────────┤
+│*[ 1 Server ]  2 This machine 4       │
+│                                      │
+│  Waiting for the connection          │
+│                                      │
+│  The ports show again when           │
+│  atlas-staging is back.              │
+│                                      │
+│                                      │
+├──────────────────────────────────────┤
+│                                      │
+└──────────────────────────────────────┘
+ tab next pane  t all tunnels  ? help
+ esc hosts  q quit
+
+## Failed, 40
+┌─ < old-wiki ─────────────────────────┐
+│ root@198.51.100.80     ! unreachable │
+├──────────────────────────────────────┤
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│  Cannot reach old-wiki               │
+│                                      │
+│  198.51.100.80 did not answer on     │
+│  port 22. Check that the server is   │
+│  on, and that you are on the right   │
+│  network or VPN.                     │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+└──────────────────────────────────────┘
+ r try again  h hide host
+ t all tunnels  ? help  esc hosts
+ q quit
+
+## Forward, 40x8
+ ┌─ Forward sshd ─────────────────────┐
+ │ Choose the port it gets on this    │
+ │ machine.                           │
+ │                                    │
+ │ Host atlas-staging                 │
+ │ Local port  22                     │
+ │ enter forward  esc cancel          │
+ └────────────────────────────────────┘
+
+## Change port, 40x12
+┌┌─ Another port for com.northwind.~ ─┐┐
+││ Another port for                   ││
+││ com.northwind.payments.reconciliat ││
+││ ion.Main                           ││
+││ Choose the port it gets on         ││
+││ northwind-production-eu-central-1- ││
+││ postgres-replica-03. The tunnel    ││
+├│ starts with it.                    │┤
+││                                    ││
+││ Server port  8080                  ││
+└│ enter start  esc cancel            │┘
+ └────────────────────────────────────┘
+
+## Expose to anyone, 40x8
+ ┌─ ! Open port 4000 to anyone? ──────┐
+ │ Anyone who can reach atlas-staging │
+ │ will be able to connect to python3 │
+ │ on port 4000 on this machine.      │
+ │                                    │
+ │ enter cancel  s server only        │
+ │ y open to anyone                   │
+ └────────────────────────────────────┘
+
+## Settings, 40
+┌─ * Hosts 9 ──────────────────────────┐
+│ Connected                            │
+│> atlas-staging             3 tunnels │
+│  pine-metrics               1 tunnel │
+│┌─ Settings ─────────────────────────┐│
+││ > Scan for ports  every 10 seconds ││
+││   Reconnect dropped tunnels    yes ││
+││   Hidden hosts                   2 ││
+││                                    ││
+││ up/down move  enter change         ││
+││ esc close                          ││
+│└────────────────────────────────────┘│
+│  old-wiki                unreachable │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+└──────────────────────────────────────┘
+
+
+## Stop all, 40x12
+┌─ * Hosts 9 ──────────────────────────┐
+│┌─ ! Stop 4 tunnels and quit? ───────┐│
+││ 3 tunnels go to atlas-staging and  ││
+││ 1 to pine-metrics. To leave them   ││
+││ running, quit with q instead.      ││
+││                                    ││
+││ y stop all and quit                ││
+││ q quit, tunnels stay  esc cancel   ││
+│└────────────────────────────────────┘│
+│  edge-gate                 reachable │
+└─────────────────────── 3 more below ─┘
+
+
+## Remove a host, 40x12
+┌─ * Hosts 10 ─────────────────────────┐
+│  / spruce                            │
+│                                      │
+│ Other hosts                          │
+│> spruce-api                reachable │
+│                                      │
+│┌─ ! Remove spruce-api? ─────────────┐│
+││ It leaves your list. Nothing       ││
+││ changes on the server.             ││
+││                                    ││
+└│ enter cancel  y remove             │┘
+ └────────────────────────────────────┘
+
+## 39 columns
+
+
+
+
+
+
+
+
+  Terminal too narrow
+
+  This one is 39 columns wide. Make
+  it 40 or wider. Your tunnels keep
+  running.
+
+
+
+
+
+
+
+
+
+
+ q quit, tunnels stay
+
+## 11 rows
+
+
+
+  Terminal too short
+
+  This one is 11 rows tall. Make it 12 or taller. Your tunnels keep running.
+
+
+
+
+ q quit, tunnels stay
+
+## Both
+  Terminal too narrow
+
+  This one is 30 columns
+  wide. Make it 40 or wider.
+  Your tunnels keep running.
+ q quit, tunnels stay
+
+## The worst sum, (80, 13)
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging 3 tunnels │├─ Tunnels 3, press t ─ ! 1 open to anyone ────────┤
+│ !pine-metrics   1 tunnel ││*  1 Server ports 14   [ 2 This machine 4 ]       │
+│                          ││  / 0                                             │
+│ Other hosts              ││>  3000  node         ! open to anyone, port 3000 │
+│  birch-web-1   reachable │├─────────────────────────────────────── 1-1 of 5 ─┤
+│  birch-web-2   reachable ││  node on 127.0.0.1:3000                          │
+└─────────── 5 more below ─┘└──────────────────────────────────────────────────┘
+ ! A long notice that says what happened and why. A long notice that says what
+   happened and why. A long notice that says what happened and why. A long
+   (more: make the terminal higher)
+ up/down move  x stop  / filter  esc clear filter  ? help  q quit
+
+## The worst sum, (60, 13)
+┌─ < atlas-staging ────────────────────────────────────────┐
+│ deploy@192.0.2.17                       connected, 24 ms │
+├─ Tunnels 3, press t ─ ! 1 open to anyone ────────────────┤
+│*  1 Server ports 14   [ 2 This machine 4 ]               │
+│  / 0                                                     │
+│>  3000  node                 ! open to anyone, port 3000 │
+├─────────────────────────────────────────────── 1-1 of 5 ─┤
+│  node on 127.0.0.1:3000                                  │
+└──────────────────────────────────────────────────────────┘
+ ! A long notice that says what happened and why. A long
+   (more: make the terminal higher)
+ up/down move  x stop  s save  c copy address  / filter
+ esc clear filter  r rescan  t all tunnels  ? help  q quit
+
+## The worst sum, (40, 13)
+┌─ < atlas-staging ────────────────────┐
+│ deploy@192.0.2.17              24 ms │
+├─ Tunnels 3 ─ ! 1 open to anyone ─────┤
+│*  1 Server 14  [ 2 This machine 4 ]  │
+│  / 0                                 │
+│>  3000  node                ! anyone │
+├─────────────────────────── 1-1 of 5 ─┤
+│  node on 127.0.0.1:3000              │
+└──────────────────────────────────────┘
+ ! A long notice that says what
+   (more: make the terminal higher)
+ up/down move  x stop  / filter
+ esc clear filter  ? help  q quit
+
+## The worst sum, (80, 18)
+┌─ Hosts 9 ────────────────┐┌─ atlas-staging ──────────────────────────────────┐
+│ Connected                ││ deploy@192.0.2.17               connected, 24 ms │
+│>!atlas-staging 3 tunnels │├─ Tunnels 3, press t ─ ! 1 open to anyone ────────┤
+│ !pine-metrics   1 tunnel ││*  1 Server ports 14   [ 2 This machine 4 ]       │
+│                          ││  / 0                                             │
+│ Other hosts              ││>  3000  node         ! open to anyone, port 3000 │
+│  birch-web-1   reachable ││   4000  python3        127.0.0.1                 │
+│  birch-web-2   reachable │├─────────────────────────────────────── 1-2 of 5 ─┤
+│  cedar-build   reachable ││  node on 127.0.0.1:3000                          │
+└─────────── 4 more below ─┘└──────────────────────────────────────────────────┘
+ ! A long notice that says what happened and why. A long notice that says what
+   happened and why. A long notice that says what happened and why. A long
+   notice that says what happened and why. A long notice that says what
+   happened and why. A long notice that says what happened and why. A long
+   notice that says what happened and why. A long notice that says what
+   happened and why. A long notice that says what happened and why.
+ up/down move  x stop  s save  c copy address  / filter  esc clear filter
+ r rescan  tab next pane  1 2 port lists  t all tunnels  ? help  q quit
+
+## prompt-new-host-key, (40, 24)
+┌─ < atlas-staging ────────────────────┐
+│ deploy@~.0.2.17  ! waiting for login │
+├──────────────────────────────────────┤
+│┌─ Is this really atlas-staging? ────┐│
+││ This machine has not connected to  ││
+││ 192.0.2.17 before. Compare this    ││
+││ fingerprint with one from the      ││
+││ person who runs the server.        ││
+││                                    ││
+││ ED25519 fingerprint                ││
+││ SHA256:q7VxN2mPzR4tYb8KcLw0HsJd5fG ││
+││ a1eUo9iXn3vTyMkE                   ││
+││                                    ││
+││ If you trust it, it is saved in    ││
+││ ~/.ssh/known_hosts.                ││
+││                                    ││
+││ y trust and connect  esc cancel    ││
+│└────────────────────────────────────┘│
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+└──────────────────────────────────────┘
+
+
+## prompt-new-host-key, (40, 8)
+ ┌─ Is this really atlas-staging? ────┐
+ │ This machine has not connected to  │
+ │ 192.0.2.17 before. Compare this    │
+ │ fingerprint with one from the      │
+ │ person who runs the server.        │
+ │ y trust and connect  esc cancel    │
+ │ pgup/pgdn scroll                   │
+ └───────────────────── 7 more below ─┘
+
+## prompt-key-passphrase, (40, 24)
+┌─ < atlas-staging ────────────────────┐
+│ deploy@~.0.2.17  ! waiting for login │
+├──────────────────────────────────────┤
+│                                      │
+│┌─ Enter the passphrase for your k~ ─┐│
+││ Enter the passphrase for your key  ││
+││ Your key ~/.ssh/id_ed25519 is      ││
+││ locked. ssh on this machine needs  ││
+││ its passphrase to log in to        ││
+││ atlas-staging.                     ││
+││                                    ││
+││ Passphrase                         ││
+││ Nothing shows while you type. Used ││
+││ once and not saved.                ││
+││                                    ││
+││ enter unlock  esc cancel           ││
+│└────────────────────────────────────┘│
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+└──────────────────────────────────────┘
+
+
+## prompt-key-passphrase, (40, 8)
+ ┌─ Enter the passph~ ─ 3 more above ─┐
+ │ its passphrase to log in to        │
+ │ atlas-staging.                     │
+ │                                    │
+ │ Passphrase                         │
+ │ enter unlock  esc cancel           │
+ │ pgup/pgdn scroll                   │
+ └───────────────────── 2 more below ─┘
 
 ## Starting
 ┌─ Forward Port ───────────────────────────────────────────────────────────────┐

@@ -788,9 +788,11 @@ fn a_host_that_is_gone_ends_its_list() {
 #[test]
 fn an_open_port_out_of_sight_is_counted() {
     let mut screen = after("state-worst", "t end");
-    screen.size = (80, 20);
-    let text = screen.text();
-    assert!(text.contains("! 1 open to anyone, 3 above"), "{text}");
+    for size in [(80, 20), (80, 13), (60, 20), (40, 24), (40, 12)] {
+        screen.size = size;
+        let text = screen.text();
+        assert!(text.contains("! 1 open to anyone, "), "{text}");
+    }
 }
 
 // Settings

@@ -328,8 +328,6 @@ fn a_question_fits_a_small_terminal() {
     pty.resize(80, 12);
     read(&pty, "Enter the passphrase");
     pty.send(&format!("{TYPED}\r"));
-    pty.wait_for("Terminal too small");
-    pty.resize(80, 24);
     pty.wait_for("connected,");
 }
 

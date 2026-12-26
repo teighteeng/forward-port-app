@@ -7,9 +7,9 @@ use ratatui::style::{Color, Modifier, Style};
 use super::text::{cut_end, cut_middle, width};
 use super::view::{
     AllLine, AllPane, Block, Body, DetailBody, DetailPane, DialogBox, DialogLine, FilterLine, Hint,
-    HostLine, HostsPane, PortRow, Ports, TunnelRow, Tunnels, View,
+    HostLine, HostsPane, Layout, PortRow, Ports, TunnelRow, Tunnels, View,
 };
-use super::words::{Status, Tone};
+use super::words::{Status, Tone, help};
 
 /// Everything is readable without colour too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +36,9 @@ pub fn draw(view: &View, colors: Colors, buffer: &mut Buffer) {
             canvas.block(block, 0, 1);
         }
         Body::Panes { hosts, detail } => {
-            canvas.hosts(hosts);
+            if let Some(hosts) = hosts {
+                canvas.hosts(hosts);
+            }
             if let Some(detail) = detail {
                 canvas.detail(detail);
             }
@@ -175,15 +177,16 @@ impl Canvas<'_> {
     }
 
     fn block(&mut self, block: &Block, x: usize, y: usize) {
-        let x = x + Block::MARGIN;
+        let x = x + block.margin;
         let mut y = y + block.top;
         for line in &block.title {
             self.put(x, y, line, self.bold());
             y += 1;
         }
+        y += usize::from(!block.is_tight);
         for line in block.text.iter().chain(&block.quote) {
-            y += 1;
             self.put(x, y, line, Style::new());
+            y += 1;
         }
     }
 
@@ -305,44 +308,62 @@ impl Canvas<'_> {
         match &pane.body {
             DetailBody::Message(message) => self.block(message, frame.x, y + 1),
             DetailBody::Lists { tunnels, ports } => {
-                let y = self.tunnels(&frame, y, tunnels);
-                self.ports(&frame, y, ports);
+                let y = self.tunnels(&frame, y, tunnels, pane.is_tiny);
+                if let Some(ports) = ports {
+                    self.ports(&frame, y, ports, pane.is_tiny);
+                }
             }
         }
     }
 
     /// Returns the row after it.
-    fn tunnels(&mut self, frame: &Frame, y: usize, tunnels: &Tunnels) -> usize {
-        self.put(frame.x + 2, y, &format!(" {} ", tunnels.title), self.bold());
+    fn tunnels(&mut self, frame: &Frame, y: usize, tunnels: &Tunnels, is_tiny: bool) -> usize {
+        let after = self.put(frame.x + 2, y, &format!(" {} ", tunnels.title), self.bold());
+        if tunnels.is_short {
+            self.parts(after + 1, y, &tunnels.more);
+            return y + 1;
+        }
         let mut y = y + 1;
         if let Some(empty) = tunnels.empty {
             self.put(frame.x + 3, y, empty, Style::new());
         } else {
             self.put(frame.x + 3, y, "This machine", Style::new());
             self.put(frame.x + Self::SERVER, y, "Server", Style::new());
-            self.put_right(frame.end(), y, "Tunnel", Style::new());
+            let head = if is_tiny { "State" } else { "Tunnel" };
+            self.put_right(frame.end(), y, head, Style::new());
         }
         y += 1;
         for row in &tunnels.rows {
-            self.tunnel(frame, y, row);
+            self.tunnel(frame, y, row, is_tiny);
             for line in &row.notice {
                 y += 1;
                 self.put(frame.x + 5, y, line, Style::new());
             }
             y += 1;
         }
-        self.rule(frame, y, ["├", "┤"]);
-        self.more(frame, y, &tunnels.more);
+        // The frame is the rule when nothing is below.
+        let has_more_below = y + 2 < frame.height;
+        if has_more_below {
+            self.rule(frame, y, ["├", "┤"]);
+            self.put(frame.x + 3, y + 1, &tunnels.footer, Style::new());
+        }
+        let line = if has_more_below { y } else { frame.height - 1 };
+        self.more(frame, line, &tunnels.more);
         y + 1
     }
 
+    /// At the right end of a line.
     fn more(&mut self, frame: &Frame, y: usize, parts: &[Status]) {
+        let texts: Vec<_> = parts.iter().map(|part| part.text.as_str()).collect();
+        let cells = width(&texts.join(", ")) + 2;
+        self.parts(frame.end().saturating_sub(cells), y, parts);
+    }
+
+    fn parts(&mut self, x: usize, y: usize, parts: &[Status]) {
         if parts.is_empty() {
             return;
         }
-        let texts: Vec<_> = parts.iter().map(|part| part.text.as_str()).collect();
-        let cells = width(&texts.join(", ")) + 2;
-        let mut x = self.put(frame.end().saturating_sub(cells), y, " ", Style::new());
+        let mut x = self.put(x, y, " ", Style::new());
         for (number, part) in parts.iter().enumerate() {
             if number > 0 {
                 x = self.put(x, y, ", ", Style::new());
@@ -361,17 +382,20 @@ impl Canvas<'_> {
         self.put(frame.x + Self::SERVER, y, &row.server_port, Style::new());
     }
 
-    fn tunnel(&mut self, frame: &Frame, y: usize, row: &TunnelRow) {
+    fn tunnel(&mut self, frame: &Frame, y: usize, row: &TunnelRow, is_tiny: bool) {
         let middle = frame.x + Self::SERVER + 6;
         self.ports_of(frame, y, row);
         let end = frame.end();
         let (mut text, mut status) = (row.middle.text.clone(), row.status.text.clone());
-        if row.middle_is_warning {
+        if row.middle_is_warning && !is_tiny {
             status = cut_end(&status, end.saturating_sub(middle + width(&text) + 1));
         }
         let start = end.saturating_sub(width(&status));
         text = cut_end(&text, start.saturating_sub(middle + 1));
-        self.put(middle, y, &text, self.tone(row.middle.tone));
+        // There is no room for it. The status says who can connect, if that can be anyone.
+        if !is_tiny {
+            self.put(middle, y, &text, self.tone(row.middle.tone));
+        }
         self.put(start, y, &status, self.tone(row.status.tone));
         if row.current {
             self.mark(frame, y);
@@ -403,18 +427,30 @@ impl Canvas<'_> {
         if let Some(message) = &pane.message {
             return self.block(message, 0, y);
         }
-        let heads = [(3, "This machine"), (Self::SERVER, "Server")];
-        for (x, head) in heads.into_iter().chain([(Self::HOST, "Host")]) {
-            self.put(x, y, head, Style::new());
+        self.put(3, y, "This machine", Style::new());
+        self.put(Self::SERVER, y, "Server", Style::new());
+        let host = match pane.layout {
+            Layout::TwoPanes => Some(Self::HOST),
+            Layout::OnePane => Some(Self::MIDDLE + 1),
+            Layout::Tiny => None,
+        };
+        if let Some(host) = host {
+            self.put(host, y, "Host", Style::new());
         }
-        self.put_right(frame.end(), y, "Tunnel", Style::new());
+        let head = match pane.layout {
+            Layout::TwoPanes => "Tunnel",
+            _ => "State",
+        };
+        self.put_right(frame.end(), y, head, Style::new());
         for line in &pane.lines {
             y += 1;
             match line {
                 AllLine::Heading(text) => {
                     self.put(2, y, text, self.bold());
                 }
-                AllLine::Tunnel { row, host } => self.tunnel_of(&frame, y, row, host),
+                AllLine::Tunnel { row, host } => {
+                    self.tunnel_of(&frame, y, pane.layout, row, host);
+                }
             }
         }
         let rule = pane.height.saturating_sub(2 + pane.footer.len());
@@ -431,13 +467,24 @@ impl Canvas<'_> {
         }
     }
 
-    fn tunnel_of(&mut self, frame: &Frame, y: usize, row: &TunnelRow, host: &str) {
+    fn tunnel_of(&mut self, frame: &Frame, y: usize, layout: Layout, row: &TunnelRow, host: &str) {
         self.ports_of(frame, y, row);
-        let middle = cut_end(&row.middle.text, Self::HOST - Self::MIDDLE - 1);
-        self.put(Self::MIDDLE, y, &middle, self.tone(row.middle.tone));
-        // As wide as the longest status, with a blank.
-        let room = frame.width.saturating_sub(Self::HOST + 15);
-        self.put(Self::HOST, y, &cut_middle(host, room), Style::new());
+        match layout {
+            Layout::TwoPanes => {
+                let middle = cut_end(&row.middle.text, Self::HOST - Self::MIDDLE - 1);
+                self.put(Self::MIDDLE, y, &middle, self.tone(row.middle.tone));
+                // As wide as the longest status, with a blank.
+                let room = frame.width.saturating_sub(Self::HOST + 15);
+                self.put(Self::HOST, y, &cut_middle(host, room), Style::new());
+            }
+            Layout::OnePane => {
+                let room = frame.width.saturating_sub(43);
+                let host = cut_middle(host, room);
+                self.put(Self::MIDDLE + 1, y, &host, Style::new());
+            }
+            // The line below the list has it.
+            Layout::Tiny => {}
+        }
         self.put_status(frame.end(), y, &row.status);
         if row.current {
             self.mark(frame, y);
@@ -445,14 +492,14 @@ impl Canvas<'_> {
         }
     }
 
-    fn ports(&mut self, frame: &Frame, mut y: usize, ports: &Ports) {
+    fn ports(&mut self, frame: &Frame, mut y: usize, ports: &Ports, is_tiny: bool) {
         if ports.focused {
             self.put(frame.x + 1, y, "*", self.bold());
         }
         let mut x = frame.x + 2;
         for (tab, is_shown) in &ports.tabs {
             let style = if *is_shown { self.bold() } else { Style::new() };
-            x = self.put(x, y, tab, style) + 1;
+            x = self.put(x, y, tab, style) + usize::from(!is_tiny);
         }
         y += 1;
         if let Some(filter) = &ports.filter {
@@ -463,7 +510,7 @@ impl Canvas<'_> {
             self.block(message, frame.x, y);
         }
         for (number, row) in ports.rows.iter().enumerate() {
-            self.port(frame, y + number, row);
+            self.port(frame, y + number, row, is_tiny);
         }
         if let Some(system) = &ports.system {
             let text = cut_end(system, frame.width.saturating_sub(6));
@@ -478,21 +525,26 @@ impl Canvas<'_> {
         self.put(frame.x + 3, rule + 1, &footer, Style::new());
     }
 
-    fn port(&mut self, frame: &Frame, y: usize, row: &PortRow) {
+    fn port(&mut self, frame: &Frame, y: usize, row: &PortRow, is_tiny: bool) {
         let end = frame.end();
         let tunnel = row.tunnel.as_ref();
         let tunnel_start = tunnel.map_or(end, |tunnel| end - width(&tunnel.text).min(end));
         let address_cells = frame.width.saturating_sub(41).clamp(9, 15);
-        let program_cells = frame.width.saturating_sub(27 + address_cells);
+        let program_cells = match is_tiny {
+            true => frame.width,
+            false => frame.width.saturating_sub(27 + address_cells),
+        };
         let program = frame.x + 10;
         self.put_right(program - 2, y, &row.port, self.bold());
         let room = program_cells.min(tunnel_start.saturating_sub(program + 1));
         self.put(program, y, &cut_end(&row.program, room), Style::new());
 
+        let start = program + program_cells + 1;
+        // Else it is in the line below the list.
+        let has_room = |cells| tunnel.is_none() || start + cells < tunnel_start;
         let address = cut_middle(&row.address, address_cells - width(&row.more_addresses));
         let address = format!("{address}{}", row.more_addresses);
-        let start = program + program_cells + 1;
-        if tunnel.is_none() || start + width(&address) < tunnel_start {
+        if !is_tiny && has_room(width(&address)) {
             self.put(start, y, &address, Style::new());
         }
         if let Some(tunnel) = tunnel {
@@ -526,7 +578,12 @@ impl Canvas<'_> {
         }
         self.put(x, y, &format!("┌{rule}┐"), line);
         self.put(x, y + height - 1, &format!("└{rule}┘"), line);
-        let title = cut_end(&dialog.title, wide.saturating_sub(6));
+        // The count of the lines above is in the same line.
+        let count = match dialog.above {
+            0 => 0,
+            above => width(&format!(" {above} more above ")) + 1,
+        };
+        let title = cut_end(&dialog.title, wide.saturating_sub(6 + count));
         let style = line.add_modifier(Modifier::BOLD);
         self.put(x + 2, y, &format!(" {title} "), style);
 
@@ -554,6 +611,20 @@ impl Canvas<'_> {
                 DialogLine::Problem(text) => {
                     let style = self.color(Color::Red).add_modifier(Modifier::BOLD);
                     self.put(x + 2, y, text, style);
+                }
+                DialogLine::Help { left, right } => {
+                    for (x, line) in [(x + 3, left), (x + 38, right)] {
+                        match line {
+                            None => {}
+                            Some(help::Line::Heading(text)) => {
+                                self.put(x, y, text, self.bold());
+                            }
+                            Some(help::Line::Sign(sign, text)) => {
+                                self.put(x, y, sign, self.key());
+                                self.put(x + 11, y, text, Style::new());
+                            }
+                        }
+                    }
                 }
                 DialogLine::Row {
                     text,

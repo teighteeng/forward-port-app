@@ -227,19 +227,28 @@ fn colour_is_never_the_only_sign() {
         ] {
             let mut screen = Screen::of(name);
             screen.keys(keys);
-            let colored = screen.buffer(Colors::On);
-            let plain = screen.buffer(Colors::Off);
-            assert_eq!(lines(&colored), lines(&plain));
-            let mut reversed = false;
-            for cell in plain.content() {
-                assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset));
-                reversed |= cell.modifier.contains(Modifier::REVERSED);
-            }
-            assert!(reversed, "{name}, {keys}: no selected row");
-            for cell in colored.content() {
-                // Only the 16 of the terminal, which its owner picks.
-                assert!(!matches!(cell.fg, Color::Rgb(..) | Color::Indexed(_)));
-                assert_eq!(cell.bg, Color::Reset);
+            for size in [(80, 24), (60, 24), (40, 24), (40, 12)] {
+                screen.size = size;
+                let colored = screen.buffer(Colors::On);
+                let plain = screen.buffer(Colors::Off);
+                assert_eq!(lines(&colored), lines(&plain));
+                let mut reversed = false;
+                for cell in plain.content() {
+                    assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset));
+                    reversed |= cell.modifier.contains(Modifier::REVERSED);
+                }
+                // The row of a dialog has its own mark.
+                let text = lines(&plain).join("\n");
+                let is_marked = reversed || text.contains("│ > ");
+                assert!(
+                    is_marked,
+                    "{name}, {keys}, {size:?}: no selected row\n{text}"
+                );
+                for cell in colored.content() {
+                    // Only the 16 of the terminal, which its owner picks.
+                    assert!(!matches!(cell.fg, Color::Rgb(..) | Color::Indexed(_)));
+                    assert_eq!(cell.bg, Color::Reset);
+                }
             }
         }
     }

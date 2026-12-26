@@ -36,7 +36,10 @@ fn selected_port(screen: &mut Screen) -> Option<u16> {
     else {
         return None;
     };
-    let DetailBody::Lists { ports, .. } = detail.body else {
+    let DetailBody::Lists {
+        ports: Some(ports), ..
+    } = detail.body
+    else {
         return None;
     };
     let row = ports.rows.into_iter().find(|row| row.current)?;
@@ -129,7 +132,10 @@ fn a_key_means_what_the_picture_said() {
     let mut screen = Screen::of("state-main");
     screen.keys("down");
     let seen = screen.view();
-    let Body::Panes { hosts, .. } = &seen.body else {
+    let Body::Panes {
+        hosts: Some(hosts), ..
+    } = &seen.body
+    else {
         panic!("no hosts");
     };
     let is_current = |line: &&HostLine| matches!(line, HostLine::Host { current: true, .. });

@@ -17,11 +17,36 @@ pub use hosts::{HostLine, HostsPane};
 pub use keys::Hint;
 
 use super::app::{App, Command, Pane};
-use super::text::wrap;
-use super::words::{self, Message};
+use super::text::{cut_end, width, wrap};
+use super::words::{self, Message, Status};
 
-/// Below this there is only a text that says so, until task 14.
-pub const MIN_SIZE: (u16, u16) = (80, 24);
+/// Below this there is only a text that says so.
+pub const MIN_SIZE: (u16, u16) = (40, 12);
+
+/// What fits beside each other. How many rows there are is another matter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    /// The list of hosts, and one host beside it.
+    TwoPanes,
+    /// One of them at a time.
+    OnePane,
+    /// Also without the columns that another line repeats.
+    Tiny,
+}
+
+impl Layout {
+    pub fn of(wide: usize) -> Self {
+        match wide {
+            80.. => Self::TwoPanes,
+            50.. => Self::OnePane,
+            _ => Self::Tiny,
+        }
+    }
+
+    pub fn is_tiny(self) -> bool {
+        self == Self::Tiny
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct View {
@@ -61,8 +86,9 @@ pub enum Body {
     Plain(Block),
     /// One box with a message.
     Message { title: String, block: Block },
+    /// One of them, or both.
     Panes {
-        hosts: HostsPane,
+        hosts: Option<HostsPane>,
         detail: Option<DetailPane>,
     },
     /// The tunnels of all hosts.
@@ -72,41 +98,86 @@ pub enum Body {
 /// A message, wrapped, in the middle of the rows it gets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
+    /// The columns left of it.
+    pub margin: usize,
     /// Empty rows above it.
     pub top: usize,
     pub title: Vec<String>,
+    /// No blank line below the title, because there is no room for one.
+    pub is_tight: bool,
     pub text: Vec<String>,
     /// What ssh or a server wrote.
     pub quote: Vec<String>,
 }
 
 impl Block {
-    /// The columns left and right of it.
-    pub const MARGIN: usize = 3;
-
     fn new(message: &Message, width: usize, rows: usize) -> Self {
-        let wide = width.saturating_sub(2 * Self::MARGIN);
+        const MARGIN: usize = 3;
+        let wide = width.saturating_sub(2 * MARGIN);
         let narrow = wide.min(46);
-        let title = wrap(&message.title, narrow);
-        let text = wrap(&message.text, narrow);
+        let mut title = wrap(&message.title, narrow);
+        title.truncate(rows);
+        let mut text = wrap(&message.text, narrow);
         let mut quote: Vec<_> = (message.ssh_text.lines().iter())
             .flat_map(|line| wrap(line, wide))
             .collect();
         // The end of it says most.
         let room = rows.saturating_sub(title.len() + text.len() + 3);
-        quote.drain(..quote.len().saturating_sub(room));
+        let left_out = quote.len().saturating_sub(room);
+        quote.drain(..left_out);
         if !quote.is_empty() {
-            quote.insert(0, "ssh says:".into());
+            let head = match left_out {
+                0 => "ssh says:",
+                _ => "ssh says, the last lines:",
+            };
+            quote.insert(0, head.into());
             quote.insert(0, String::new());
+        } else if left_out > 0 {
+            text.push(words::MORE_TEXT.into());
         }
-        let height = title.len() + 1 + text.len() + quote.len();
+        let is_tight = title.len() + 1 + text.len() > rows;
+        let room = rows.saturating_sub(title.len() + usize::from(!is_tight));
+        let text = shortened(text, room, narrow);
+        let height = title.len() + usize::from(!is_tight) + text.len() + quote.len();
         Self {
+            margin: MARGIN,
             top: rows.saturating_sub(height + 1) / 2,
             title,
+            is_tight,
             text,
             quote,
         }
     }
+
+    /// Without a frame around it, in a terminal of any size. The last row is for keys.
+    fn plain(message: &Message, wide: usize, high: usize) -> Self {
+        const MARGIN: usize = 2;
+        let cells = wide.saturating_sub(2 * MARGIN);
+        let (title, text) = (wrap(&message.title, cells), wrap(&message.text, cells));
+        let height = title.len() + 1 + text.len();
+        Self {
+            margin: MARGIN,
+            top: (high / 3).min(high.saturating_sub(height + 1)),
+            title,
+            is_tight: false,
+            text,
+            quote: vec![],
+        }
+    }
+}
+
+/// Never without a word about the lines that have no room.
+fn shortened(mut lines: Vec<String>, most: usize, cells: usize) -> Vec<String> {
+    if lines.len() > most {
+        lines.truncate(most);
+        if let Some(last) = lines.last_mut() {
+            *last = match width(words::MORE_TEXT) <= cells {
+                true => words::MORE_TEXT.into(),
+                false => format!("{}~", cut_end(last, cells.saturating_sub(1))),
+            };
+        }
+    }
+    lines
 }
 
 /// A line with the filter above a list.
@@ -128,39 +199,38 @@ impl FilterLine {
 
 /// The whole screen for this size.
 pub fn build(app: &App, size: (u16, u16)) -> View {
+    let (wide, high) = (usize::from(size.0), usize::from(size.1));
+    let is_asked = app.dialog.is_some();
     if size.0 >= MIN_SIZE.0 && size.1 >= MIN_SIZE.1 {
         return panes(app, size);
     }
     // The keys of a dialog, or of what came in its place, must not turn into others here.
     let shows_dialog = size.0 >= dialog::MIN_SIZE.0 && size.1 >= dialog::MIN_SIZE.1;
-    let message = match app.dialog.is_some() && !shows_dialog {
+    let message = match is_asked && !shows_dialog {
         true => words::too_small_to_ask(size.0, size.1),
-        false => words::too_small(size.0, size.1),
+        false => words::too_small(size.0, size.1, MIN_SIZE),
     };
-    let block = Block::new(
-        &message,
-        size.0.into(),
-        usize::from(size.1).saturating_sub(1),
-    );
-    if app.dialog.is_some() && shows_dialog {
-        let set = keys::of(app);
+    let block = Block::plain(&message, wide, high);
+    if is_asked && shows_dialog {
+        let layout = Layout::of(wide);
+        let set = keys::of(app, layout);
         let mut view = View {
             body: Body::Plain(block),
             typing: set.typing,
-            more_keys: set.more,
+            more_keys: commands(set.more),
             ..empty(app, size)
         };
-        view.dialog = dialog::build(app, 0, size, &mut view.first);
+        view.dialog = dialog::build(app, wide, size, &mut view.first);
         return view;
     }
-    let keys = match (app.interrupted, app.dialog.is_some()) {
-        (true, _) => keys::of(app).hints,
+    let keys = match (app.interrupted, is_asked) {
+        (true, _) => keys::of(app, Layout::of(wide)).hints,
         (false, true) => vec![],
-        (false, false) => vec![keys::quit()],
+        (false, false) => vec![keys::quit(wide >= 22)],
     };
     View {
         body: Body::Plain(block),
-        keys: keys::rows(keys, size.0.into()),
+        keys: keys::rows(keys, wide),
         dialog: None,
         ..empty(app, size)
     }
@@ -171,8 +241,10 @@ fn empty(app: &App, (width, height): (u16, u16)) -> View {
         width,
         height,
         body: Body::Plain(Block {
+            margin: 0,
             top: 0,
             title: vec![],
+            is_tight: false,
             text: vec![],
             quote: vec![],
         }),
@@ -193,18 +265,20 @@ fn empty(app: &App, (width, height): (u16, u16)) -> View {
     }
 }
 
-/// The normal layout, for any size: [`build`] keeps it from the sizes it was not made for.
-pub fn panes(app: &App, size: (u16, u16)) -> View {
+/// Everything but [`Body::Plain`].
+fn panes(app: &App, size: (u16, u16)) -> View {
     let (wide, high) = (usize::from(size.0), usize::from(size.1));
+    let layout = Layout::of(wide);
     let mut view = empty(app, size);
-    let set = keys::of(app);
+    let set = keys::fit(keys::of(app, layout), wide, high);
     view.typing = set.typing;
-    view.more_keys = set.more;
-    let rows = keys::rows(set.hints, wide);
+    view.more_keys = commands(set.more);
     // An open dialog shows its own keys.
-    let in_dialog = app.dialog.is_some();
-    view.keys = if in_dialog { vec![] } else { rows };
-    view.notice = notice(app, wide);
+    view.keys = match app.dialog {
+        Some(_) => vec![],
+        None => keys::rows(set.hints, wide),
+    };
+    view.notice = notice(app, wide, high, view.keys.len().max(1));
     let below = view.keys.len().max(1) + view.notice.len();
     let high = high.saturating_sub(below);
 
@@ -220,28 +294,45 @@ pub fn panes(app: &App, size: (u16, u16)) -> View {
         view.dialog = dialog::build(app, wide, size, &mut view.first);
         return view;
     }
-    let left = match app.opened_host() {
-        None => wide,
+    // The columns of the list of hosts, and where the host beside it starts.
+    let (list, start) = match (app.opened_host(), layout) {
+        (None, _) => (wide, wide),
         // A third at 80 columns. A wide terminal has room for longer names.
-        Some(_) => (wide * 28 / 80).clamp(28.min(wide), 44),
+        (Some(_), Layout::TwoPanes) => {
+            let list = (wide * 28 / 80).clamp(28, 44);
+            (list, list)
+        }
+        (Some(_), _) if app.pane == Pane::Hosts => (wide, wide),
+        (Some(_), _) => (0, 0),
     };
-    let hosts = hosts::build(app, left, high, &mut view.first);
-    let detail = detail::build(app, left, wide - left, high, &mut view.first);
-    view.dialog = dialog::build(app, left, size, &mut view.first);
+    let hosts = (list > 0).then(|| hosts::build(app, list, high, &mut view.first));
+    let detail = match start < wide {
+        true => detail::build(app, start, wide - start, high, &mut view.first),
+        false => None,
+    };
+    view.dialog = dialog::build(app, start, size, &mut view.first);
     view.body = Body::Panes { hosts, detail };
     view
 }
 
-fn notice(app: &App, wide: usize) -> Vec<String> {
+fn commands(hints: Vec<Hint>) -> Vec<(KeyCode, Command)> {
+    hints.into_iter().flat_map(|hint| hint.commands).collect()
+}
+
+/// In a low terminal it gives way first, but never without a word.
+fn notice(app: &App, wide: usize, high: usize, keys: usize) -> Vec<String> {
+    /// What every list needs at least.
+    const PANE: usize = 9;
     let Some(notice) = &app.notice else {
         return vec![];
     };
-    let mut lines = wrap(&notice.text, wide.saturating_sub(4));
+    let cells = wide.saturating_sub(4);
+    let mut lines = wrap(&notice.text, cells);
     for line in &notice.ssh_text.lines()[notice.ssh_text.lines().len().saturating_sub(2)..] {
-        lines.extend(wrap(&format!("ssh: {line}"), wide.saturating_sub(4)));
+        lines.extend(wrap(&format!("ssh: {line}"), cells));
     }
-    lines.truncate(6);
-    lines
+    let most = high.saturating_sub(keys + PANE).clamp(1, 6);
+    shortened(lines, most, cells)
 }
 
 /// The first row to show, so that the selected one is on the screen and no room is left over.
@@ -259,7 +350,8 @@ fn window(first: usize, selected: Option<usize>, rows: usize, room: usize) -> us
 fn banner(texts: &[String], cells: usize, most: usize) -> Vec<(bool, String)> {
     let mut lines: Vec<(bool, String)> = Vec::new();
     for (number, text) in texts.iter().enumerate() {
-        let text = wrap(text, cells);
+        // Also the first one can be too long.
+        let text = shortened(wrap(text, cells), most.max(1), cells);
         let is_last = number + 1 == texts.len();
         if lines.len() + text.len() + usize::from(!is_last) > most && number > 0 {
             let more = wrap(&words::more_warnings(texts.len() - number), cells);
@@ -271,4 +363,21 @@ fn banner(texts: &[String], cells: usize, most: usize) -> Vec<(bool, String)> {
     }
     lines.truncate(most);
     lines
+}
+
+/// Tunnels that are out of sight, in as many words as there is room for. The ones that are open
+/// to anyone are always named.
+fn out_of_sight(open: usize, ways: [Vec<Status>; 2], cells: usize) -> Vec<Status> {
+    let [long, short] = ways;
+    let first: Vec<_> = (open > 0)
+        .then(|| words::hidden_open(open))
+        .into_iter()
+        .collect();
+    let with = |rest: Vec<Status>| [first.clone(), rest].concat();
+    let fits = |parts: &Vec<Status>| {
+        let text: usize = parts.iter().map(|part| width(&part.text) + 2).sum();
+        text <= cells
+    };
+    let long = with(long);
+    if fits(&long) { long } else { with(short) }
 }
