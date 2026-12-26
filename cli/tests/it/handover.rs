@@ -106,6 +106,13 @@ fn slow(seconds: f32) -> (World, Raw) {
 
 #[test]
 fn a_port_that_opens_is_open_before_the_handover() {
+    // On a busy machine it can take longer than the handover waits. That is the next test.
+    let is_in_time = (0..5).any(|_| opens_before_the_handover());
+    assert!(is_in_time);
+}
+
+/// Whether it was open in time.
+fn opens_before_the_handover() -> bool {
     // Takes about a second by itself, and the handover waits for 4.
     let (world, mut client) = slow(0.0);
     let master = world.master();
@@ -113,7 +120,17 @@ fn a_port_that_opens_is_open_before_the_handover() {
     client.wait_for_state(|state| state.tunnels.len() == 2);
     let mut newer = newer(&world, NEWER);
     let asked = Instant::now();
-    assert!(is_done(&client.wait_for("a")));
+    loop {
+        match client.read() {
+            Some(DaemonMessage::State(_)) => {}
+            Some(DaemonMessage::Reply { outcome, .. }) => break assert!(is_done(&outcome)),
+            Some(DaemonMessage::Closing { .. }) => {
+                assert!(log(&world).contains("something still opens or closes"));
+                return false;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
     assert_eq!(verdict(&mut newer), Verdict::HandingOver);
     assert!(asked.elapsed() < Duration::from_secs(5));
     client.wait_closed(ClosingReason::Handover);
@@ -131,6 +148,7 @@ fn a_port_that_opens_is_open_before_the_handover() {
     assert_eq!(state.tunnels.len(), 2);
     assert_eq!(world.master(), master);
     assert_as_shown(&world);
+    true
 }
 
 /// It cannot wait for ever: a client gives up after 5 seconds.

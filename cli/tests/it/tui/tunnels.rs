@@ -772,7 +772,6 @@ fn a_key_that_connects_says_that_a_port_opens_to_anyone() {
             assert!(screen.words_from(from).contains(&sentence), "{text}");
         }
         // "enter open" in the list of hosts does not say it, so it does not connect.
-        let mut state = state;
         state.tunnels[0].direction = Direction::Expose {
             asked_for: OpenTo::Anyone,
             who_can_connect: WhoCanConnect::Nobody,
