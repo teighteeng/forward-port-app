@@ -273,7 +273,9 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(rows[0].noticeChoices.map(\.isDefault), [false, true])
         XCTAssertEqual(
             rows[0].noticeChoices.map(\.command),
-            [.send(.allowAnyone("t3")), .send(.stop("t3"))])
+            [
+                .send(.allowAnyone("t3", program: ShownProgram(name: "node"))), .send(.stop("t3")),
+            ])
         XCTAssertEqual(rows[1].noticeChoices.map(\.title), ["Open Anyway", "Keep Closed"])
     }
 
@@ -519,7 +521,8 @@ final class ScreenTests: XCTestCase {
         }
         XCTAssertFalse(form.confirmIsDefault)
         XCTAssertEqual(
-            form.action(), .expose("h1", localPort: 4000, serverPort: 4000, openTo: .anyone))
+            form.action(),
+            .expose("h1", localPort: 4000, serverPort: 4000, openTo: .anyone, program: ShownProgram(name: "python3")))
     }
 
     func testTheFilterAlsoFindsHiddenPorts() throws {

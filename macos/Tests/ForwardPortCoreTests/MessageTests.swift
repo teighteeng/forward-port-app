@@ -33,7 +33,14 @@ final class MessageTests: XCTestCase {
             .showHost("h1"), .showHost(nil), .connect("h1"), .disconnect("h1"), .scan("h1"),
             .scan(nil), .forward("h1", serverPort: 3100, localPort: 3100),
             .expose("h1", localPort: 4000, serverPort: 4000, openTo: .serverOnly),
-            .start("t5"), .stop("t2"), .allowAnyone("t3"), .changePort("t3", port: 3001),
+            .expose(
+                "h1", localPort: 4000, serverPort: 4000, openTo: .anyone,
+                program: ShownProgram(name: "python3")),
+            .expose(
+                "h1", localPort: 4000, serverPort: 4000, openTo: .anyone, program: ShownProgram()),
+            .start("t5"), .stop("t2"), .allowAnyone("t3"),
+            .allowAnyone("t3", program: ShownProgram(name: "node")),
+            .changePort("t3", port: 3001),
             .changeTunnel("t2", saved: true),
             .changeTunnel("t1", autoReconnect: false, startAtLogin: false),
             .addHost(
@@ -55,7 +62,11 @@ final class MessageTests: XCTestCase {
             .action(id: "a2", .connect("h1")),
             .action(
                 id: "a1", .expose("h1", localPort: 4000, serverPort: 4000, openTo: .serverOnly)),
-            .action(id: "a2", .expose("h1", localPort: 4000, serverPort: 4000, openTo: .anyone)),
+            .action(
+                id: "a2",
+                .expose(
+                    "h1", localPort: 4000, serverPort: 4000, openTo: .anyone,
+                    program: ShownProgram(name: "python3"))),
             .answer(promptId: "p1", .text(Secret("not-a-real-password-1"))),
             .answer(promptId: "p2", .text(Secret("not-a-real-password-2"))),
             .answer(promptId: "p1", .cancel),

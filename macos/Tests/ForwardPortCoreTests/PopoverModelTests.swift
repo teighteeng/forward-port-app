@@ -165,7 +165,8 @@ final class PopoverModelTests: XCTestCase {
                 model.confirmForm(),
                 [
                     .send(
-                        .expose("h1", localPort: 4000, serverPort: 4000, openTo: .anyone))
+                        .expose(
+                            "h1", localPort: 4000, serverPort: 4000, openTo: .anyone, program: ShownProgram(name: "python3")))
                 ])
             XCTAssertNil(model.page.form)
         }

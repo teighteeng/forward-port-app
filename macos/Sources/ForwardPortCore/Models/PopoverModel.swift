@@ -144,6 +144,10 @@ public struct PopoverModel: Equatable, Sendable {
             self.state = state
             if case .host(let id) = screen, state.host(id) == nil { go(to: .hosts) }
             updateKeyChange()
+            if let why = page.form?.outdated(in: state) {
+                page.form = nil
+                notice = Notice(why)
+            }
         case .prompt(let prompt):
             return asked(prompt) + tellShownHost()
         case .reply(let id, let outcome):

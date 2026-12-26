@@ -67,6 +67,8 @@ public struct RemoteHost: Equatable, Sendable, Identifiable, Decodable {
     public var id: HostId
     public var name: String
     public var source: HostSource
+    /// Only for an added host: the SSH config has a host with this name too.
+    public var alsoInSshConfig: Bool?
     public var hidden: Bool
     /// Missing when the settings are not read.
     public var target: HostTarget?

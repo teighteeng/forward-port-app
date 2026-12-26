@@ -120,8 +120,13 @@ public struct TunnelRow: Equatable, Sendable, Identifiable {
         id = tunnel.id
         hostName = words.host
         pointsToServer = tunnel.isForward
+        var name = tunnel.programText
+        // The yes below counts for this program, so the row names it.
+        if case .closed = tunnel.status, name.isEmpty {
+            name = state.shownProgram(on: tunnel.localPort)?.name ?? ""
+        }
         let program: StatusLine =
-            tunnel.answering == .no ? .warning("No answer") : .plain(tunnel.programText)
+            tunnel.answering == .no ? .warning("No answer") : .plain(name)
         thisMac = Side(
             address: tunnel.isForward ? "localhost:\(tunnel.localPort)" : "\(tunnel.localPort)",
             line: tunnel.isForward ? tunnel.statusLine : program)
@@ -219,10 +224,14 @@ struct TunnelWords {
             notice = "The port is open. Checking who can connect."
         case .closed(let reason):
             notice = Self.closed(reason, tunnel, host: host)
+            let yes =
+                tunnel.program.map { ShownProgram(name: $0) }
+                ?? state.shownProgram(on: tunnel.localPort)
             var unsure = false
             if case .cannotTell = reason { unsure = true }
             choices = [
-                Choice(unsure ? "Open Anyway" : "Open to Anyone", .send(.allowAnyone(tunnel.id))),
+                Choice(unsure ? "Open Anyway" : "Open to Anyone", 
+                    .send(.allowAnyone(tunnel.id, program: yes))),
                 Choice("Keep Closed", .send(.stop(tunnel.id)), isDefault: true),
             ]
         case .refused(let refusal, let text):
@@ -241,6 +250,18 @@ struct TunnelWords {
             }
         case .opening, .reconnecting, .notRunning:
             break
+        }
+
+        // It was agreed to when the tunnel was made, and starting it does not ask again.
+        let start: String? =
+            switch tunnel.status {
+            case .stopped, .notRunning: "Starting it"
+            case .refused: "Trying again"
+            case .opening, .checking, .open, .reconnecting, .closed: nil
+            }
+        if let start, case .expose(.anyone, _) = tunnel.direction {
+            let opens = "\(start) opens \(port) to anyone."
+            notice = [notice, opens].compactMap { $0 }.joined(separator: " ")
         }
 
         // Whatever the tunnel does, an open port is never left out.

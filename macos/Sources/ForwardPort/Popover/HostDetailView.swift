@@ -17,6 +17,15 @@ struct HostDetailView: View {
                         BannerView(banner: touch, perform: model.perform)
                         Divider()
                     }
+                    if let sameName = host.sameName {
+                        Text(sameName)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                        Divider()
+                    }
                     if let tunnels = host.tunnels {
                         HostTunnelsView(model: model, tunnels: tunnels)
                         Divider()
