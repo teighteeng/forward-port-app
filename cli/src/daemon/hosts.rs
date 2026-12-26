@@ -3,6 +3,7 @@
 //! [`link`] and in threads for scans.
 
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
@@ -14,7 +15,7 @@ use super::expose::{Closing, Watch, set_who};
 use super::link::{self, Forward, Job, Report, Reporter, Spec};
 use super::login::Login;
 use super::probe::Behind;
-use super::{Asker, Daemon, Event, log};
+use super::{Asker, Daemon, Event, log, set_by_a_test};
 use crate::proto::action::OpenTo;
 use crate::proto::reply::Error;
 use crate::proto::state::{
@@ -220,6 +221,22 @@ pub fn failed(error: Error, ssh_text: ForeignText) -> Outcome {
 
 pub fn reply_all(replies: &mut Vec<(Asker, Outcome)>, askers: Vec<Asker>, outcome: &Outcome) {
     replies.extend(askers.into_iter().map(|asker| (asker, outcome.clone())));
+}
+
+/// For work in a thread of its own that somebody waits for: also a panic has a result.
+pub fn always_ends<T>(panics: bool, work: impl FnOnce() -> T, otherwise: T) -> T {
+    let work = || match panics {
+        true => panic!("a test wants this"),
+        false => work(),
+    };
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or(otherwise)
+}
+
+/// Without a result, no other scan of the same machine would ever start, and nobody would notice
+/// another program behind a port that is open to anyone.
+fn failed_scan() -> Scan {
+    let ssh_text = ForeignText::default();
+    Scan::Failed { ssh_text }
 }
 
 /// Nothing goes through it any more.
@@ -755,6 +772,11 @@ impl Daemon {
         Some(self.new_reporter(host_id, link.number))
     }
 
+    /// Only in a test.
+    pub fn panics(&self, what: &str) -> bool {
+        set_by_a_test(&self.paths, &format!("{what}-panics")).is_some()
+    }
+
     /// Only for a host that is connected.
     pub fn scan_host(&mut self, id: &HostId, asker: Option<Asker>) {
         let Some(link) = self.links.get_mut(id) else {
@@ -767,7 +789,11 @@ impl Daemon {
         let Some(reporter) = self.reporter(id) else {
             return;
         };
-        let scan = move || reporter.send(Report::Scanned(scan::server(&master)));
+        let panics = self.panics("scan");
+        let scan = move || {
+            let scan = always_ends(panics, || scan::server(&master), failed_scan());
+            reporter.send(Report::Scanned(scan));
+        };
         match thread::Builder::new().spawn(scan) {
             Ok(_) => {
                 let host = self.host(id);
@@ -833,8 +859,10 @@ impl Daemon {
             return;
         }
         let events = self.events.clone();
+        let panics = self.panics("scan");
         let scan = move || {
-            let _ = events.send(Event::LocalScan(scan::this_machine()));
+            let scan = always_ends(panics, scan::this_machine, failed_scan());
+            let _ = events.send(Event::LocalScan(scan));
         };
         match thread::Builder::new().spawn(scan) {
             Ok(_) if self.state.local_scan == Scan::NotScanned => {

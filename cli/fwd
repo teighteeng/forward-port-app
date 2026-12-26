@@ -31,8 +31,10 @@ if [ ! -x "$BIN" ] || [ "$now_sums" != "$old_sums" ]; then
   # A new build number forces cargo to recompile. It must differ from the last one.
   number="$(date +%s)"
   [ "$number" -gt "$old_number" ] 2>/dev/null || number=$((old_number + 1))
-  APP_BUILD="$number" cargo build --release --quiet --manifest-path "$CRATE/Cargo.toml" \
-    --target-dir "$TARGET" >&2 || die "build failed"
+  # In our folder: cargo and rustup obey settings in the folder they are called from and in those
+  # above it, and with these a project of somebody else could run its own code here.
+  (cd -- "$CRATE" && APP_BUILD="$number" cargo build --release --locked --quiet \
+    --manifest-path "$CRATE/Cargo.toml" --target-dir "$TARGET") >&2 || die "build failed"
   printf '%s\n%s\n' "$number" "$now_sums" >"$STAMP.$$" && mv -f "$STAMP.$$" "$STAMP" ||
     die "cannot write $STAMP"
 fi

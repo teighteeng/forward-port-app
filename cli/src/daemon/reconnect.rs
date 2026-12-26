@@ -418,6 +418,7 @@ impl Daemon {
         let Some(tunnel) = self.tunnel(id).cloned() else {
             return;
         };
+        let opens_to_anyone = tunnel.asks_for_anyone();
         let host_id = tunnel.host_id;
         let Some(run) = self.runs.get_mut(id) else {
             return;
@@ -429,6 +430,9 @@ impl Daemon {
                 run.watch.iter_mut().for_each(|w| w.waits_for_scan = false);
                 self.shut_tunnel(id, TunnelStatus::Stopped);
             }
+        } else if opens_to_anyone {
+            // A setting opens nothing to anyone: it stays stopped until the user starts it, or
+            // connects its host.
         } else if std::mem::take(&mut run.held) {
             if self.host(&host_id).connection == Connection::Dropped {
                 self.bring_back(&host_id);

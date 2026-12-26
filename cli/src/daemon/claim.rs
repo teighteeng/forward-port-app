@@ -3,7 +3,7 @@
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::thread;
@@ -61,6 +61,9 @@ impl Claim {
             _ => {}
         }
         let listener = UnixListener::bind(&socket_path).map_err(|e| fail(&socket_path, e))?;
+        // The folder keeps others out. This is for a folder whose rights somebody changes later.
+        fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))
+            .map_err(|e| fail(&socket_path, e))?;
         let socket_id = file_id(&socket_path).map_err(|e| fail(&socket_path, e))?;
         let claim = Self {
             lock,

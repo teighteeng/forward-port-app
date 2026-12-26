@@ -64,6 +64,29 @@ fn a_connection_that_answers_stays_and_its_ports_are_confirmed_again() {
     }
 }
 
+/// Then ssh is left to notice a dead one, and the ports are confirmed again as after an answer.
+#[test]
+fn a_test_that_panics_ends_too() {
+    let world = world(PUBLIC);
+    let mut client = exposes::client(&world);
+    // So that no other scan does it.
+    let settings = Action::ChangeSettings {
+        scan_every_seconds: Some(3600),
+        auto_reconnect: None,
+    };
+    assert!(is_done(&client.act("s", settings)));
+    let tunnel = open(&mut client, program("hello"), OpenTo::Anyone);
+    let hook = world.home.paths().state_dir.join("test-check-panics");
+    fs::write(hook, "1").unwrap();
+    check(&mut client, CheckCause::WokeUp);
+    assert_eq!(
+        who(get(client.state.as_ref().unwrap(), &tunnel.id)),
+        WhoCanConnect::NotConfirmed
+    );
+    client.wait_for_state(|state| who(get(state, &tunnel.id)) == WhoCanConnect::Anyone);
+    assert!(log(&world).contains("a test wants this"));
+}
+
 /// The clock alone closes nothing, and neither does one test without an answer.
 #[test]
 fn after_a_sleep_a_dead_connection_is_closed_after_the_second_test() {

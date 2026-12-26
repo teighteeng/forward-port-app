@@ -7,7 +7,9 @@
 //! - The thread of a connection writes what it is about to open. All the rest comes from the
 //!   daemon's own thread, in [`Daemon::write_journal`], after every event and before any client
 //!   hears of it.
-//! - A file that cannot be written is deleted: without one, the next daemon closes everything.
+//! - A file that cannot be written is deleted: without one, the next daemon closes everything. In
+//!   a folder that cannot be written, the text is put into the old file. Until it
+//!   can be replaced again, that is tried every 2 seconds.
 //! - One from a newer build is replaced like a damaged one: every connection from before is closed
 //!   by then, so nothing in it is true any more. Left alone, it would make that newer build open
 //!   ports again that the user has closed meanwhile.
@@ -15,9 +17,9 @@
 //! The file does not have to survive a crash of the system, because no connection does.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -179,6 +181,17 @@ pub fn delete(paths: &Paths) {
     let _ = fs::remove_file(paths.session_file());
 }
 
+/// Not in one step: half of it counts as damaged, and then the next daemon closes everything.
+fn overwrite(file: &Path, text: &[u8]) -> io::Result<()> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(file)?;
+    // Without room for it, the file is at least empty now.
+    let _ = file.write_all(text);
+    Ok(())
+}
+
 /// Shared with the threads of the connections.
 pub struct Journal {
     file: PathBuf,
@@ -231,7 +244,9 @@ impl Journal {
         let written = replace_file_fast(&self.file, &text);
         if let Err(e) = &written {
             // The old one would let a daemon trust what is not true any more.
-            let _ = fs::remove_file(&self.file);
+            if fs::remove_file(&self.file).is_err() {
+                let _ = overwrite(&self.file, &text);
+            }
             if !now.is_unwritten {
                 log(&format!("cannot write session.json, so nothing opens: {e}"));
             }

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use app::tui::text::width;
 
 /// For slow machines. Nothing here takes that long.
-pub const LIMIT: Duration = Duration::from_secs(15);
+pub const LIMIT: Duration = Duration::from_secs(40);
 
 pub struct Pty {
     /// Missing after [`Pty::hang_up`].

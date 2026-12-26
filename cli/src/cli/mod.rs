@@ -94,8 +94,9 @@ fn usage(command: Option<&str>) -> String {
     );
     if matches!(command, None | Some("expose" | "start")) {
         text += "  --anyone --yes with expose: open it to anyone who can reach the server, also when nobody
-                 can tell who that is. With start: the same, for a tunnel that was closed
-                 because of that, or because another program has its port
+                 can tell who that is. It says first for which program: the one that has the
+                 port now, or the first one that comes there. With start: the same, for a
+                 tunnel that was closed because of that, or because another program has its port
 ";
     }
     text += "  --json         one JSON object: the state, the host, the tunnel, the list or settings, or

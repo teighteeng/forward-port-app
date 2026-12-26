@@ -56,7 +56,7 @@ pub fn says_enough(app: &App, view: &View, text: &str, size: (u16, u16)) -> Resu
     for hint in hints().filter(|hint| hint.key == "enter") {
         if let Command::Send(Action::Start { tunnel_id }) = &hint.commands[0].1 {
             let tunnel = state.tunnels.iter().find(|it| it.id == *tunnel_id);
-            let opens = tunnel.is_some_and(lists::asks_for_anyone);
+            let opens = tunnel.is_some_and(Tunnel::asks_for_anyone);
             let says = hint.label.contains("open to anyone");
             must(opens == says, "enter does not say what it opens")?;
         }

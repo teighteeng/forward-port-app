@@ -7,6 +7,7 @@ use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -230,6 +231,35 @@ fn stop_all_waits_for_the_end_of_a_connection_from_before() {
 
 /// Several connections that do not answer, and a list that comes too late: the first client after
 /// the crash waits 5 seconds and still gets its answer.
+/// The system has no thread left for ending it.
+#[test]
+fn stop_all_is_sure_of_nothing_without_a_thread_that_ends_the_old_connection() {
+    let world = world(PUBLIC);
+    let mut before = client(&world);
+    open(&mut before, program("hello"), OpenTo::Anyone);
+    let master = world.master();
+    let hook = world.home.paths().state_dir.join("test-no-thread");
+    fs::write(&hook, "1").unwrap();
+    // The first list of processes comes too late.
+    let count = world.home.dir.join("count").display().to_string();
+    let path = with_ps(
+        &world,
+        &format!("[ -e {count} ] || {{ >{count}; sleep 3; }}"),
+    );
+    world.home.kill_daemon_and_parent();
+    signal(master, "-STOP");
+    let started = world.home.fwd(&["status"]).env("PATH", path).status();
+    assert!(started.unwrap().success());
+
+    let stop = world.home.fwd(&["stop", "--all"]).output().unwrap();
+    let text = String::from_utf8(stop.stderr).unwrap();
+    assert!(is_running(master));
+    assert!(
+        !stop.status.success() && text.contains("may still run"),
+        "{text}"
+    );
+}
+
 #[test]
 fn old_connections_that_hang_do_not_hold_up_the_first_client() {
     let names = ["two", "three"];
@@ -972,6 +1002,76 @@ fn a_crash_at_any_moment_leaves_nothing_that_is_not_shown() {
             });
         }
     });
+}
+
+fn mode(path: &Path, mode: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+fn has_tunnels(world: &World) -> bool {
+    !journal(world)["tunnels"].as_array().unwrap().is_empty()
+}
+
+/// Somebody has changed the rights of the folder. The daemon and its connection die after a stop.
+#[test]
+fn a_stop_counts_in_a_folder_that_cannot_be_written() {
+    let world = world(PUBLIC);
+    let mut client = client(&world);
+    let tunnel = open(&mut client, program("hello"), OpenTo::Anyone);
+    let folder = world.home.paths().state_dir;
+    mode(&folder, 0o500);
+    stop(&mut client, &tunnel);
+    assert_eq!(ask(tunnel.server_port), None);
+    let master = world.home.masters()[0];
+    world.home.kill_daemon_and_parent();
+    signal(master, "-KILL");
+    wait_until("the connection is gone", || !is_running(master));
+    mode(&folder, 0o700);
+    // It would be on its way in the first state.
+    assert_eq!(world.state().tunnels, []);
+}
+
+/// Not even the file in it: then as soon as that works.
+#[test]
+fn a_stop_that_nothing_remembers_is_written_later() {
+    let world = world(PUBLIC);
+    let mut client = client(&world);
+    let tunnel = open(&mut client, program("hello"), OpenTo::Anyone);
+    let folder = world.home.paths().state_dir;
+    mode(&world.home.paths().session_file(), 0o400);
+    mode(&folder, 0o500);
+    stop(&mut client, &tunnel);
+    assert_eq!(ask(tunnel.server_port), None);
+    assert!(has_tunnels(&world));
+    mode(&folder, 0o700);
+    wait_until("it is written", || !has_tunnels(&world));
+}
+
+/// The list from before must not stay.
+#[test]
+fn a_stop_counts_on_a_full_disk() {
+    let world = world(PUBLIC);
+    let mut client = client(&world);
+    let tunnel = open(&mut client, program("hello"), OpenTo::Anyone);
+    let daemon = world.home.daemons()[0].cast_signed();
+    let limit = |size: libc::rlim_t| {
+        let limit = libc::rlimit {
+            rlim_cur: size,
+            rlim_max: libc::RLIM_INFINITY,
+        };
+        let kind = libc::RLIMIT_FSIZE;
+        // SAFETY: reads one valid limit and writes nothing.
+        let result = unsafe { libc::prlimit(daemon, kind, &limit, std::ptr::null_mut()) };
+        assert_eq!(result, 0);
+    };
+    let file = world.home.paths().session_file();
+    assert!(file.exists());
+    limit(0);
+    stop(&mut client, &tunnel);
+    assert!(!file.exists());
+    limit(libc::RLIM_INFINITY);
+    wait_until("it is written again", || file.exists());
+    assert!(!has_tunnels(&world));
 }
 
 #[test]

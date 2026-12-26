@@ -473,6 +473,14 @@ impl Tunnel {
         self.program.is_none() && self.program_before.is_none()
     }
 
+    /// Whether the user has agreed to that, so that it does not ask again.
+    pub fn asks_for_anyone(&self) -> bool {
+        let Direction::Expose { asked_for, .. } = &self.direction else {
+            return false;
+        };
+        *asked_for == OpenTo::Anyone
+    }
+
     /// Its port is closed until a scan of this machine can tell which program has the local one.
     /// Only the daemon knows it, and says it with `needs_look`: nothing else sets that for a
     /// tunnel that is on its way back.

@@ -6,16 +6,11 @@ use std::time::{Duration, Instant};
 
 use app::proto::state::{TunnelStatus, WhoCanConnect};
 
+use super::day::open_with_one_port;
 use super::pty::Pty;
 use crate::client::signal;
 use crate::exposes::{self, PUBLIC, Program, named, server_port, who};
-use crate::tunnels::{World, ask, program};
-
-fn open(world: &World) -> Pty {
-    let pty = Pty::start(world.home.fwd(&[]));
-    pty.wait_for("* Hosts");
-    pty
-}
+use crate::tunnels::{ask, program};
 
 /// As long as the screen gets: a busy machine takes several seconds to open a port.
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -51,7 +46,7 @@ fn a_yes_opens_nothing_for_a_program_that_no_scan_has_seen() {
     let world = exposes::world(PUBLIC);
     let local = server_port();
     let alpha = Program::start(&world, "alpha", local);
-    let mut pty = open(&world);
+    let mut pty = open_with_one_port(&world, local);
     pty.send(",\r3600\r");
     pty.wait_for("every 3600 seconds");
     pty.send("\u{1b}");
@@ -89,7 +84,7 @@ fn a_day_of_a_public_port() {
     let world = exposes::world(PUBLIC);
     let local = server_port();
     let alpha = Program::start(&world, "alpha", local);
-    let mut pty = open(&world);
+    let mut pty = open_with_one_port(&world, local);
     machine(&mut pty, local);
     let server = server_port();
     pty.send(&format!("p{server}\r"));
@@ -163,7 +158,7 @@ fn a_day_of_a_public_port() {
 fn a_quit_that_fails_can_be_done_again() {
     let world = exposes::world("");
     let hello = program("hello");
-    let mut pty = open(&world);
+    let mut pty = open_with_one_port(&world, hello);
     machine(&mut pty, hello);
     let server = server_port();
     pty.send(&format!("p{server}\r"));
@@ -198,7 +193,7 @@ fn a_small_window_shows_the_whole_question_before_a_yes() {
     let world = exposes::world(PUBLIC);
     let local = server_port();
     let _alpha = Program::start(&world, "alpha", local);
-    let mut pty = open(&world);
+    let mut pty = open_with_one_port(&world, local);
     machine(&mut pty, local);
     let server = server_port();
     pty.send(&format!("p{server}\r"));

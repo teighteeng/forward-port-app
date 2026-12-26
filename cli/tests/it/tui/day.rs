@@ -8,11 +8,25 @@ use app::proto::state::{TunnelStatus, WhoCanConnect};
 
 use super::pty::Pty;
 use crate::client::wait_until;
-use crate::exposes::{self, PUBLIC, server_port, who};
+use crate::exposes::{self, PUBLIC, Tool, server_port, who};
 use crate::tunnels::{World, ask, program};
 
 fn open(world: &World) -> Pty {
     let pty = Pty::start(world.home.fwd(&[]));
+    pty.wait_for("* Hosts");
+    pty
+}
+
+/// The same, and the list of this machine shows only this port. The other tests open and close
+/// hundreds of them, and on a busy machine a list that changes all the time takes the keys of an
+/// older picture along.
+pub fn open_with_one_port(world: &World, port: u16) -> Pty {
+    let here = Tool::new(world.home.dir.join("tool"));
+    here.says(&format!("real \"$@\" | grep -E '^State|:{port} '"));
+    let path = format!("{}:/usr/bin:/bin", here.folder.join("bin").display());
+    let mut fwd = world.home.fwd(&[]);
+    fwd.env("PATH", path);
+    let pty = Pty::start(fwd);
     pty.wait_for("* Hosts");
     pty
 }
@@ -54,7 +68,7 @@ fn expose(pty: &mut Pty, wanted: &[&str]) -> u16 {
 fn an_exposed_port_is_saved_and_starts_again_after_a_restart() {
     let world = exposes::world("");
     let hello = program("hello");
-    let mut pty = open(&world);
+    let mut pty = open_with_one_port(&world, hello);
     open_this_machine(&mut pty, hello);
     let port = expose(&mut pty, &["server only, port"]);
     assert_eq!(ask(port).as_deref(), Some("hello"));
@@ -85,7 +99,7 @@ fn an_exposed_port_is_saved_and_starts_again_after_a_restart() {
     assert!(world.home.masters().is_empty());
 
     world.home.kill_daemon_and_parent();
-    let mut pty = open(&world);
+    let mut pty = open_with_one_port(&world, hello);
     pty.send("t");
     pty.wait_for("Saved, not running 1");
     pty.send("\r");
@@ -107,8 +121,9 @@ fn an_exposed_port_is_saved_and_starts_again_after_a_restart() {
 #[test]
 fn a_port_opens_to_anyone_only_after_y() {
     let world = exposes::world(PUBLIC);
-    let mut pty = open(&world);
-    open_this_machine(&mut pty, program("hello"));
+    let hello = program("hello");
+    let mut pty = open_with_one_port(&world, hello);
+    open_this_machine(&mut pty, hello);
     let port = expose(&mut pty, &["would be open to anyone"]);
     // Too early, and it says so.
     pty.send("y");

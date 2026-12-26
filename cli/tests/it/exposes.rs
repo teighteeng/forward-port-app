@@ -335,6 +335,9 @@ fn a_command_opens_nothing_that_needs_a_warning() {
 
     let (code, stdout, text, server) = run(&["--anyone", "--yes"]);
     assert_eq!(code, Some(0), "{text}");
+    let first = format!("fwd: opening port {server} on rig to anyone who can reach it, for ");
+    let last = format!(" on port {local} of this machine\n");
+    assert!(text.starts_with(&first) && text.ends_with(&last), "{text}");
     let line = format!("127.0.0.1:{local} <- rig:{server}  ");
     assert!(stdout.starts_with(&line), "{stdout}");
     assert!(stdout.ends_with("  open, to anyone\n"), "{stdout}");
@@ -940,7 +943,12 @@ impl Program {
             .spawn()
             .unwrap();
         let program = Program(child);
-        wait_until("the program listens", || ask(port).as_deref() == Some(name));
+        // It is this whole test program, and with many of them at once it starts slowly.
+        let started = Instant::now();
+        while ask(port).as_deref() != Some(name) {
+            assert!(started.elapsed() < PATIENCE, "{name} does not listen");
+            thread::sleep(Duration::from_millis(20));
+        }
         program
     }
 }

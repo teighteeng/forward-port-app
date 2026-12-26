@@ -22,7 +22,7 @@ pub fn rows<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Row> {
                 program = None;
             }
             // Some versions write a space like this.
-            'c' if !value.is_empty() => program = Some(Label::new(&value.replace("\\x20", " "))),
+            'c' if !value.is_empty() => program = Label::visible(&value.replace("\\x20", " ")),
             'f' => is_v6 = false,
             't' => is_v6 = value == "IPv6",
             'n' => rows.push((pid, row(value, is_v6, program.clone()))),
@@ -192,6 +192,18 @@ TST=LISTEN
     }
 
     /// As many rows as fit in the output of one command.
+    #[test]
+    fn a_name_that_shows_nothing_is_no_name() {
+        let invisible = "\u{3164}\u{202e} ";
+        let lsof = format!("p1\nc{invisible}\nf1\ntIPv4\nn127.0.0.1:80");
+        assert_eq!(show(&ports(&rows(lsof.lines())).0), ["80 127.0.0.1 ?"]);
+        let ss = format!("LISTEN 0 5 127.0.0.1:80 0.0.0.0:* users:((\"{invisible}\",pid=1,fd=6))");
+        assert_eq!(super::super::ss::row(&ss).unwrap().program, None);
+        let netstat = format!("tcp 0 0 127.0.0.1:80 0.0.0.0:* LISTEN 1/{invisible}");
+        let row = super::super::netstat::linux_row(&netstat).unwrap();
+        assert_eq!((row.port, row.program), (Some(80), None));
+    }
+
     #[test]
     fn very_many_rows_take_no_time() {
         let started = std::time::Instant::now();

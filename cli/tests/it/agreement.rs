@@ -1,6 +1,7 @@
 //! A port that is open to anyone is for the one program that the user has agreed to, whatever
 //! else happens on this machine or with the connection.
 
+use std::fs;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -39,6 +40,159 @@ fn wait_until_answers(world: &World, port: u16, program: &str) {
     }
 }
 
+/// While the connection is away, nothing had the port for a moment. What has it now can be another
+/// program, and without a name nobody could tell.
+#[test]
+fn a_program_without_a_name_that_was_gone_during_a_drop_is_another_one() {
+    let (mut world, here, mut client) = with_local_tool();
+    here.says("real \"$@\" | sed 's/users:.*//'");
+    let port = server_port();
+    let first = Program::start(&world, "first", port);
+    let tunnel = open(&mut client, port, OpenTo::Anyone);
+    assert_eq!(tunnel.program, None);
+    world.rig.stop_server();
+    client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Reconnecting);
+    drop(first);
+    assert!(is_done(&client.act("a", Action::Scan { host_id: None })));
+    let _second = Program::start(&world, "second", port);
+    assert!(is_done(&client.act("b", Action::Scan { host_id: None })));
+    world.rig.start_server_again(PUBLIC);
+    let started = Instant::now();
+    let reason = ClosedReason::ProgramChanged;
+    while world.state().tunnels[0].status
+        != (TunnelStatus::Closed {
+            reason: reason.clone(),
+        })
+    {
+        assert_eq!(ask(tunnel.server_port), None);
+        assert!(started.elapsed() < PATIENCE, "{:?}", world.state().tunnels);
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(ask(tunnel.server_port), None);
+}
+
+/// Else nothing would be scanned any more, and nobody would see another program.
+#[test]
+fn a_scan_that_panics_is_not_the_last_one() {
+    let world = world(PUBLIC);
+    let mut client = client(&world);
+    let port = server_port();
+    let first = Program::start(&world, "first", port);
+    let tunnel = open(&mut client, port, OpenTo::Anyone);
+    let hook = world.home.paths().state_dir.join("test-scan-panics");
+    fs::write(&hook, "1").unwrap();
+    for (id, host_id) in [("a", None), ("b", Some(HOST.into()))] {
+        assert!(is_done(&client.act(id, Action::Scan { host_id })));
+    }
+    let is_failed = |scan: &Scan| matches!(scan, Scan::Failed { .. });
+    client
+        .wait_for_state(|state| is_failed(&state.local_scan) && is_failed(&host(state, HOST).scan));
+    fs::remove_file(hook).unwrap();
+    for (id, host_id) in [("c", None), ("d", Some(HOST.into()))] {
+        assert!(is_done(&client.act(id, Action::Scan { host_id })));
+    }
+    let is_done = |scan: &Scan| matches!(scan, Scan::Done { .. });
+    client.wait_for_state(|state| is_done(&state.local_scan) && is_done(&host(state, HOST).scan));
+    drop(first);
+    let _second = Program::start(&world, "second", port);
+    client.wait_for_state(|state| matches!(state.tunnels[0].status, TunnelStatus::Closed { .. }));
+    assert_eq!(ask(tunnel.server_port), None);
+}
+
+/// There is no question on the command line, so it names the program and agrees to no other one.
+#[test]
+fn a_command_opens_a_port_to_anyone_for_the_program_that_it_names() {
+    let (world, here, mut client) = with_local_tool();
+    let (port, server) = (server_port(), server_port());
+    let run = |words: &[&str]| {
+        let args = [words, &["--anyone", "--yes", "--json"]].concat();
+        let output = world.home.fwd(&args).output().unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        let outcome = serde_json::from_slice(&output.stdout);
+        (output.status.success(), text, outcome.map(failure).ok())
+    };
+    let (local, remote) = (port.to_string(), server.to_string());
+    let expose = ["expose", HOST, &local, &remote];
+    let named_first = |name: &str| {
+        format!(
+            "fwd: opening port {server} on rig to anyone who can reach it, for {name} on port \
+             {port} of this machine\n"
+        )
+    };
+
+    let settings = Action::ChangeSettings {
+        scan_every_seconds: Some(3600),
+        auto_reconnect: None,
+    };
+    assert!(is_done(&client.act("t", settings)));
+
+    let nobody = "the first program that comes there, because none is there now,";
+    let (is_ok, text, _) = run(&expose);
+    assert!(is_ok, "{text}");
+    assert_eq!(text, named_first(nobody));
+    world.ok(&["stop", &local]);
+
+    let first = Program::start(&world, "first", port);
+    here.says(NO_SCAN);
+    let (is_ok, text, error) = run(&expose);
+    assert!(
+        !is_ok && matches!(error, Some(Error::Refused { .. })),
+        "{text}"
+    );
+    assert!(
+        text.contains("could not be scanned") && text.contains("open fwd"),
+        "{text}"
+    );
+    assert_eq!(world.state().tunnels, []);
+
+    here.says(A_SCAN);
+    let (is_ok, text, _) = run(&expose);
+    assert!(is_ok, "{text}");
+    assert_eq!(text, named_first("first"));
+    wait_until_answers(&world, server, "first");
+
+    drop(first);
+    let second = Program::start(&world, "second", port);
+    assert!(is_done(&client.act("s", Action::Scan { host_id: None })));
+    let is_closed = |state: &State| matches!(state.tunnels[0].status, TunnelStatus::Closed { .. });
+    let id = client.wait_for_state(is_closed).tunnels[0].id.0.clone();
+    // Yet another one, while the tunnel still shows the second: that one is meant.
+    drop(second);
+    let third = Program::start(&world, "third", port);
+    let (is_ok, text, _) = run(&["start", &id]);
+    assert!(!is_ok && text.starts_with(&named_first("second")), "{text}");
+    assert_eq!(ask(server), None);
+    let (is_ok, text, _) = run(&["start", &id]);
+    assert!(is_ok, "{text}");
+    assert_eq!(text, named_first("third"));
+    wait_until_answers(&world, server, "third");
+    drop(third);
+
+    // The program changes after it was named: the second scan of the three is the daemon's last
+    // look before it opens the port.
+    world.ok(&["stop", &id]);
+    let fourth = Program::start(&world, "fourth", port);
+    assert!(is_done(&client.act("u", Action::Scan { host_id: None })));
+    let count = here.folder.join("count");
+    here.says(&format!(
+        "echo x >>{0}; if [ $(wc -l <{0}) = 1 ]; then real \"$@\"; else real \"$@\" | sed \
+         's/\"fourth\"/\"fifth\"/'; fi",
+        count.display()
+    ));
+    let (is_ok, text, error) = run(&expose);
+    assert_eq!(
+        text.lines().next().unwrap(),
+        named_first("fourth").trim_end()
+    );
+    let changed = Error::Closed {
+        reason: ClosedReason::ProgramChanged,
+        tunnel_id: None,
+    };
+    assert!(!is_ok && error == Some(changed), "{text}");
+    assert_eq!(ask(server), None);
+    drop(fourth);
+}
+
 /// It needs a connection, and one that comes from it is not the user who starts what has waited.
 #[test]
 fn a_scan_command_does_not_open_the_ports_that_wait_for_the_user() {
@@ -73,6 +227,59 @@ fn a_scan_command_does_not_open_the_ports_that_wait_for_the_user() {
     };
     assert!(is_done(&screen.act("connect", connect)));
     wait_until_answers(&world, tunnel.server_port, "first");
+}
+
+/// The setting says what happens after the next drop. It is not the user who starts the port.
+#[test]
+fn a_changed_setting_opens_nothing_to_anyone() {
+    for (open_to, is_scanned) in [
+        (OpenTo::Anyone, false),
+        (OpenTo::Anyone, true),
+        (OpenTo::ServerOnly, false),
+        (OpenTo::ServerOnly, true),
+    ] {
+        // This server gives a port to anyone who asks for one, or to nobody.
+        let config = match open_to {
+            OpenTo::Anyone => PUBLIC,
+            OpenTo::ServerOnly => "",
+        };
+        let mut world = world(config);
+        let mut client = client(&world);
+        let port = server_port();
+        let _first = Program::start(&world, "first", port);
+        let tunnel = open(&mut client, port, open_to);
+        let reconnects = |on| Action::ChangeTunnel {
+            tunnel_id: tunnel.id.clone(),
+            saved: None,
+            auto_reconnect: Some(on),
+            start_at_login: None,
+        };
+        assert!(is_done(&client.act("off", reconnects(false))));
+        world.rig.stop_server();
+        client.wait_for_state(|state| state.tunnels[0].status == TunnelStatus::Stopped);
+        world.rig.start_server_again(config);
+        if is_scanned {
+            world.ok(&["scan", HOST]);
+        }
+        assert!(is_done(&client.act("on", reconnects(true))));
+        if open_to == OpenTo::ServerOnly {
+            wait_until_answers(&world, tunnel.server_port, "first");
+            continue;
+        }
+        let changed = Instant::now();
+        while changed.elapsed() < Duration::from_secs(4) {
+            let now = &world.state().tunnels[0];
+            assert!(now.auto_reconnect);
+            assert_eq!(now.status, TunnelStatus::Stopped, "scanned: {is_scanned}");
+            assert_eq!(ask(tunnel.server_port), None);
+            thread::sleep(Duration::from_millis(100));
+        }
+        let start = Action::Start {
+            tunnel_id: tunnel.id.clone(),
+        };
+        assert!(is_done(&client.act("start", start)));
+        wait_until_answers(&world, tunnel.server_port, "first");
+    }
 }
 
 /// The user has seen the first one and says yes. Right before the port opens the scan fails.
