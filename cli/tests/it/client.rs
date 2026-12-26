@@ -61,7 +61,8 @@ impl Raw {
     }
 
     pub fn read(&mut self) -> Option<DaemonMessage> {
-        self.reader.read().expect("read from the daemon")
+        let message = self.reader.read();
+        message.unwrap_or_else(|e| panic!("{e:?}, after {:?}", self.state))
     }
 
     pub fn hello(&mut self, protocol: u32, build: u64, can_take_over: bool) -> Welcome {
