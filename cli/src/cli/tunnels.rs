@@ -1,10 +1,10 @@
-//! `fwd scan`, `fwd forward`, `fwd expose` and `fwd stop`.
+//! `fwd scan`, `fwd forward`, `fwd expose`, `fwd start` and `fwd stop`.
 
 use super::session::{Failure, Session, no_scan};
 use super::{print_json, say, status};
 use crate::proto::Outcome;
 use crate::proto::action::{Action, OpenTo};
-use crate::proto::state::{Host, ListeningPort, Scan, Tunnel};
+use crate::proto::state::{Host, ListeningPort, Scan, Tunnel, TunnelStatus};
 
 pub fn scan(session: &mut Session, name: &str, json: bool) -> Result<(), Failure> {
     let host_id = session.host_id(name)?;
@@ -115,19 +115,21 @@ fn open(session: &mut Session, action: Action, json: bool) -> Result<(), Failure
     Ok(())
 }
 
-/// `which` is a local port or the id of a tunnel.
-pub fn stop(session: &mut Session, which: &str, json: bool) -> Result<(), Failure> {
+/// `which` is a local port or the id of a tunnel. A saved tunnel can have the same local port as
+/// another one, so for a port the ones that are `meant` go first.
+pub fn find(session: &Session, which: &str, meant: fn(&Tunnel) -> bool) -> Result<Tunnel, Failure> {
     let port: Option<u16> = which.parse().ok();
-    let found = (session.state.tunnels.iter())
-        .filter(|tunnel| Some(tunnel.local_port) == port || tunnel.id.0 == which);
-    let found: Vec<_> = found.collect();
-    let tunnel_id = match found[..] {
-        [] => {
-            return Err(Failure::Other(format!(
-                "no tunnel has the local port or id {which}"
-            )));
-        }
-        [tunnel] => tunnel.id.clone(),
+    let mut found: Vec<_> = (session.state.tunnels.iter())
+        .filter(|tunnel| Some(tunnel.local_port) == port || tunnel.id.0 == which)
+        .collect();
+    if found.iter().any(|tunnel| meant(tunnel)) {
+        found.retain(|tunnel| meant(tunnel));
+    }
+    match found[..] {
+        [] => Err(Failure::Other(format!(
+            "no tunnel has the local port or id {which}"
+        ))),
+        [tunnel] => Ok(tunnel.clone()),
         _ => {
             let list = found.iter().map(|tunnel| {
                 let line = status::line(session, tunnel);
@@ -135,9 +137,40 @@ pub fn stop(session: &mut Session, which: &str, json: bool) -> Result<(), Failur
             });
             let list: String = list.collect();
             let text = format!("several tunnels have the local port {which}, name one by its id:");
-            return Err(Failure::Other(text + &list));
+            Err(Failure::Other(text + &list))
         }
+    }
+}
+
+/// Not open and not on its way.
+fn is_away(tunnel: &Tunnel) -> bool {
+    matches!(
+        tunnel.status,
+        TunnelStatus::NotRunning
+            | TunnelStatus::Stopped
+            | TunnelStatus::Closed { .. }
+            | TunnelStatus::Refused { .. }
+    )
+}
+
+/// With "anyone" only one that was closed: that is the answer to why.
+pub fn start(
+    session: &mut Session,
+    which: &str,
+    open_to: OpenTo,
+    json: bool,
+) -> Result<(), Failure> {
+    let tunnel_id = find(session, which, is_away)?.id;
+    let action = match open_to {
+        OpenTo::ServerOnly => Action::Start { tunnel_id },
+        OpenTo::Anyone => Action::AllowAnyone { tunnel_id },
     };
+    open(session, action, json)
+}
+
+pub fn stop(session: &mut Session, which: &str, json: bool) -> Result<(), Failure> {
+    let is_there = |tunnel: &Tunnel| tunnel.status != TunnelStatus::NotRunning;
+    let tunnel_id = find(session, which, is_there)?.id;
     session.act(Action::Stop { tunnel_id })?;
     say_done(json, "stopped");
     Ok(())
@@ -149,7 +182,7 @@ pub fn stop_all(session: &mut Session, json: bool) -> Result<(), Failure> {
     Ok(())
 }
 
-fn say_done(json: bool, text: &str) {
+pub fn say_done(json: bool, text: &str) {
     if json {
         print_json(&Outcome::Done {
             tunnel_id: None,

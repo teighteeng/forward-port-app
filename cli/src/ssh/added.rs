@@ -15,7 +15,7 @@ use super::hosts::expand_home;
 use super::settings::Settings;
 use crate::paths::{Paths, replace_file};
 use crate::proto::reply::{Field, ValueProblem};
-use crate::proto::state::HostsFileProblem;
+use crate::proto::state::FileProblem;
 
 /// Raise it when an older build could not read the file or would lose something of it.
 const VERSION: u64 = 1;
@@ -56,26 +56,26 @@ struct Version {
 
 impl HostsFile {
     /// Empty when there is no file.
-    pub fn read(paths: &Paths) -> Result<Self, HostsFileProblem> {
+    pub fn read(paths: &Paths) -> Result<Self, FileProblem> {
         match fs::read(paths.hosts_file()) {
             Ok(text) => Self::parse(&text),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(_) => Err(HostsFileProblem::Damaged),
+            Err(_) => Err(FileProblem::Damaged),
         }
     }
 
-    fn parse(text: &[u8]) -> Result<Self, HostsFileProblem> {
-        let damaged = |_| HostsFileProblem::Damaged;
+    fn parse(text: &[u8]) -> Result<Self, FileProblem> {
+        let damaged = |_| FileProblem::Damaged;
         let Version { version } = serde_json::from_slice(text).map_err(damaged)?;
         if version > VERSION {
-            return Err(HostsFileProblem::NeedsNewerBuild);
+            return Err(FileProblem::NeedsNewerBuild);
         }
         let hosts: Self = serde_json::from_slice(text).map_err(damaged)?;
         let mut names = BTreeSet::new();
         let is_fine = |host: &AddedHost| host.check().is_ok() && names.insert(host.name.clone());
         match hosts.added.iter().all(is_fine) {
             true => Ok(hosts),
-            false => Err(HostsFileProblem::Damaged),
+            false => Err(FileProblem::Damaged),
         }
     }
 
@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn a_file_of_another_build_or_with_a_bad_host_is_refused() {
-        use HostsFileProblem::*;
+        use FileProblem::*;
         let hosts = HostsFile {
             added: vec![host()],
             hidden: ["old".to_string()].into(),

@@ -187,6 +187,8 @@ mod tests {
             },
             warnings: vec![],
             hosts_file_problem: None,
+            saved_file_problem: None,
+            settings_file_problem: None,
         })
     }
 

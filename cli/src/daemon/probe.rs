@@ -39,6 +39,9 @@ pub struct Expose {
     /// It was open before, and somebody waits for it: gives the server a moment to let go of the
     /// port. When nobody waits, the daemon tries again later, and other tunnels do not wait.
     pub waits_for_release: bool,
+    /// It starts at login, so nobody would notice another program in place of the agreed one. It
+    /// opens to anyone only when a scan can tell which program is there, or that none is.
+    pub has_to_see: bool,
     /// Set when somebody stops it, so that it does not have to come to its end first.
     pub stopped: Arc<AtomicBool>,
 }
@@ -218,6 +221,11 @@ pub fn open(
     reporter: &Reporter,
 ) -> Result<Open, NotOpen> {
     let here = Here::first_look(spec);
+    let can_see = here.behind.is_some() || here.answering == Answering::No;
+    if spec.has_to_see && spec.open_to == OpenTo::Anyone && !can_see {
+        let text = "a scan cannot tell which program has the local port";
+        return Err(NotOpen::refused(Refusal::Other, text));
+    }
     // The agreement was about another program.
     let is_other = spec.open_to == OpenTo::Anyone
         && match (&spec.behind, &here.behind) {
@@ -275,6 +283,8 @@ pub fn open(
             behind: spec.behind.clone().or_else(|| here.behind.clone()),
             ours: vec![],
         }),
+        auto_reconnect: None,
+        starting: false,
     });
     written.map_err(|text| NotOpen::refused(Refusal::Other, &text))?;
     if let Err(text) = remote_forward(master, &forwarded.argument)? {

@@ -24,6 +24,8 @@ mod reconnect;
 mod rig;
 mod rig_login;
 #[cfg(target_os = "linux")]
+mod saved;
+#[cfg(target_os = "linux")]
 mod scan_tools;
 mod tui;
 mod tunnels;

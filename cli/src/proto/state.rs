@@ -24,14 +24,26 @@ pub struct State {
     /// Why no added host is listed and no host is hidden: `hosts.json` cannot be used. It is
     /// left alone, and until it can be used, adding and hiding fail with `cannot_save`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hosts_file_problem: Option<HostsFileProblem>,
+    pub hosts_file_problem: Option<FileProblem>,
+    /// Only ever `damaged`: `saved.json` could not be read when the daemon started, so the tunnels
+    /// that were saved in it are not listed. Before anything is saved again, a copy of it is made
+    /// next to it (`saved.damaged-<time>.json`). Stays for as long as this daemon runs. A file from
+    /// a newer build is the warning `saved_tunnels_need_newer_build` instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_file_problem: Option<FileProblem>,
+    /// Why `settings` started with the defaults: `settings.json` could not be used. A damaged one
+    /// is treated like a damaged `saved.json`. One from a newer build is left alone, and until it
+    /// can be used, changing a setting fails with `cannot_save`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_file_problem: Option<FileProblem>,
 }
 
+/// Why a file in the state folder cannot be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum HostsFileProblem {
+pub enum FileProblem {
     NeedsNewerBuild,
-    /// It is not a list of hosts, or it has a value that `add_host` would refuse. Also every
+    /// It cannot be read, or it has a value that the action for it would refuse. Also every
     /// problem that this build does not know.
     #[serde(other)]
     Damaged,
@@ -39,6 +51,7 @@ pub enum HostsFileProblem {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
+    /// From 5 to 3600.
     pub scan_every_seconds: u32,
     /// Whether a new tunnel reconnects by itself. Each tunnel has its own setting after that.
     pub auto_reconnect: bool,
@@ -52,7 +65,8 @@ pub enum Warning {
     LocalNetwork { host_ids: Vec<HostId> },
     /// `PATH` and the key agent come from a client instead of the login shell.
     LoginShell { problem: LoginShellProblem },
-    /// `saved.json` is from a newer build. It is left alone and no saved tunnel is listed.
+    /// `saved.json` is from a newer build. It is left alone and no saved tunnel is listed. Saving
+    /// one fails with `cannot_save`.
     SavedTunnelsNeedNewerBuild,
 }
 

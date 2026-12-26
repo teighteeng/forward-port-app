@@ -236,8 +236,17 @@ fn hosts() -> Vec<Fixture> {
             "state-added-hosts-need-newer-build",
             "the list of added and hidden hosts needs a newer build",
             changed(|state| {
-                state.hosts_file_problem = Some(HostsFileProblem::NeedsNewerBuild);
+                state.hosts_file_problem = Some(FileProblem::NeedsNewerBuild);
                 state.hosts.iter_mut().for_each(|host| host.hidden = false);
+            }),
+        ),
+        not_drawn(
+            "state-saved-and-settings-damaged",
+            "the saved tunnels and the settings could not be read",
+            changed(|state| {
+                state.saved_file_problem = Some(FileProblem::Damaged);
+                state.settings_file_problem = Some(FileProblem::Damaged);
+                state.tunnels.clear();
             }),
         ),
         screen(

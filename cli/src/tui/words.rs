@@ -8,8 +8,8 @@ use crate::client::Update;
 use crate::proto::action::OpenTo;
 use crate::proto::reply::Error;
 use crate::proto::state::{
-    Answering, CannotTell, ClosedReason, ConnectFailure, Connection, Direction, DropCause, Host,
-    HostsFileProblem, ListeningPort, LoginShellProblem, PortUser, Reach, Refusal, Scan, Tunnel,
+    Answering, CannotTell, ClosedReason, ConnectFailure, Connection, Direction, DropCause,
+    FileProblem, Host, ListeningPort, LoginShellProblem, PortUser, Reach, Refusal, Scan, Tunnel,
     TunnelStatus, Warning, WhoCanConnect,
 };
 use crate::proto::{Action, ClientId, ClientKind, ForeignText, HostId, Label, State};
@@ -358,16 +358,37 @@ pub fn warning(warning: &Warning) -> String {
 }
 
 /// At the same place as the warnings.
-pub fn hosts_file(problem: HostsFileProblem) -> String {
+pub fn hosts_file(problem: FileProblem) -> String {
     let what = "so the hosts you added are not listed and hidden hosts show again.";
     match problem {
-        HostsFileProblem::NeedsNewerBuild => format!(
+        FileProblem::NeedsNewerBuild => format!(
             "Your list of added hosts is from a newer version of Forward Port, {what} It is safe. \
              Use the newer {NAME} to see them."
         ),
-        HostsFileProblem::Damaged => format!(
+        FileProblem::Damaged => format!(
             "The file hosts.json in the state folder of Forward Port cannot be read, {what} It is \
              left as it is."
+        ),
+    }
+}
+
+/// Only damaged ones: one from a newer build is a warning.
+pub fn saved_file() -> String {
+    "The file saved.json in the state folder of Forward Port could not be read, so the tunnels \
+     saved in it are not listed. A copy of it is kept when you save one."
+        .into()
+}
+
+pub fn settings_file(problem: FileProblem) -> String {
+    let what = "so Forward Port uses its default settings.";
+    match problem {
+        FileProblem::NeedsNewerBuild => format!(
+            "Your settings are from a newer version of Forward Port, {what} They are safe. Use \
+             the newer {NAME} to change them."
+        ),
+        FileProblem::Damaged => format!(
+            "The file settings.json in the state folder of Forward Port could not be read, {what} \
+             A copy of it is kept when you change one."
         ),
     }
 }

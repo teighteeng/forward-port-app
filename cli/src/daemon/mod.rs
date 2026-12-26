@@ -22,6 +22,8 @@ pub mod parent;
 mod probe;
 mod reconnect;
 mod recovery;
+mod saved;
+mod store;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -40,7 +42,7 @@ use crate::NAME;
 use crate::paths::Paths;
 use crate::proto::action::{Action, CheckCause};
 use crate::proto::reply::Error;
-use crate::proto::state::{DropCause, LoginShellProblem, Scan, Settings, Warning};
+use crate::proto::state::{DropCause, FileProblem, LoginShellProblem, Scan, Warning};
 use crate::proto::{
     ActionId, ClientId, ClientKind, ClientMessage, ClosingReason, DaemonMessage, ForeignText,
     Hello, HostId, Outcome, PROTOCOL, Prompt, State, Verdict, Welcome,
@@ -57,6 +59,7 @@ use hosts::{Links, Runs, Scans, done, failed};
 use journal::Journal;
 use outbox::{LAST_WORDS, Outbox};
 use reconnect::Retry;
+use saved::Saved;
 
 /// How often the daemon makes sure that clients can still find it.
 const CHECK_EVERY: Duration = Duration::from_secs(2);
@@ -220,6 +223,15 @@ fn set_by_a_test(paths: &Paths, name: &str) -> Option<Duration> {
     text.trim().parse().ok().map(Duration::from_secs)
 }
 
+/// Which start of the system this is. A test cannot start it again, so it can say something else.
+fn this_boot(paths: &Paths) -> Option<String> {
+    let made_up = std::fs::read_to_string(paths.state_dir.join("test-boot"));
+    match made_up {
+        Ok(text) if cfg!(debug_assertions) => Some(text).filter(|text| !text.is_empty()),
+        _ => journal::this_boot(),
+    }
+}
+
 /// The rules of the update: see "Update" in the plan, section 2.
 fn verdict(protocol: u32, build: u64, hello: &Hello) -> Verdict {
     if hello.can_take_over && hello.build > build {
@@ -273,6 +285,7 @@ struct Daemon {
     /// Have stopped everything, and hear about it when that ssh is gone too.
     stops_all: Vec<(Instant, Asker)>,
     journal: Arc<Journal>,
+    saved: Saved,
     local_scans: Scans,
     /// The last number that a connection or a tunnel got.
     last_number: u64,
@@ -282,16 +295,20 @@ struct Daemon {
 
 impl Daemon {
     fn new(paths: &Paths, program: PathBuf, events: SyncSender<Event>, journal: Journal) -> Self {
+        let (saved, settings) = Saved::open(paths);
+        let is_damaged = |problem: &FileProblem| *problem == FileProblem::Damaged;
         let state = State {
             hosts: vec![],
             tunnels: vec![],
             local_scan: Scan::NotScanned,
-            settings: Settings {
-                scan_every_seconds: 10,
-                auto_reconnect: true,
+            settings,
+            warnings: match saved.problem() {
+                Some(FileProblem::NeedsNewerBuild) => vec![Warning::SavedTunnelsNeedNewerBuild],
+                _ => vec![],
             },
-            warnings: vec![],
             hosts_file_problem: None,
+            saved_file_problem: saved.problem().filter(is_damaged),
+            settings_file_problem: saved.settings_problem(),
         };
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         Self {
@@ -314,6 +331,7 @@ impl Daemon {
             handover: Handover::default(),
             stops_all: vec![],
             journal: Arc::new(journal),
+            saved,
             local_scans: Scans::default(),
             last_number: 0,
             tunnel_prefix: format!("t{:x}", now.map_or(0, |time| time.as_millis())),
@@ -389,6 +407,7 @@ impl Daemon {
     /// Sends what changed: the state first, then the replies.
     fn publish(&mut self) {
         self.write_journal();
+        self.update_saved();
         self.drop_gone_hosts();
         (self.state.tunnels.iter_mut()).for_each(|tunnel| tunnel.update_needs_look());
         if self.state != self.sent {
@@ -566,10 +585,19 @@ impl Daemon {
                 open_to,
             } => return self.expose(host_id, local_port, server_port, open_to, asker),
             Action::AllowAnyone { tunnel_id } => return self.allow_anyone(tunnel_id, asker),
-            // Not built yet.
-            Action::ChangePort { .. }
-            | Action::ChangeTunnel { .. }
-            | Action::ChangeSettings { .. } => failed(Error::NotPossible, ForeignText::default()),
+            Action::ChangePort { tunnel_id, port } => {
+                return self.change_port(tunnel_id, port, asker);
+            }
+            Action::ChangeTunnel {
+                tunnel_id,
+                saved,
+                auto_reconnect,
+                start_at_login,
+            } => self.change_tunnel(&tunnel_id, saved, auto_reconnect, start_at_login),
+            Action::ChangeSettings {
+                scan_every_seconds,
+                auto_reconnect,
+            } => self.change_settings(scan_every_seconds, auto_reconnect),
         };
         self.reply(asker, outcome);
     }

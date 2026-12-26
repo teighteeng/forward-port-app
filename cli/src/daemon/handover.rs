@@ -104,6 +104,7 @@ impl Daemon {
                 | Action::Forward { .. }
                 | Action::Expose { .. }
                 | Action::Start { .. }
+                | Action::ChangePort { .. }
                 | Action::AllowAnyone { .. }
                 | Action::AddHost { .. }
         );

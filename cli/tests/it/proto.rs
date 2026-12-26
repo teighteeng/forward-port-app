@@ -420,7 +420,7 @@ fn the_worst_case_is_far_below_the_longest_line() {
 #[test]
 fn later_fields_are_optional() {
     use app::proto::Action;
-    use app::proto::state::HostsFileProblem;
+    use app::proto::state::FileProblem;
     let read = |text: &str| serde_json::from_str::<Action>(text).unwrap();
     let show = |shows_list| Action::ShowHost {
         host_id: None,
@@ -432,12 +432,12 @@ fn later_fields_are_optional() {
     let old = serde_json::to_string(&show(None)).unwrap();
     assert_eq!(old, r#"{"type":"show_host"}"#);
 
-    let problem = |text: &str| serde_json::from_str::<HostsFileProblem>(text).unwrap();
+    let problem = |text: &str| serde_json::from_str::<FileProblem>(text).unwrap();
     assert_eq!(
         problem("\"needs_newer_build\""),
-        HostsFileProblem::NeedsNewerBuild
+        FileProblem::NeedsNewerBuild
     );
-    assert_eq!(problem("\"of_the_future\""), HostsFileProblem::Damaged);
+    assert_eq!(problem("\"of_the_future\""), FileProblem::Damaged);
 
     let scan = |more: &str| {
         let text =

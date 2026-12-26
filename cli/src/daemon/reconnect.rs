@@ -10,6 +10,9 @@
 //! A tunnel that was open once is wanted until somebody stops it. While its connection is away it
 //! stays in [`Daemon::runs`] and in the journal, and opens again with the next connection, also
 //! with one that the user makes.
+//!
+//! Except when its own setting says that it does not reconnect. Then it waits for the user, see
+//! [`Run::held`], and a host that has only such tunnels is `dropped`.
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -136,17 +139,22 @@ impl Daemon {
         retry.is_some_and(|retry| retry.connected.is_none())
     }
 
-    /// Whether there is something to bring back, or somebody who looks at the host.
+    /// Whether there is something to bring back, or somebody who looks at the host. Not when all
+    /// its tunnels wait for the user: then the connection does too.
     fn wants_back(&self, id: &HostId) -> bool {
         let shows = |client: &super::Client| {
             client.kind != ClientKind::Command && client.shows.as_ref() == Some(id)
         };
-        self.has_wanted_tunnel(id) || self.clients.values().any(shows)
+        self.has_wanted_tunnel(id)
+            || self.tunnels_that_run(id).is_empty() && self.clients.values().any(shows)
     }
 
-    /// One that was open before and that nobody has stopped.
+    /// One that was open before, that nobody has stopped, and that comes back by itself.
     pub fn has_wanted_tunnel(&self, id: &HostId) -> bool {
-        let runs = |id| self.runs.get(id).is_some_and(|run| !run.new);
+        let runs = |id| {
+            let run = self.runs.get(id);
+            run.is_some_and(|run| !run.new && !run.held)
+        };
         let mut tunnels = self.state.tunnels.iter();
         tunnels.any(|tunnel| tunnel.host_id == *id && runs(&tunnel.id))
     }
@@ -208,7 +216,7 @@ impl Daemon {
         let retry = self.next_try(id);
         self.let_go(id, outcome, TunnelStatus::Reconnecting, false);
         if !self.wants_back(id) {
-            return self.end_link(id, Connection::NotConnected, outcome);
+            return self.end_link(id, self.at_rest(id), outcome);
         }
         self.host(id).connection = retry.connection();
         self.retries.insert(id.clone(), retry);
@@ -271,14 +279,14 @@ impl Daemon {
             if !self.wants_back(&id) {
                 // The last tunnel was stopped meanwhile, or the last screen has gone.
                 let outcome = failed(Error::Other, ForeignText::default());
-                self.end_link(&id, Connection::NotConnected, &outcome);
+                self.end_link(&id, self.at_rest(&id), &outcome);
             } else if is_due && self.may_log_in(&id) {
                 log("connecting again");
                 let connection = self.host(&id).connection.clone();
                 self.start_link(&id, connection, vec![], None);
             }
         }
-        let is_due = |run: &Run| !run.sent && run.due.is_none_or(|due| due <= now);
+        let is_due = |run: &Run| run.is_due(now);
         let due: BTreeSet<_> = (self.state.tunnels.iter())
             .filter(|tunnel| self.runs.get(&tunnel.id).is_some_and(is_due))
             .filter(|tunnel| {
@@ -297,7 +305,8 @@ impl Daemon {
         let hosts = (self.retries.values())
             .filter(|retry| retry.connected.is_none())
             .map(|retry| retry.due);
-        let tunnels = self.runs.values().filter_map(|run| run.due);
+        let tunnels = self.runs.values().filter(|run| !run.held);
+        let tunnels = tunnels.filter_map(|run| run.due);
         hosts.chain(tunnels).filter(|due| *due > now).min()
     }
 
@@ -367,9 +376,7 @@ impl Daemon {
         for id in std::mem::take(&mut self.given_up) {
             if self.knows(&id) && self.wants_back(&id) {
                 self.bring_back(&id);
-                for tunnel in self.tunnels_that_run(&id) {
-                    self.shut_tunnel(&tunnel, TunnelStatus::Reconnecting);
-                }
+                self.shows_reconnecting(&id);
             }
         }
         let mut changed = Vec::new();
@@ -396,8 +403,44 @@ impl Daemon {
         }
     }
 
+    /// For the tunnels that come back with their host.
+    fn shows_reconnecting(&mut self, id: &HostId) {
+        for tunnel in self.tunnels_that_run(id) {
+            if self.runs.get(&tunnel).is_some_and(|run| !run.held) {
+                self.shut_tunnel(&tunnel, TunnelStatus::Reconnecting);
+            }
+        }
+    }
+
+    /// The user has changed whether this tunnel reconnects. An open one stays as it is.
+    pub fn reconnect_changed(&mut self, id: &TunnelId, reconnects: bool) {
+        let Some(tunnel) = self.tunnel(id).cloned() else {
+            return;
+        };
+        let host_id = tunnel.host_id;
+        let Some(run) = self.runs.get_mut(id) else {
+            return;
+        };
+        if !reconnects {
+            // On its way back right now, and nobody waits for it.
+            if tunnel.status == TunnelStatus::Reconnecting && !run.sent && !run.starting {
+                (run.held, run.due) = (true, None);
+                self.shut_tunnel(id, TunnelStatus::Stopped);
+            }
+        } else if std::mem::take(&mut run.held) {
+            if self.host(&host_id).connection == Connection::Dropped {
+                self.bring_back(&host_id);
+            }
+            // Else the host needs the user, and says why.
+            if self.links.contains_key(&host_id) || self.is_retrying(&host_id) {
+                self.shut_tunnel(id, TunnelStatus::Reconnecting);
+            }
+        }
+    }
+
     /// Everybody who waited for something from the connection hears that it is gone. A tunnel that
-    /// was open before gets this status and stays wanted, the others leave.
+    /// was open before gets this status and stays wanted, the others leave. With `keeps_new` it
+    /// was the daemon itself that closed the connection, so every tunnel comes back.
     pub fn let_go(
         &mut self,
         id: &HostId,
@@ -421,6 +464,7 @@ impl Daemon {
             }
         }
         for tunnel in self.tunnels_that_run(id) {
+            let reconnects = self.tunnel(&tunnel).is_some_and(|it| it.auto_reconnect);
             let Some(run) = self.runs.get_mut(&tunnel) else {
                 continue;
             };
@@ -439,9 +483,14 @@ impl Daemon {
                 let askers = std::mem::take(&mut run.open_askers);
                 reply_all(&mut self.replies, askers, outcome);
             }
+            run.held |= !run.new && !keeps_new && !run.starting && !reconnects;
+            let status = match run.held {
+                true => TunnelStatus::Stopped,
+                false => status.clone(),
+            };
             match run.new {
-                true => self.remove_tunnel(&tunnel),
-                false => self.shut_tunnel(&tunnel, status.clone()),
+                true => self.end_tunnel(&tunnel),
+                false => self.shut_tunnel(&tunnel, status),
             }
         }
     }

@@ -6,7 +6,7 @@ use crate::NAME;
 use crate::client::{self, Start, Update};
 use crate::paths::Paths;
 use crate::proto::action::Action;
-use crate::proto::reply::Error;
+use crate::proto::reply::{Error, Field};
 use crate::proto::state::{
     CannotTell, ClosedReason, ConnectFailure, Host, PortUser, Refusal, Scan, State, Tunnel,
 };
@@ -104,6 +104,13 @@ impl Session {
             Error::LoginCancelled { .. } => "cancelled: the connection was closed meanwhile".into(),
             Error::NotFound => "it is not there any more".into(),
             Error::NotPossible => "that is not possible now".into(),
+            Error::CannotSave => {
+                "it could not be saved in the state folder, so nothing was changed".into()
+            }
+            Error::InvalidValue {
+                field: Field::ScanEverySeconds,
+                ..
+            } => "the ports can be read every 5 to 3600 seconds".into(),
             _ => "it did not work".into(),
         }
     }

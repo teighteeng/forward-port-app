@@ -6,7 +6,6 @@ use super::hosts::failed;
 use super::{Daemon, log, set_by_a_test};
 use crate::proto::ForeignText;
 use crate::proto::reply::Error;
-use crate::proto::state::Connection;
 
 /// How long a connection stays that has no tunnel and that no client shows.
 const HOST_LIMIT: Duration = Duration::from_secs(5 * 60);
@@ -32,7 +31,7 @@ impl Daemon {
         for id in idle {
             log("nobody needs a connection any more: closing it");
             let outcome = failed(Error::Other, ForeignText::default());
-            self.end_link(&id, Connection::NotConnected, &outcome);
+            self.end_link(&id, self.at_rest(&id), &outcome);
         }
     }
 
@@ -47,7 +46,8 @@ impl Daemon {
     }
 
     /// A tunnel that waits for its connection or for a login is still wanted, and one that was
-    /// closed for a reason must not be gone before the user has seen why.
+    /// closed for a reason must not be gone before the user has seen why. A saved one that does not
+    /// run is in `saved.json`, so nobody has to stay for it.
     fn is_idle(&self) -> bool {
         self.clients.is_empty()
             && self.links.is_empty()
