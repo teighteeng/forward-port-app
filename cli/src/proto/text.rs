@@ -2,6 +2,7 @@
 //! drop what could act on a terminal or hide something, when they are made and when read.
 
 use serde::{Deserialize, Serialize};
+use unicode_width::UnicodeWidthChar;
 
 /// One line: a name, an address, a path. Never a sentence.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -13,6 +14,14 @@ impl Label {
 
     pub fn new(raw: &str) -> Self {
         Self(clean(raw).take(Self::MAX_CHARS).collect())
+    }
+
+    /// The name of a program, `None` when nobody would see it: then it counts as a program without
+    /// a name, and not as one with a name that looks like none.
+    pub fn visible(raw: &str) -> Option<Self> {
+        let label = Self::new(raw);
+        let is_seen = |c: char| !c.is_whitespace() && c.width() != Some(0);
+        label.0.chars().any(is_seen).then_some(label)
     }
 
     pub fn as_str(&self) -> &str {
@@ -80,18 +89,30 @@ impl From<ForeignText> for Vec<String> {
     }
 }
 
+/// On one letter. No language needs more, and a pile of them covers the lines above and below.
+const MAX_MARKS: usize = 4;
+
 fn clean(raw: &str) -> impl Iterator<Item = char> + '_ {
+    let mut marks = 0;
     raw.chars()
         .map(|c| if c == '\t' { ' ' } else { c })
         .filter(|c| !c.is_control() && !is_invisible(*c))
+        .filter(move |c| {
+            marks = match c.width() {
+                Some(0) => marks + 1,
+                _ => 0,
+            };
+            marks <= MAX_MARKS
+        })
 }
 
 /// Characters that show nothing, or change the order of the text around them.
 fn is_invisible(c: char) -> bool {
     matches!(c,
-        '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-        | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}'
-        | '\u{e0000}'..='\u{e007f}')
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
+        | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
 }
 
 #[cfg(test)]
@@ -106,6 +127,36 @@ mod tests {
         );
         let long = "é".repeat(Label::MAX_CHARS + 1);
         assert_eq!(Label::new(&long).as_str().chars().count(), Label::MAX_CHARS);
+    }
+
+    #[test]
+    fn marks_do_not_pile_up() {
+        let label = |raw: &str| Label::new(raw).as_str().to_string();
+        let pile = "\u{301}".repeat(900);
+        let four = "\u{301}".repeat(MAX_MARKS);
+        assert_eq!(label(&format!("a{pile}b{pile}")), format!("a{four}b{four}"));
+        assert_eq!(ForeignText::new(&pile).lines(), [four.as_str()]);
+        // Real ones stay: Thai, Vietnamese and Korean, each in its longest form.
+        for name in ["ที่นี่", "e\u{302}\u{323}", "\u{1112}\u{1161}\u{11ab}"] {
+            assert_eq!(label(name), name);
+        }
+    }
+
+    #[test]
+    fn a_name_that_shows_nothing_is_none() {
+        for name in [
+            "",
+            "  ",
+            "\u{3164}",
+            "\u{115f}\u{1160}\u{ffa0}\u{2800}\u{34f}\u{17b4}\u{17b5}",
+            "\u{202e}",
+            "\u{a0}\u{3000}",
+            "\u{301}",
+        ] {
+            assert_eq!(Label::visible(name), None, "{name:?}");
+        }
+        assert_eq!(Label::visible("node\u{3164}"), Some("node".into()));
+        assert_eq!(Label::visible("ที่"), Some("ที่".into()));
     }
 
     #[test]

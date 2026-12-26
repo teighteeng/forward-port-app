@@ -26,7 +26,7 @@ fn linux_program(line: &str) -> Option<Label> {
     let (_, rest) = line.split_once(" LISTEN ")?;
     let (number, name) = rest.trim().split_once('/')?;
     number.parse::<u32>().ok()?;
-    Some(Label::new(name)).filter(|name| !name.as_str().is_empty())
+    Label::visible(name)
 }
 
 /// `tcp4 0 0 127.0.0.1.5432 *.* LISTEN`. `None` for headings and other protocols.

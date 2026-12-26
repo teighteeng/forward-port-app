@@ -32,7 +32,7 @@ pub fn row(line: &str) -> Option<Row> {
 fn program(line: &str) -> Option<Label> {
     let (_, users) = line.split_once("users:((\"")?;
     let (name, _) = users.split_once("\",pid=")?;
-    Some(Label::new(name)).filter(|name| !name.as_str().is_empty())
+    Label::visible(name)
 }
 
 #[cfg(test)]
