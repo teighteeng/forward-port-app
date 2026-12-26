@@ -107,7 +107,6 @@ fn a_port_opens_to_anyone_only_after_y() {
     let mut pty = open(&world);
     open_this_machine(&mut pty, program("hello"));
     let port = expose(&mut pty, &["would be open to anyone"]);
-    pty.wait_for("is open yet.");
     // Too early, and it says so.
     pty.send("y");
     pty.wait_for("came too early");
@@ -124,10 +123,12 @@ fn a_port_opens_to_anyone_only_after_y() {
 
     // No is no.
     pty.send(&format!("p{port}\r"));
-    pty.wait_for("is open yet.");
+    pty.wait_for("would be open to anyone");
     thread::sleep(Duration::from_millis(1100));
     pty.send("\r");
-    pty.wait("no question", |text| !text.contains("is open yet."));
+    pty.wait("no question", |text| {
+        !text.contains("would be open to anyone")
+    });
     assert!(world.state().tunnels.is_empty());
     assert_eq!(ask(port), None);
     pty.send("q");
