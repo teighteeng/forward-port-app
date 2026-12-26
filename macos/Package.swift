@@ -4,6 +4,8 @@ import PackageDescription
 let package = Package(
     name: "ForwardPort",
     platforms: [.macOS(.v15)],
+    // For ForwardPort.xcodeproj, which can only link a product.
+    products: [.library(name: "ForwardPortCore", targets: ["ForwardPortCore"])],
     targets: [
         .target(name: "ForwardPortCore", swiftSettings: [.swiftLanguageMode(.v6)]),
         .testTarget(

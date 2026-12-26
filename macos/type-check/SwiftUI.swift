@@ -40,6 +40,53 @@ extension Optional: View where Wrapped: View {
 }
 public struct Changed: Leaf { nonisolated init() {} }
 
+// MARK: the app
+
+@MainActor @preconcurrency public protocol App {
+    associatedtype Body: Scene
+    @SceneBuilder @MainActor @preconcurrency var body: Self.Body { get }
+    @MainActor @preconcurrency init()
+}
+extension App {
+    @MainActor @preconcurrency public static func main() {}
+}
+@MainActor @preconcurrency public protocol Scene {}
+@resultBuilder public struct SceneBuilder {
+    public static func buildBlock<Content: Scene>(_ content: Content) -> Content { content }
+}
+public struct Settings<Content: View>: Scene {
+    public nonisolated init(@ViewBuilder content: () -> Content) {}
+}
+struct ChangedScene: Scene { nonisolated init() {} }
+extension Scene {
+    public nonisolated func commands<Content: Commands>(
+        @CommandsBuilder content: () -> Content
+    ) -> some Scene { ChangedScene() }
+}
+@MainActor @preconcurrency public protocol Commands {}
+public struct TupleCommands<T>: Commands { nonisolated init() {} }
+@resultBuilder public struct CommandsBuilder {
+    public static func buildExpression<Content: Commands>(_ content: Content) -> Content { content }
+    public static func buildBlock<each Content: Commands>(
+        _ content: repeat each Content
+    ) -> TupleCommands<(repeat each Content)> { TupleCommands() }
+}
+public struct CommandGroupPlacement: Sendable {
+    public static let appSettings = CommandGroupPlacement()
+    public static let appTermination = CommandGroupPlacement()
+    public static let newItem = CommandGroupPlacement()
+}
+public struct CommandGroup<Content: View>: Commands {
+    public nonisolated init(
+        replacing group: CommandGroupPlacement, @ViewBuilder addition: () -> Content
+    ) {}
+}
+@MainActor @preconcurrency @propertyWrapper
+public struct NSApplicationDelegateAdaptor<DelegateType: NSObject & NSApplicationDelegate> {
+    public init(_ delegateType: DelegateType.Type = DelegateType.self) {}
+    public var wrappedValue: DelegateType { fatalError() }
+}
+
 // MARK: state
 
 @frozen @propertyWrapper @dynamicMemberLookup public struct Binding<Value> {

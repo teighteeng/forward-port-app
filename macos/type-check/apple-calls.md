@@ -29,27 +29,12 @@ Read on 2026-12-25, for the first build on a Mac. **App target not compiled.** E
 |---|---|---|---|---|---|
 | [NSApplication](https://developer.apple.com/documentation/appkit/nsapplication) | `class NSApplication` | not given | yes, from NSResponder | AppModel, ForwardPortApp, StatusItemController and more | OK |
 | [NSApplication.shared](https://developer.apple.com/documentation/appkit/nsapplication/shared) | `class var shared: NSApplication { get }` | not given | yes, from NSResponder | AppModel, ForwardPortApp, StatusItemController and more | OK |
-| [NSApplication.delegate](https://developer.apple.com/documentation/appkit/nsapplication/delegate) | `weak var delegate: (any NSApplicationDelegate)? { get set }` | not given | yes, from NSResponder | ForwardPortApp, StatusItemController, WindowsController | OK |
-| [NSApplication.run()](https://developer.apple.com/documentation/appkit/nsapplication/run%28%29) | `func run()` | not given | yes, from NSResponder | AppModel, ForwardPortApp | OK |
-| [NSApplication.mainMenu](https://developer.apple.com/documentation/appkit/nsapplication/mainmenu) | `var mainMenu: NSMenu? { get set }` | not given | yes, from NSResponder | ForwardPortApp | OK |
 | [NSApplication.activate()](https://developer.apple.com/documentation/appkit/nsapplication/activate%28%29) | `func activate()` | 14.0 | yes, from NSResponder | StatusItemController, WindowsController | OK |
 | [NSApplication.terminate(_:)](https://developer.apple.com/documentation/appkit/nsapplication/terminate%28_:%29) | `func terminate(_ sender: Any?)` | not given | yes, from NSResponder | AppModel | OK |
 | [NSApplicationDelegate](https://developer.apple.com/documentation/appkit/nsapplicationdelegate) | `protocol NSApplicationDelegate : NSObjectProtocol` | not given | no | ForwardPortApp | OK. Stand-in fixed: only the methods are marked, not the protocol |
 | [NSApplicationDelegate.applicationDidFinishLaunching(_:)](https://developer.apple.com/documentation/appkit/nsapplicationdelegate/applicationdidfinishlaunching%28_:%29) | `@MainActor optional func applicationDidFinishLaunching(_ notification: Notification)` | 10.10 | yes | ForwardPortApp | OK |
-| [NSMenu](https://developer.apple.com/documentation/appkit/nsmenu) | `class NSMenu` | not given | no | MainMenu | OK. Stand-in fixed: Apple does not mark it for the main actor |
-| [NSMenu.init(title:)](https://developer.apple.com/documentation/appkit/nsmenu/init%28title:%29) | `init(title: String)` | not given | no | MainMenu | OK |
-| [NSMenu.addItem(_:)](https://developer.apple.com/documentation/appkit/nsmenu/additem%28_:%29) | `func addItem(_ newItem: NSMenuItem)` | not given | no | MainMenu | OK |
-| [NSMenuItem](https://developer.apple.com/documentation/appkit/nsmenuitem) | `class NSMenuItem` | not given | no | MainMenu | OK. Stand-in fixed: Apple does not mark it for the main actor |
-| [NSMenuItem.init(title:action:keyEquivalent:)](https://developer.apple.com/documentation/appkit/nsmenuitem/init%28title:action:keyequivalent:%29) | `init(title string: String, action selector: Selector?, keyEquivalent charCode: String)` | not given | no | MainMenu | OK |
-| [NSMenuItem.target](https://developer.apple.com/documentation/appkit/nsmenuitem/target) | `weak var target: AnyObject? { get set }` | not given | no | ForwardPortApp, MainMenu, StatusItemController | OK |
-| [NSMenuItem.submenu](https://developer.apple.com/documentation/appkit/nsmenuitem/submenu) | `var submenu: NSMenu? { get set }` | not given | no | MainMenu | OK |
-| [NSWindow](https://developer.apple.com/documentation/appkit/nswindow) | `@MainActor class NSWindow` | not given | yes | MainMenu, WindowsController | OK |
-| [NSWindow.performClose(_:)](https://developer.apple.com/documentation/appkit/nswindow/performclose%28_:%29) | `func performClose(_ sender: Any?)` | not given | yes, from NSResponder | MainMenu, StatusItemController, WindowsController | OK |
-| [NSText](https://developer.apple.com/documentation/appkit/nstext) | `class NSText` | not given | yes, from NSResponder | MainMenu | OK |
-| [NSText.cut(_:)](https://developer.apple.com/documentation/appkit/nstext/cut%28_:%29) | `func cut(_ sender: Any?)` | not given | yes, from NSResponder | MainMenu, PartViews | OK |
-| [NSText.copy(_:)](https://developer.apple.com/documentation/appkit/nstext/copy%28_:%29) | `func copy(_ sender: Any?)` | not given | yes, from NSResponder | AppModel, MainMenu | OK |
-| [NSText.paste(_:)](https://developer.apple.com/documentation/appkit/nstext/paste%28_:%29) | `func paste(_ sender: Any?)` | not given | yes, from NSResponder | MainMenu | OK |
-| [NSText.selectAll(_:)](https://developer.apple.com/documentation/appkit/nstext/selectall%28_:%29) | `func selectAll(_ sender: Any?)` | not given | yes, from NSResponder | MainMenu | OK |
+| [NSWindow](https://developer.apple.com/documentation/appkit/nswindow) | `@MainActor class NSWindow` | not given | yes | WindowsController | OK |
+| [NSWindow.performClose(_:)](https://developer.apple.com/documentation/appkit/nswindow/performclose%28_:%29) | `func performClose(_ sender: Any?)` | not given | yes, from NSResponder | StatusItemController, WindowsController | OK |
 | [NSStatusBar](https://developer.apple.com/documentation/appkit/nsstatusbar) | `class NSStatusBar` | not given | no | StatusItemController | OK. Stand-in fixed: Apple does not mark it for the main actor |
 | [NSStatusBar.system](https://developer.apple.com/documentation/appkit/nsstatusbar/system) | `class var system: NSStatusBar { get }` | not given | no | HostDetailView, StatusItemController | OK |
 | [NSStatusBar.statusItem(withLength:)](https://developer.apple.com/documentation/appkit/nsstatusbar/statusitem%28withlength:%29) | `func statusItem(withLength length: CGFloat) -> NSStatusItem` | not given | no | ForwardPortApp, StatusItemController | OK |
@@ -57,8 +42,8 @@ Read on 2026-12-25, for the first build on a Mac. **App target not compiled.** E
 | [NSStatusItem.squareLength](https://developer.apple.com/documentation/appkit/nsstatusitem/squarelength) | `class let squareLength: CGFloat` | not given | no | StatusItemController | OK |
 | [NSStatusItem.button](https://developer.apple.com/documentation/appkit/nsstatusitem/button) | `var button: NSStatusBarButton? { get }` | 10.10 | no | MacCheckView, PartViews, PopoverView and more | OK |
 | [NSStatusBarButton](https://developer.apple.com/documentation/appkit/nsstatusbarbutton) | `class NSStatusBarButton` | 10.10 | yes, from NSResponder |  | OK |
-| [NSControl.target](https://developer.apple.com/documentation/appkit/nscontrol/target) | `weak var target: AnyObject? { get set }` | not given | yes, from NSResponder | ForwardPortApp, MainMenu, StatusItemController | OK |
-| [NSControl.action](https://developer.apple.com/documentation/appkit/nscontrol/action) | `var action: Selector? { get set }` | not given | yes, from NSResponder | AppModel, HostDetailView, MainMenu and more | OK |
+| [NSControl.target](https://developer.apple.com/documentation/appkit/nscontrol/target) | `weak var target: AnyObject? { get set }` | not given | yes, from NSResponder | StatusItemController | OK |
+| [NSControl.action](https://developer.apple.com/documentation/appkit/nscontrol/action) | `var action: Selector? { get set }` | not given | yes, from NSResponder | AppModel, HostDetailView and more | OK |
 | [NSButton.image](https://developer.apple.com/documentation/appkit/nsbutton/image) | `var image: NSImage? { get set }` | not given | yes, from NSResponder | StatusItemController | OK |
 | [NSView.toolTip](https://developer.apple.com/documentation/appkit/nsview/tooltip) | `var toolTip: String? { get set }` | not given | yes, from NSResponder | StatusItemController | OK |
 | [NSView.bounds](https://developer.apple.com/documentation/appkit/nsview/bounds) | `var bounds: NSRect { get set }` | not given | yes, from NSResponder | StatusItemController | OK |
@@ -75,7 +60,7 @@ Read on 2026-12-25, for the first build on a Mac. **App target not compiled.** E
 | [NSPopover.contentSize](https://developer.apple.com/documentation/appkit/nspopover/contentsize) | `var contentSize: NSSize { get set }` | 10.7 | yes, from NSResponder | StatusItemController | OK |
 | [NSPopover.isShown](https://developer.apple.com/documentation/appkit/nspopover/isshown) | `var isShown: Bool { get }` | 10.7 | yes, from NSResponder | AppModel, PopoverView, StatusItemController | OK |
 | [NSPopover.show(relativeTo:of:preferredEdge:)](https://developer.apple.com/documentation/appkit/nspopover/show%28relativeto:of:preferrededge:%29) | `func show(relativeTo positioningRect: NSRect, of positioningView: NSView, preferredEdge: NSRectEdge)` | 10.7 | yes, from NSResponder | AppModel, PopoverView, SettingsView and more | OK |
-| [NSPopover.performClose(_:)](https://developer.apple.com/documentation/appkit/nspopover/performclose%28_:%29) | `@IBAction func performClose(_ sender: Any?)` | 10.7 | yes, from NSResponder | MainMenu, StatusItemController, WindowsController | OK |
+| [NSPopover.performClose(_:)](https://developer.apple.com/documentation/appkit/nspopover/performclose%28_:%29) | `@IBAction func performClose(_ sender: Any?)` | 10.7 | yes, from NSResponder | StatusItemController, WindowsController | OK |
 | [NSPopoverDelegate](https://developer.apple.com/documentation/appkit/nspopoverdelegate) | `protocol NSPopoverDelegate : NSObjectProtocol` | not given | no | StatusItemController | OK. Stand-in fixed: only the methods are marked, not the protocol |
 | [NSPopoverDelegate.popoverWillShow(_:)](https://developer.apple.com/documentation/appkit/nspopoverdelegate/popoverwillshow%28_:%29) | `@MainActor optional func popoverWillShow(_ notification: Notification)` | 10.10 | yes | StatusItemController | OK |
 | [NSPopoverDelegate.popoverWillClose(_:)](https://developer.apple.com/documentation/appkit/nspopoverdelegate/popoverwillclose%28_:%29) | `@MainActor optional func popoverWillClose(_ notification: Notification)` | 10.10 | yes | StatusItemController | OK |
@@ -107,7 +92,7 @@ Read on 2026-12-25, for the first build on a Mac. **App target not compiled.** E
 | [NSWorkspace.open(_:)](https://developer.apple.com/documentation/appkit/nsworkspace/open%28_:%29) | `func open(_ url: URL) -> Bool` | not given | no | AppModel, WindowsController | OK |
 | [NSWorkspace.notificationCenter](https://developer.apple.com/documentation/appkit/nsworkspace/notificationcenter) | `var notificationCenter: NotificationCenter { get }` | not given | no | SystemEvents | OK |
 | [NSWorkspace.didWakeNotification](https://developer.apple.com/documentation/appkit/nsworkspace/didwakenotification) | `class let didWakeNotification: NSNotification.Name` | not given | no | SystemEvents | OK |
-| [NSWindow.init(contentViewController:)](https://developer.apple.com/documentation/appkit/nswindow/init%28contentviewcontroller:%29) | `convenience init(contentViewController: NSViewController)` | 10.10 | yes, from NSResponder | MainMenu, WindowsController | OK. Returns `instancetype` in the header and NSWindow has one designated init, so `DialogWindow` inherits it |
+| [NSWindow.init(contentViewController:)](https://developer.apple.com/documentation/appkit/nswindow/init%28contentviewcontroller:%29) | `convenience init(contentViewController: NSViewController)` | 10.10 | yes, from NSResponder | WindowsController | OK. Returns `instancetype` in the header and NSWindow has one designated init, so `DialogWindow` inherits it |
 | [NSWindow.styleMask](https://developer.apple.com/documentation/appkit/nswindow/stylemask-swift.property) | `var styleMask: NSWindow.StyleMask { get set }` | not given | yes, from NSResponder | WindowsController | OK |
 | [NSWindow.StyleMask.titled](https://developer.apple.com/documentation/appkit/nswindow/stylemask-swift.struct/titled) | `static var titled: NSWindow.StyleMask { get }` | not given | no | WindowsController | OK |
 | [NSWindow.StyleMask.closable](https://developer.apple.com/documentation/appkit/nswindow/stylemask-swift.struct/closable) | `static var closable: NSWindow.StyleMask { get }` | not given | no | WindowsController | OK |
@@ -187,8 +172,8 @@ Read on 2026-12-25, for the first build on a Mac. **App target not compiled.** E
 | [ForEach.init(_:id:content:)](https://developer.apple.com/documentation/swiftui/foreach/init%28_:id:content:%29-67eeu) | `init(_ data: Data, id: KeyPath<Data.Element, ID>, @ContentBuilder content: @escaping (Data.Element) -> Content)` | 10.15 | no | AddHostView, HostDetailView, HostListView and more | OK |
 | [Button.init(action:label:)](https://developer.apple.com/documentation/swiftui/button/init%28action:label:%29) | `@preconcurrency nonisolated init(action: @escaping @MainActor () -> Void, @ContentBuilder label: () -> Label)` | 10.15 | yes | HostDetailView, LoginView, MacCheckView and more | OK |
 | [Button.init(_:action:)](https://developer.apple.com/documentation/swiftui/button/init%28_:action:%29-lpm7) | `@preconcurrency nonisolated init<S>(_ title: S, action: @escaping @MainActor () -> Void) where S : StringProtocol` | 10.15 | yes | HostDetailView, LoginView, MacCheckView and more | OK |
-| [Menu.init(content:label:)](https://developer.apple.com/documentation/swiftui/menu/init%28content:label:%29) | `nonisolated init(@ContentBuilder content: () -> Content, @ContentBuilder label: () -> Label)` | 11.0 | no (`nonisolated`) | AddHostView, HostDetailView, MainMenu and more | OK |
-| [Menu.init(_:content:)](https://developer.apple.com/documentation/swiftui/menu/init%28_:content:%29-7tkrw) | `nonisolated init<S>(_ title: S, @ContentBuilder content: () -> Content) where Label == Text, S : StringProtocol` | 11.0 | no (`nonisolated`) | AddHostView, HostDetailView, MainMenu and more | OK |
+| [Menu.init(content:label:)](https://developer.apple.com/documentation/swiftui/menu/init%28content:label:%29) | `nonisolated init(@ContentBuilder content: () -> Content, @ContentBuilder label: () -> Label)` | 11.0 | no (`nonisolated`) | AddHostView, HostDetailView and more | OK |
+| [Menu.init(_:content:)](https://developer.apple.com/documentation/swiftui/menu/init%28_:content:%29-7tkrw) | `nonisolated init<S>(_ title: S, @ContentBuilder content: () -> Content) where Label == Text, S : StringProtocol` | 11.0 | no (`nonisolated`) | AddHostView, HostDetailView and more | OK |
 | [Picker.init(_:selection:content:)](https://developer.apple.com/documentation/swiftui/picker/init%28_:selection:content:%29-5njtq) | `nonisolated init<S>(_ title: S, selection: Binding<SelectionValue>, @ContentBuilder content: () -> Content) where S : StringProtocol` | 10.15 | no (`nonisolated`) | AddHostView, HostDetailView, MacCheckView and more | OK |
 | [Toggle.init(_:isOn:)](https://developer.apple.com/documentation/swiftui/toggle/init%28_:ison:%29-2qurm) | `nonisolated init<S>(_ title: S, isOn: Binding<Bool>) where S : StringProtocol` | 10.15 | no (`nonisolated`) | PartViews, SettingsView | OK |
 | [TextField.init(_:text:)](https://developer.apple.com/documentation/swiftui/textfield/init%28_:text:%29-2laoi) | `nonisolated init<S>(_ title: S, text: Binding<String>) where S : StringProtocol` | 10.15 | no (`nonisolated`) | AddHostView, HostDetailView, HostListView and more | OK |
@@ -221,7 +206,7 @@ Read on 2026-12-25, for the first build on a Mac. **App target not compiled.** E
 | [PrimitiveButtonStyle.plain](https://developer.apple.com/documentation/swiftui/primitivebuttonstyle/plain) | `@MainActor @preconcurrency static var plain: PlainButtonStyle { get }` | 10.15 | yes | PartViews | OK |
 | [PrimitiveButtonStyle.borderless](https://developer.apple.com/documentation/swiftui/primitivebuttonstyle/borderless) | `nonisolated static var borderless: BorderlessButtonStyle { get }` | 10.15 | no (`nonisolated`) | HostDetailView, PartViews, PopoverView | OK |
 | [MenuStyle.button](https://developer.apple.com/documentation/swiftui/menustyle/button) | `nonisolated static var button: ButtonMenuStyle { get }` | 13.0 | no (`nonisolated`) | MacCheckView, PartViews, PopoverView and more | OK |
-| [PickerStyle.menu](https://developer.apple.com/documentation/swiftui/pickerstyle/menu) | `static var menu: MenuPickerStyle { get }` | 11.0 | no | AddHostView, HostDetailView, MainMenu and more | OK |
+| [PickerStyle.menu](https://developer.apple.com/documentation/swiftui/pickerstyle/menu) | `static var menu: MenuPickerStyle { get }` | 11.0 | no | AddHostView, HostDetailView and more | OK |
 | [PickerStyle.segmented](https://developer.apple.com/documentation/swiftui/pickerstyle/segmented) | `static var segmented: SegmentedPickerStyle { get }` | 10.15 | no | HostDetailView, MacCheckView | OK |
 | [TextSelectability.enabled](https://developer.apple.com/documentation/swiftui/textselectability/enabled) | `static var enabled: EnabledTextSelectability { get }` | 12.0 | no | OpenAtLogin, PartViews, WindowView | OK |
 | [ControlSize.small](https://developer.apple.com/documentation/swiftui/controlsize/small) | `case small` | 10.15 | no | PartViews, WindowView | OK |
@@ -356,8 +341,7 @@ Read on 2026-12-25, for the first build on a Mac. **App target not compiled.** E
 |---|---|---|---|---|---|
 | [Task.sleep(for:tolerance:clock:)](https://developer.apple.com/documentation/swift/task/sleep%28for:tolerance:clock:%29) | `static func sleep<C>(for duration: C.Instant.Duration, tolerance: C.Instant.Duration? = nil, clock: C = .continuous) async throws where C : Clock` | 13.0 | no | AppModel, DaemonClient, MacCheck | OK |
 | [AsyncStream.makeStream(of:bufferingPolicy:)](https://developer.apple.com/documentation/swift/asyncstream/makestream%28of:bufferingpolicy:%29) | `@backDeployed(before: macOS 14.0, iOS 17.0, watchOS 10.0, tvOS 17.0) static func makeStream(of elementType: Element.Type = Element.self, bufferingPolicy limit: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded) -> (stream: AsyncStream<Element>, continuation: AsyncStream<Element>.Continuation)` | 10.15 | no | DaemonClient | OK |
-| [MainActor](https://developer.apple.com/documentation/swift/mainactor) | `@globalActor final actor MainActor` | 10.15 | no | AppModel, ForwardPortApp, MainMenu and more | OK |
-| [withExtendedLifetime(_:_:)](https://developer.apple.com/documentation/swift/withextendedlifetime%28_:_:%29-59dz3) | `func withExtendedLifetime<T, E, Result>(_ x: borrowing T, _ body: (borrowing T) throws(E) -> Result) throws(E) -> Result where E : Error, T : ~Copyable, T : ~Escapable, Result : ~Copyable` | 10.10 | no | ForwardPortApp | OK |
+| [MainActor](https://developer.apple.com/documentation/swift/mainactor) | `@globalActor final actor MainActor` | 10.15 | no | AppModel, ForwardPortApp and more | OK |
 | [Task.init(name:priority:operation:)](https://developer.apple.com/documentation/swift/task/init%28name:priority:operation:%29-2dll5) | `@discardableResult init(name: String? = nil, priority: TaskPriority? = nil, operation: sending @escaping @isolated(any) () async -> Success)` | 10.15 | no | AppModel, SystemEvents | OK |
 
 ## `#if canImport(Darwin)` in ForwardPortCore
@@ -377,18 +361,32 @@ Apple has no pages with Swift signatures for these, so they were compared with [
 
 `swift test` for ForwardPortCore passes in Swift 6.0 and in 6.4.4, the version in Xcode 27.3, both on Linux.
 
+## The SwiftUI app shell
+
+Not looked up on the pages: compiled with Xcode 27.3 and tried on a Mac on 2026-12-26, with a
+delegate that only prints the menu. No window opened, Command-comma and Command-Q reached our own
+functions, and SwiftUI added Cut, Copy, Paste and Select All.
+
+- [NSApplication.sendAction(_:to:from:)](https://developer.apple.com/documentation/appkit/nsapplication/sendaction%28_:to:from:%29)
+- [App](https://developer.apple.com/documentation/swiftui/app)
+- [Settings](https://developer.apple.com/documentation/swiftui/settings)
+- [Scene.commands(content:)](https://developer.apple.com/documentation/swiftui/scene/commands%28content:%29)
+- [CommandGroup.init(replacing:addition:)](https://developer.apple.com/documentation/swiftui/commandgroup/init%28replacing:addition:%29)
+- [CommandGroupPlacement](https://developer.apple.com/documentation/swiftui/commandgroupplacement)
+- [NSApplicationDelegateAdaptor](https://developer.apple.com/documentation/swiftui/nsapplicationdelegateadaptor)
+
 ## Package.swift, Info.plist and the scripts
 
 | What | Verdict |
 |---|---|
 | `// swift-tools-version: 6.0`, `.macOS(.v15)`, [`.swiftLanguageMode`](https://developer.apple.com/documentation/packagedescription/swiftsetting/swiftlanguagemode%28_:_:%29) | OK. Read by Swift 6.4.4 on Linux |
-| No `products`: `--product ForwardPort` | OK. Tried on Linux with a dummy app target: Swift makes the product itself |
+| One `products` entry, for the library that the Xcode project links; none for the app: `--product ForwardPort` | OK. Swift makes the product of the app itself. Built on a Mac on 2026-12-26 |
 | `swift build --show-bin-path` | OK. Swift 6.4 builds with another engine by default and puts the program elsewhere; the script asks for the place |
 | [`LSUIElement`](https://developer.apple.com/documentation/bundleresources/information-property-list/lsuielement) | OK, a boolean |
 | [`NSLocalNetworkUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nslocalnetworkusagedescription) | OK. `NSBonjourServices` is only for Bonjour. The app answers for `fwd` too ([TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)), which also asks for a real certificate instead of ad hoc signing |
 | [`CFBundleIdentifier`](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleidentifier), [`CFBundleVersion`](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion) | OK. One integer is allowed as a version |
 | `SMAppService.mainApp` | Needs no key in Info.plist. No page says so in words; the page of `register()` names none |
-| `NSPrincipalClass` | Not needed: `main()` starts `NSApplication` itself |
+| `NSPrincipalClass` | Not needed: SwiftUI's `App` starts `NSApplication` itself |
 | `macos/fwd-install-app`, `macos/mac-check.sh` | Both parse in Bash 3.2.57. `fwd-install-app` ran twice from start to end there, with stand-ins for the Mac's tools. No option that only GNU has: `readlink -f` (macOS 12.3), `plutil ... raw` (macOS 12), `mktemp -d`, `pgrep -U -f`, `ps -o command= -p`, `sed -E -f`, `id -F` are all fine. The bracket patterns were read against Apple's own `sed` source |
 
 ## Not confirmed on any page

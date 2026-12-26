@@ -355,7 +355,7 @@ impl Daemon {
                     used_by: PortUser::Program { .. }
                 }
         );
-        if !connection_ended && !(taken && run.watch.is_some()) {
+        if !(connection_ended || taken && run.watch.is_some()) {
             return false;
         }
         if connection_ended {

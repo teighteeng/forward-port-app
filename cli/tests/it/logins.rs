@@ -481,7 +481,7 @@ impl Banner {
     /// A server that shows it and then ends the login, so that nothing of ssh comes after it.
     fn server(&self) -> Rig {
         let rig = Rig::start_with(&format!(
-            "Banner {}\nLoginGraceTime 2\nAuthorizedKeysCommand /usr/bin/sleep 20\n\
+            "Banner {}\nLoginGraceTime 2\nAuthorizedKeysCommand /bin/sleep 20\n\
              AuthorizedKeysCommandUser {}",
             self.0.display(),
             user()
@@ -624,9 +624,14 @@ fn a_question_after_the_login_gets_a_no() {
     let folder = rig.dir.clone();
     // Asks as an ssh does that ours has started, and tells when the helper has ended.
     let proxy = folder.join("proxy");
+    // The sshd of macOS ends a login that has no network address.
+    let server = match cfg!(target_os = "macos") {
+        true => format!("/usr/bin/nc 127.0.0.1 {}", rig.port),
+        false => format!("/usr/sbin/sshd -i -f {}/sshd_config", folder.display()),
+    };
     let script = format!(
         "(until [ -e {0}/go ] || [ ! -e {0} ]; do sleep 0.1; done; \"$SSH_ASKPASS\" late; echo $? >{0}/said) \\\n\
-         >/dev/null & exec /usr/sbin/sshd -i -f {0}/sshd_config\n",
+         >/dev/null & exec {server}\n",
         folder.display()
     );
     write_private(&proxy, &script);

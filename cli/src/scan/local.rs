@@ -18,7 +18,9 @@ pub enum LocalPort {
 
 /// On 127.0.0.1, where every forward listens.
 pub fn check(port: u16) -> LocalPort {
-    match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
+    // Closed again before `answers`, which would otherwise reach this listener of our own.
+    let bound = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map(drop);
+    match bound {
         Err(e) if e.kind() == ErrorKind::AddrInUse => LocalPort::Taken,
         Err(e) if e.kind() == ErrorKind::PermissionDenied => LocalPort::NeedsAdmin,
         // macOS may allow it although a program listens on all addresses. That program would

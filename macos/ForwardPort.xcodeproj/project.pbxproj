@@ -1,0 +1,323 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		F0A000000000000000000001 /* ForwardPortCore in Frameworks */ = {isa = PBXBuildFile; productRef = F0A000000000000000000002 /* ForwardPortCore */; };
+		F0A000000000000000000090 /* ForwardPortCore in Frameworks */ = {isa = PBXBuildFile; productRef = F0A000000000000000000091 /* ForwardPortCore */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		F0A000000000000000000010 /* Forward Port.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Forward Port.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0A000000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F0A000000000000000000012 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		F0A000000000000000000013 /* xcode-add-fwd.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "xcode-add-fwd.sh"; sourceTree = "<group>"; };
+		F0A000000000000000000092 /* ForwardPortCoreTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ForwardPortCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		F0A000000000000000000020 /* ForwardPort */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = ForwardPort;
+			path = Sources/ForwardPort;
+			sourceTree = "<group>";
+		};
+		F0A000000000000000000093 /* ForwardPortCoreTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = ForwardPortCoreTests;
+			path = Tests/ForwardPortCoreTests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		F0A000000000000000000030 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0A000000000000000000001 /* ForwardPortCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0A000000000000000000094 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0A000000000000000000090 /* ForwardPortCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		F0A000000000000000000040 = {
+			isa = PBXGroup;
+			children = (
+				F0A000000000000000000020 /* ForwardPort */,
+				F0A000000000000000000093 /* ForwardPortCoreTests */,
+				F0A000000000000000000011 /* Info.plist */,
+				F0A000000000000000000012 /* Signing.xcconfig */,
+				F0A000000000000000000013 /* xcode-add-fwd.sh */,
+				F0A000000000000000000041 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F0A000000000000000000041 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F0A000000000000000000010 /* Forward Port.app */,
+				F0A000000000000000000092 /* ForwardPortCoreTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		F0A000000000000000000050 /* Forward Port */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0A000000000000000000070 /* Build configuration list for PBXNativeTarget "Forward Port" */;
+			buildPhases = (
+				F0A000000000000000000051 /* Sources */,
+				F0A000000000000000000030 /* Frameworks */,
+				F0A000000000000000000052 /* Add fwd and the sample data */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F0A000000000000000000020 /* ForwardPort */,
+			);
+			name = "Forward Port";
+			packageProductDependencies = (
+				F0A000000000000000000002 /* ForwardPortCore */,
+			);
+			productName = "Forward Port";
+			productReference = F0A000000000000000000010 /* Forward Port.app */;
+			productType = "com.apple.product-type.application";
+		};
+		F0A000000000000000000095 /* ForwardPortCoreTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0A000000000000000000097 /* Build configuration list for PBXNativeTarget "ForwardPortCoreTests" */;
+			buildPhases = (
+				F0A000000000000000000096 /* Sources */,
+				F0A000000000000000000094 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F0A000000000000000000093 /* ForwardPortCoreTests */,
+			);
+			name = ForwardPortCoreTests;
+			packageProductDependencies = (
+				F0A000000000000000000091 /* ForwardPortCore */,
+			);
+			productName = ForwardPortCoreTests;
+			productReference = F0A000000000000000000092 /* ForwardPortCoreTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F0A000000000000000000060 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2730;
+			};
+			buildConfigurationList = F0A000000000000000000071 /* Build configuration list for PBXProject "ForwardPort" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = F0A000000000000000000040;
+			packageReferences = (
+				F0A000000000000000000061 /* XCLocalSwiftPackageReference "." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = F0A000000000000000000041 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				F0A000000000000000000050 /* Forward Port */,
+				F0A000000000000000000095 /* ForwardPortCoreTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		F0A000000000000000000052 /* Add fwd and the sample data */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "Add fwd and the sample data";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "exec \"$SRCROOT/xcode-add-fwd.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		F0A000000000000000000051 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0A000000000000000000096 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		F0A000000000000000000080 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F0A000000000000000000012 /* Signing.xcconfig */;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		F0A000000000000000000081 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F0A000000000000000000012 /* Signing.xcconfig */;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		F0A000000000000000000082 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				EXECUTABLE_NAME = ForwardPort;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = local.t18g.forwardport;
+				PRODUCT_MODULE_NAME = ForwardPort;
+				PRODUCT_NAME = "Forward Port";
+			};
+			name = Debug;
+		};
+		F0A000000000000000000083 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				EXECUTABLE_NAME = ForwardPort;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = local.t18g.forwardport;
+				PRODUCT_MODULE_NAME = ForwardPort;
+				PRODUCT_NAME = "Forward Port";
+			};
+			name = Release;
+		};
+		F0A000000000000000000098 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = local.t18g.forwardport.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		F0A000000000000000000099 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = local.t18g.forwardport.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		F0A000000000000000000070 /* Build configuration list for PBXNativeTarget "Forward Port" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0A000000000000000000082 /* Debug */,
+				F0A000000000000000000083 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F0A000000000000000000071 /* Build configuration list for PBXProject "ForwardPort" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0A000000000000000000080 /* Debug */,
+				F0A000000000000000000081 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F0A000000000000000000097 /* Build configuration list for PBXNativeTarget "ForwardPortCoreTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0A000000000000000000098 /* Debug */,
+				F0A000000000000000000099 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		F0A000000000000000000061 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		F0A000000000000000000002 /* ForwardPortCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ForwardPortCore;
+		};
+		F0A000000000000000000091 /* ForwardPortCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ForwardPortCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = F0A000000000000000000060 /* Project object */;
+}

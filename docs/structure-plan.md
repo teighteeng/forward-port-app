@@ -20,7 +20,7 @@ forward-port-app/
       rig/              starts and stops that sshd, with its own keys and config
     Cargo.toml  Cargo.lock
     target/             build output for Rust, per machine, never synced
-  macos/                the menu bar app (Swift package, no Xcode project file)
+  macos/                the menu bar app (Swift package, plus an Xcode project that uses it)
     Package.swift       adds the app target only on macOS
     Sources/
       ForwardPortCore/  no Apple screen code, so it builds and is tested on Linux
@@ -33,6 +33,9 @@ forward-port-app/
         Popover/        host list, host detail, Tunnels screen
         Windows/        login prompts, warnings, settings
     Tests/              tests for ForwardPortCore
+    ForwardPort.xcodeproj  to press Run in Xcode; builds the same sources
+    xcode-add-fwd.sh    runs in that build: puts fwd and the sample data in the app
+    Signing.xcconfig    how Xcode signs; the owner's team is in Local.xcconfig, not in git
     fwd-install-app     Mac only: builds the menu bar app, signs it, copies it to ~/Applications
     mac-check.sh        the checks the owner runs on the Mac
     target/             build output for Swift, per machine, never synced
@@ -68,7 +71,7 @@ None of these blocks work.
 
 Tauri's gain is shared code, but the daemon already holds all the logic, so little is left to share.
 
-Use AppKit's `NSStatusItem` and `NSPopover` (the menu bar icon and its popover) with SwiftUI views inside. SwiftUI's own `MenuBarExtra` has no built-in way to open or close its window from code, and a login window needs the popover to close first.
+Use AppKit's `NSStatusItem` and `NSPopover` (the menu bar icon and its popover) with SwiftUI views inside. SwiftUI's own `MenuBarExtra` has no built-in way to open or close its window from code, and a login window needs the popover to close first. The app itself, its menu and every screen are SwiftUI (`ForwardPortApp`); only the icon, the popover, the windows around the screens and the file picker are AppKit.
 
 ### Daemon: yes
 
@@ -265,6 +268,10 @@ The warning before opening a port to anyone, and the `!` mark, are never dropped
 
 **Drive.** `--scratch-path` covers only that script. Opening the package in Xcode or a plain `swift test` still creates `macos/.build` and `macos/.swiftpm`, and the Drive filter drops neither (checked). Both go in `.gitignore`. Adding them to the shared Drive filter is question 3; until then, delete them before a sync.
 
+**Xcode project (owner, 2026-12-26).** `ForwardPort.xcodeproj` replaces the earlier decision to have no project file. Run builds the same sources and the same `fwd`, but the app stays in Xcode's build folder, and it uses the real hosts and the shared daemon. `fwd-install-app` still makes the installed copy, which is the one the terminal looks for. Quit one before starting the other. New files in `Sources/ForwardPort/` join the project by themselves. A version or setting that both builds need goes in `Info.plist` or `Package.swift`.
+
+**Seen on the first Mac (macOS 27.3, 2026-12-26).** `waitid` returns for a child that was only stopped, so the end of a process is watched with a kqueue there. `netstat -p tcp` printed nothing when the program that started it was not from Apple, and then a scan has only the user's own programs, from `lsof`, and says that it may miss ports. Whether the installed app sees the same is not checked.
+
 **Signing.** Use the "Apple Development" certificate that Xcode makes for a free Apple account. macOS remembers the Local Network choice by the app's signature, and Apple advises an Apple-issued certificate for that; an unsigned or ad hoc build may ask again. No paid account or notarization in version 1. Whether a free certificate keeps the permission across rebuilds is part of the Mac check.
 
 **Local Network permission (macOS 15 and later).** macOS asks before an app connects to a device on the same network, such as a server at home.
@@ -344,7 +351,7 @@ The orchestrator merges `feat/mac-app` into `main` after each Mac task whose tes
 - Minimum macOS 15, Apple frameworks only, no other packages. Check each SwiftUI or AppKit call against Apple's documentation, and prefer older, stable calls.
 - Put as much as possible in `ForwardPortCore`. Its client uses plain Unix sockets, because Apple's Network framework does not exist on Linux.
 - Every report says "app target not compiled".
-- The owner starts the app through `macos/fwd-install-app`, not straight from Xcode.
+- The owner starts the app through `macos/fwd-install-app`, or with Run in `macos/ForwardPort.xcodeproj` (section 7).
 - Run these from the worktree's top folder. The whole repo is mounted, because the tests read `fixtures/` (both commands tested on a small sample package):
 
 ```

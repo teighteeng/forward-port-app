@@ -1,14 +1,34 @@
 import AppKit
+import SwiftUI
 
 @main
-enum ForwardPortApp {
-    @MainActor
-    static func main() {
-        let app = NSApplication.shared
-        let delegate = AppDelegate()
-        app.delegate = delegate
-        // The app holds its delegate weakly.
-        withExtendedLifetime(delegate) { app.run() }
+struct ForwardPortApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    /// An app needs a scene, and this one opens nothing by itself. The windows on screen come
+    /// from `WindowsController`, the popover from `StatusItemController`.
+    var body: some Scene {
+        Settings { EmptyView() }
+            .commands {
+                // The menu is never on screen, because the app has no Dock icon, but its keys
+                // work. SwiftUI adds the Edit menu, without which Command-V does not paste a
+                // password.
+                CommandGroup(replacing: .appSettings) {
+                    Button("Settings…") { delegate.openSettings() }
+                        .keyboardShortcut(",")
+                }
+                CommandGroup(replacing: .newItem) {
+                    Button("Close") {
+                        NSApplication.shared.sendAction(
+                            #selector(NSWindow.performClose(_:)), to: nil, from: nil)
+                    }
+                    .keyboardShortcut("w")
+                }
+                CommandGroup(replacing: .appTermination) {
+                    Button("Quit Forward Port") { delegate.quit() }
+                        .keyboardShortcut("q")
+                }
+            }
     }
 }
 
@@ -28,8 +48,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.model = model
         statusItem = StatusItemController(model: model)
         windows = WindowsController(model: model)
-        NSApplication.shared.mainMenu = MainMenu.make(
-            target: self, settings: #selector(openSettings), quit: #selector(quit))
         systemEvents = SystemEvents(
             onWake: { [weak model] in model?.wokeUp() },
             onNetwork: { [weak model] in model?.networkChanged() })
@@ -37,11 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.connect()
     }
 
-    @objc private func openSettings() {
-        model?.perform(.openSettings)
-    }
+    func openSettings() { model?.perform(.openSettings) }
 
-    @objc private func quit() {
-        model?.quit()
-    }
+    func quit() { model?.quit() }
 }

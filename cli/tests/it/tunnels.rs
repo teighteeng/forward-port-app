@@ -259,7 +259,22 @@ fn a_scan_shows_the_programs_of_the_server() {
     assert_eq!(tunnel.answering, Answering::Yes);
     assert_eq!(tunnel.program, ours.program);
     let silent = world.forward(1);
-    assert_eq!(silent.answering, Answering::No);
+    // The netstat of macOS 27 can print nothing to a program that is not from Apple (tested). What
+    // is not in the scan is then not known to be missing.
+    let is_blind = matches!(
+        scanned.scan,
+        Scan::Done {
+            may_miss_ports: true,
+            ..
+        }
+    );
+    assert!(!is_blind || cfg!(target_os = "macos"));
+    let expected = if is_blind {
+        Answering::NotChecked
+    } else {
+        Answering::No
+    };
+    assert_eq!(silent.answering, expected);
 }
 
 #[test]
@@ -493,11 +508,10 @@ fn a_local_port_that_is_taken_is_explained() {
     else {
         panic!("{error:?}");
     };
-    // Without a scan tool on this machine there is no name, and the rest still works.
     let PortUser::Program { name } = used_by else {
         panic!("{used_by:?}");
     };
-    assert_eq!(name.is_some(), cfg!(target_os = "linux"));
+    assert!(name.is_some());
     assert!(free_port.is_some());
     assert!(text.contains("is in use by"), "{text}");
 
