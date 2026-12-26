@@ -29,5 +29,6 @@ mod rig_login;
 mod saved;
 #[cfg(target_os = "linux")]
 mod scan_tools;
+mod script;
 mod tui;
 mod tunnels;
