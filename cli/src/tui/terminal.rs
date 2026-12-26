@@ -2,8 +2,10 @@
 
 use std::io::{self, IsTerminal, Stdout, Write, stdout};
 use std::mem::ManuallyDrop;
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
@@ -99,6 +101,23 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     text
+}
+
+/// With the program of the user for this kind of address. It gets nothing of our terminal, and
+/// nobody waits for it: a browser can run as long as it likes.
+pub fn open_url(url: &str) -> io::Result<()> {
+    let name = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut command = Command::new(name);
+    command.arg(url).process_group(0);
+    command.stdin(Stdio::null());
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = command.spawn()?;
+    // Else it stays as a dead process until this program ends.
+    thread::Builder::new().spawn(move || child.wait()).map(drop)
 }
 
 impl Screen {

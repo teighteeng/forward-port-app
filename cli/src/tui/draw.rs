@@ -6,8 +6,8 @@ use ratatui::style::{Color, Modifier, Style};
 
 use super::text::{cut_end, cut_middle, width};
 use super::view::{
-    Block, Body, DetailBody, DetailPane, DialogBox, DialogLine, FilterLine, Hint, HostLine,
-    HostsPane, PortRow, Ports, TunnelRow, Tunnels, View,
+    AllLine, AllPane, Block, Body, DetailBody, DetailPane, DialogBox, DialogLine, FilterLine, Hint,
+    HostLine, HostsPane, PortRow, Ports, TunnelRow, Tunnels, View,
 };
 use super::words::{Status, Tone};
 
@@ -41,11 +41,12 @@ pub fn draw(view: &View, colors: Colors, buffer: &mut Buffer) {
                 canvas.detail(detail);
             }
         }
+        Body::All(pane) => canvas.all(pane),
     }
     let keys = high.saturating_sub(view.keys.len().max(1));
     for (number, line) in view.notice.iter().enumerate() {
         let y = keys.saturating_sub(view.notice.len()) + number;
-        if number == 0 {
+        if number == 0 && view.notice_is_warning {
             canvas.put(1, y, "!", canvas.warning());
         }
         canvas.put(3, y, line, canvas.bold());
@@ -354,11 +355,15 @@ impl Canvas<'_> {
     /// The column of the server's port, in the pane.
     const SERVER: usize = 22;
 
-    fn tunnel(&mut self, frame: &Frame, y: usize, row: &TunnelRow) {
-        let middle = frame.x + Self::SERVER + 6;
+    fn ports_of(&mut self, frame: &Frame, y: usize, row: &TunnelRow) {
         self.put(frame.x + 3, y, &cut_end(&row.left, 15), Style::new());
         self.put(frame.x + 19, y, row.arrow, self.key());
         self.put(frame.x + Self::SERVER, y, &row.server_port, Style::new());
+    }
+
+    fn tunnel(&mut self, frame: &Frame, y: usize, row: &TunnelRow) {
+        let middle = frame.x + Self::SERVER + 6;
+        self.ports_of(frame, y, row);
         let end = frame.end();
         let (mut text, mut status) = (row.middle.text.clone(), row.status.text.clone());
         if row.middle_is_warning {
@@ -374,11 +379,81 @@ impl Canvas<'_> {
         }
     }
 
+    /// The columns of the program and of the host.
+    const MIDDLE: usize = 28;
+    const HOST: usize = 42;
+
+    fn all(&mut self, pane: &AllPane) {
+        let frame = Frame {
+            x: 0,
+            width: pane.width,
+            height: pane.height,
+            focused: true,
+        };
+        self.frame(&frame, &pane.title);
+        let mut y = 1;
+        self.banner(&frame, y, &pane.banner);
+        if !pane.banner.is_empty() {
+            y += pane.banner.len() + 1;
+        }
+        if let Some(filter) = &pane.filter {
+            self.filter(&frame, y, filter);
+            y += 1;
+        }
+        if let Some(message) = &pane.message {
+            return self.block(message, 0, y);
+        }
+        let heads = [(3, "This machine"), (Self::SERVER, "Server")];
+        for (x, head) in heads.into_iter().chain([(Self::HOST, "Host")]) {
+            self.put(x, y, head, Style::new());
+        }
+        self.put_right(frame.end(), y, "Tunnel", Style::new());
+        for line in &pane.lines {
+            y += 1;
+            match line {
+                AllLine::Heading(text) => {
+                    self.put(2, y, text, self.bold());
+                }
+                AllLine::Tunnel { row, host } => self.tunnel_of(&frame, y, row, host),
+            }
+        }
+        let rule = pane.height.saturating_sub(2 + pane.footer.len());
+        self.rule(&frame, rule, ["├", "┤"]);
+        self.more(&frame, rule, &pane.more);
+        for (number, line) in pane.footer.iter().enumerate() {
+            let style = if number == 0 {
+                self.bold()
+            } else {
+                Style::new()
+            };
+            let line = cut_end(line, frame.width.saturating_sub(6));
+            self.put(3, rule + 1 + number, &line, style);
+        }
+    }
+
+    fn tunnel_of(&mut self, frame: &Frame, y: usize, row: &TunnelRow, host: &str) {
+        self.ports_of(frame, y, row);
+        let middle = cut_end(&row.middle.text, Self::HOST - Self::MIDDLE - 1);
+        self.put(Self::MIDDLE, y, &middle, self.tone(row.middle.tone));
+        // As wide as the longest status, with a blank.
+        let room = frame.width.saturating_sub(Self::HOST + 15);
+        self.put(Self::HOST, y, &cut_middle(host, room), Style::new());
+        self.put_status(frame.end(), y, &row.status);
+        if row.current {
+            self.mark(frame, y);
+            self.reverse(1, y, frame.width - 2);
+        }
+    }
+
     fn ports(&mut self, frame: &Frame, mut y: usize, ports: &Ports) {
         if ports.focused {
             self.put(frame.x + 1, y, "*", self.bold());
         }
-        self.put(frame.x + 2, y, &ports.tab, self.bold());
+        let mut x = frame.x + 2;
+        for (tab, is_shown) in &ports.tabs {
+            let style = if *is_shown { self.bold() } else { Style::new() };
+            x = self.put(x, y, tab, style) + 1;
+        }
         y += 1;
         if let Some(filter) = &ports.filter {
             self.filter(frame, y, filter);
@@ -389,6 +464,10 @@ impl Canvas<'_> {
         }
         for (number, row) in ports.rows.iter().enumerate() {
             self.port(frame, y + number, row);
+        }
+        if let Some(system) = &ports.system {
+            let text = cut_end(system, frame.width.saturating_sub(6));
+            self.put(frame.x + 3, y + ports.rows.len(), &text, Style::new());
         }
         let rule = frame.height.saturating_sub(3);
         self.rule(frame, rule, ["├", "┤"]);
@@ -475,6 +554,18 @@ impl Canvas<'_> {
                 DialogLine::Problem(text) => {
                     let style = self.color(Color::Red).add_modifier(Modifier::BOLD);
                     self.put(x + 2, y, text, style);
+                }
+                DialogLine::Row {
+                    text,
+                    value,
+                    current,
+                } => {
+                    let style = if *current { self.bold() } else { Style::new() };
+                    if *current {
+                        self.put(x + 2, y, ">", self.key());
+                    }
+                    self.put(x + 4, y, text, style);
+                    self.put_right(x + 2 + DialogLine::ROW.min(wide - 4), y, value, style);
                 }
                 DialogLine::Field {
                     label,

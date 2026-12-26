@@ -129,12 +129,12 @@ fn a_panic_restores_the_terminal() {
 fn a_new_size_redraws() {
     let home = StateDir::with_config(&not_checked("one two three"));
     let mut pty = open_list(&home);
-    for (columns, rows) in [(120, 40), (81, 24), (80, 24)] {
+    for (columns, rows, keys) in [(120, 40, 1), (81, 24, 2), (80, 24, 2)] {
         pty.resize(columns, rows);
         let text = pty.wait_for("q quit, tunnels stay");
         let lines: Vec<_> = text.lines().collect();
         let corner = lines.iter().position(|line| line.ends_with('┘'));
-        assert_eq!(corner, Some(usize::from(rows) - 2), "{text}");
+        assert_eq!(corner, Some(usize::from(rows) - keys - 1), "{text}");
         assert!(lines[0].ends_with('┐'), "{text}");
     }
     pty.resize(60, 10);

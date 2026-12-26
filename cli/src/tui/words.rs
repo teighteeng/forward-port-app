@@ -2,6 +2,8 @@
 //! Names inside them are cut, so that one long name cannot fill the screen.
 
 pub mod ask;
+pub mod settings;
+pub mod tunnels;
 
 use super::lists;
 use super::text::cut_middle;
@@ -53,10 +55,12 @@ fn message(title: impl Into<String>, text: impl Into<String>) -> Message {
     }
 }
 
-/// What went wrong with the last key.
+/// What the last key did, mostly what went wrong.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub text: String,
+    /// It has the sign of a warning.
+    pub is_warning: bool,
     pub ssh_text: ForeignText,
 }
 
@@ -64,7 +68,16 @@ impl Notice {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
+            is_warning: true,
             ssh_text: ForeignText::default(),
+        }
+    }
+
+    /// Nothing is wrong.
+    pub fn good(text: impl Into<String>) -> Self {
+        Self {
+            is_warning: false,
+            ..Self::new(text)
         }
     }
 }
@@ -211,6 +224,10 @@ fn label(label: &Label) -> String {
     short(label.as_str())
 }
 
+pub fn name(name: &Label) -> String {
+    label(name)
+}
+
 fn host_name(state: &State, id: &HostId) -> String {
     lists::host(state, id).map_or_else(|| "the server".into(), |host| label(&host.name))
 }
@@ -313,7 +330,7 @@ pub fn no_hosts() -> Message {
 pub fn all_hidden() -> Message {
     message(
         "All hosts are hidden",
-        "You will show them again in the settings, which this version does not have yet.",
+        "To show one again, press , for the settings and pick Hidden hosts.",
     )
 }
 
@@ -348,7 +365,44 @@ pub fn reconnecting(state: &State) -> Vec<String> {
     causes.into_iter().filter_map(sentence).collect()
 }
 
-pub fn warning(warning: &Warning) -> String {
+/// What a warning is about, to tell a new one from one that only counts differently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    LocalNetwork,
+    LoginShell,
+    HostsFile,
+    SavedFile,
+    SettingsFile,
+}
+
+/// About all hosts, in the order they show.
+pub fn warnings(state: &State) -> Vec<(Kind, String)> {
+    let of = |it: &Warning| {
+        let kind = match it {
+            Warning::LocalNetwork { .. } => Kind::LocalNetwork,
+            Warning::LoginShell { .. } => Kind::LoginShell,
+            Warning::SavedTunnelsNeedNewerBuild => Kind::SavedFile,
+        };
+        (kind, warning(it))
+    };
+    let mut all: Vec<_> = state.warnings.iter().map(of).collect();
+    let hosts = state.hosts_file_problem.map(hosts_file);
+    all.extend(hosts.map(|text| (Kind::HostsFile, text)));
+    let saved = state.saved_file_problem.map(|_| saved_file());
+    all.extend(saved.map(|text| (Kind::SavedFile, text)));
+    let settings = state.settings_file_problem.map(settings_file);
+    all.extend(settings.map(|text| (Kind::SettingsFile, text)));
+    all
+}
+
+pub fn more_warnings(number: usize) -> String {
+    format!(
+        "{} not shown. Make the terminal higher.",
+        count(number, "more warning")
+    )
+}
+
+fn warning(warning: &Warning) -> String {
     match warning {
         Warning::LocalNetwork { host_ids } => format!(
             "macOS may be blocking the local network for Forward Port. {} could not be checked. \
@@ -648,9 +702,10 @@ pub fn port(port: &ListeningPort, reached: Option<&ListeningPort>, has_tunnel: b
 }
 
 /// "1-10 of 14".
-pub fn range(first: usize, last: usize, all: usize, left_out: usize) -> String {
-    match left_out {
-        0 => format!("{first}-{last} of {all}"),
+pub fn range(first: usize, last: usize, all: usize, left_out: usize, may_miss: bool) -> String {
+    match (left_out, may_miss) {
+        (0, false) => format!("{first}-{last} of {all}"),
+        (0, true) => format!("{first}-{last} of {all}, there may be more"),
         _ => format!("{first}-{last} of {all}, {left_out} more not listed"),
     }
 }
@@ -668,6 +723,11 @@ pub fn port_tunnel(forward: &Tunnel) -> Status {
 /// For tunnels that are open to anyone and out of sight.
 pub fn hidden_open(number: usize) -> Status {
     status(format!("! {number} open to anyone"), Tone::Warning)
+}
+
+/// Beside the ports there is room for three.
+pub fn hidden_tunnels(number: usize) -> Option<Status> {
+    (number > 0).then(|| status(format!("{number} more, press t"), Tone::Plain))
 }
 
 pub fn hidden(above: usize, below: usize) -> Vec<Status> {
@@ -755,10 +815,11 @@ pub fn tunnel_notice(state: &State, tunnel: &Tunnel) -> Option<String> {
             state,
         )),
         TunnelStatus::Open => return open(tunnel, &host),
-        TunnelStatus::Opening
-        | TunnelStatus::Reconnecting
-        | TunnelStatus::Stopped
-        | TunnelStatus::NotRunning => None,
+        TunnelStatus::Stopped if !tunnel.auto_reconnect && is_connected(state, tunnel) => {
+            Some("Its connection was lost, and it does not reconnect by itself.".into())
+        }
+        TunnelStatus::NotRunning => opens_to_anyone(tunnel, &host),
+        TunnelStatus::Opening | TunnelStatus::Reconnecting | TunnelStatus::Stopped => None,
     };
     // Whatever the tunnel does, an open port is never left out.
     if !lists::maybe_anyone(tunnel) {
@@ -768,6 +829,26 @@ pub fn tunnel_notice(state: &State, tunnel: &Tunnel) -> Option<String> {
     port.replace_range(..1, "P");
     let open = format!("{port} may still be open to anyone.");
     Some(about.map_or(open.clone(), |about| format!("{about} {open}")))
+}
+
+fn is_connected(state: &State, tunnel: &Tunnel) -> bool {
+    let host = lists::host(state, &tunnel.host_id);
+    host.is_some_and(|host| matches!(host.connection, Connection::Connected { .. }))
+}
+
+/// It was agreed to when the tunnel was made, and starting it does not ask again.
+fn opens_to_anyone(tunnel: &Tunnel, host: &str) -> Option<String> {
+    let Direction::Expose {
+        asked_for: OpenTo::Anyone,
+        ..
+    } = tunnel.direction
+    else {
+        return None;
+    };
+    let port = tunnel.server_port;
+    Some(format!(
+        "Starting it opens port {port} on {host} to anyone."
+    ))
 }
 
 fn closed(reason: &ClosedReason, tunnel: &Tunnel, host: &str) -> String {
@@ -1005,6 +1086,15 @@ pub fn failure(
                     local_port,
                 },
                 _,
+            )
+            | (
+                Action::Expose {
+                    host_id,
+                    server_port,
+                    local_port,
+                    ..
+                },
+                _,
             ) => refusal(reason, *local_port, *server_port, host_id, state),
             (_, Some(id)) => {
                 let tunnel = state.tunnels.iter().find(|tunnel| tunnel.id == *id)?;
@@ -1016,14 +1106,32 @@ pub fn failure(
             }
             _ => "The tunnel could not open.".into(),
         },
-        Error::Closed { tunnel_id, .. } => match tunnel_id {
-            Some(_) => return None,
-            None => "The server would open the port to anyone. Nothing is open.".into(),
+        Error::Closed { tunnel_id, reason } => match (tunnel_id, action) {
+            (Some(_), _) => return None,
+            (
+                None,
+                Action::Expose {
+                    host_id,
+                    server_port,
+                    ..
+                },
+            ) => tunnels::not_exposed(state, host_id, *server_port, reason),
+            (None, _) => "The server would open the port to anyone. Nothing is open.".into(),
         },
         Error::NeedsLogin => {
             let host = match action {
-                Action::Connect { host_id } | Action::Forward { host_id, .. } => {
-                    host_name(state, host_id)
+                Action::Connect { host_id }
+                | Action::Forward { host_id, .. }
+                | Action::Expose { host_id, .. } => host_name(state, host_id),
+                Action::Start { tunnel_id }
+                | Action::ChangePort { tunnel_id, .. }
+                | Action::AllowAnyone { tunnel_id } => {
+                    let mut tunnels = state.tunnels.iter();
+                    let tunnel = tunnels.find(|tunnel| tunnel.id == *tunnel_id);
+                    tunnel.map_or_else(
+                        || "The host".into(),
+                        |tunnel| host_name(state, &tunnel.host_id),
+                    )
                 }
                 _ => "The host".into(),
             };
@@ -1046,11 +1154,51 @@ pub fn failure(
             ask::NEEDED_BY_ANOTHER.into()
         }
         Error::NotPossible => "That is not possible right now.".into(),
-        Error::CannotSave => {
-            "Nothing was done, because Forward Port cannot write to its state folder.".into()
-        }
-        Error::InvalidValue { .. } | Error::Other => "That did not work.".into(),
+        Error::CannotSave => cannot_save(action, state),
+        _ if *action == Action::StopAll => tunnels::NOT_ALL_STOPPED.into(),
+        Error::InvalidValue { field, problem } => ask::wrong_field(*field, *problem),
+        Error::Other => "That did not work.".into(),
     };
-    let ssh_text = ssh_text.clone();
-    Some(Notice { text, ssh_text })
+    Some(Notice {
+        ssh_text: ssh_text.clone(),
+        ..Notice::new(text)
+    })
+}
+
+/// Why the daemon did not write this, in the words of the warning about the same file.
+fn cannot_save(action: &Action, state: &State) -> String {
+    let newer = Some(FileProblem::NeedsNewerBuild);
+    let is_newer = state
+        .warnings
+        .contains(&Warning::SavedTunnelsNeedNewerBuild);
+    match action {
+        Action::AddHost { .. } | Action::RemoveHost { .. } | Action::HideHost { .. }
+            if state.hosts_file_problem.is_some() =>
+        {
+            let problem = state.hosts_file_problem;
+            format!(
+                "Nothing was done. {}",
+                problem.map_or_else(String::new, hosts_file)
+            )
+        }
+        Action::ChangeSettings { .. } if state.settings_file_problem == newer => {
+            settings_file(FileProblem::NeedsNewerBuild)
+        }
+        Action::ChangeTunnel { .. } | Action::ChangePort { .. } | Action::Stop { .. }
+            if is_newer =>
+        {
+            format!(
+                "Nothing was saved. {}",
+                warning(&Warning::SavedTunnelsNeedNewerBuild)
+            )
+        }
+        Action::ChangeTunnel { .. } | Action::ChangePort { .. }
+            if state.saved_file_problem.is_some() =>
+        {
+            "Nothing was saved. The file saved.json in the state folder of Forward Port could not \
+             be read, and no copy of it could be made."
+                .into()
+        }
+        _ => "Nothing was done, because Forward Port cannot write to its state folder.".into(),
+    }
 }

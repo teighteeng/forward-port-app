@@ -132,6 +132,16 @@ fn long_and_wide_names_stay_in_their_column() {
         tunnel.program = Some(Label::from(LONG));
         tunnel.program_before = Some(Label::from(LONG));
     }
+    if let app::proto::state::Scan::Done { ports, .. } = &mut state.local_scan {
+        for port in ports {
+            port.program = Some(Label::from(LONG));
+            (port.port, port.addresses) = (
+                port.port.saturating_add(50_000),
+                vec![Label::from("2001:0db8:85a3:0000:0000:8a2e:0370:7334%long")],
+            );
+        }
+    }
+    state.hosts[4].hidden = true;
     state.warnings = vec![Warning::LocalNetwork {
         host_ids: state.hosts.iter().map(|host| host.id.clone()).collect(),
     }];
@@ -145,6 +155,23 @@ fn long_and_wide_names_stay_in_their_column() {
         "enter tab*2",
         "enter / 数据库! enter",
         "/ 数据库服务器数据库服务器数据库服务器数据库服务器数据库服务器!",
+        "enter 2",
+        "enter 2 end",
+        "enter 2 / 数据库! enter",
+        "enter 2 down p",
+        "enter 2 down e",
+        "t",
+        "t end",
+        "t end s",
+        "t end p",
+        "t down*2 c",
+        "t / 数据库服务器数据库服务器数据库服务器数据库服务器数据库服务器!",
+        "t / nothing!",
+        "t f",
+        "t f down enter",
+        ",",
+        ", down*2 enter",
+        "Q",
     ] {
         let mut screen = Screen::new(state.clone());
         assert_frame(screen.keys(keys));
@@ -188,7 +215,16 @@ fn colour_is_never_the_only_sign() {
         "state-problems",
         "state-open-to-anyone",
     ] {
-        for keys in ["", "enter down", "enter tab*2", "enter down*4 p"] {
+        for keys in [
+            "",
+            "enter down",
+            "enter tab*2",
+            "enter down*4 p",
+            "enter 2",
+            "t",
+            "t f",
+            ",",
+        ] {
             let mut screen = Screen::of(name);
             screen.keys(keys);
             let colored = screen.buffer(Colors::On);

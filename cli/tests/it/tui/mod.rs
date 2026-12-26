@@ -2,6 +2,8 @@
 //! keys, and in a real terminal.
 
 mod ask;
+#[cfg(target_os = "linux")]
+mod day;
 mod design;
 mod keys;
 mod login;
@@ -12,11 +14,12 @@ mod screens;
 mod session;
 mod surprises;
 mod terminal;
+mod tunnels;
 
 use std::time::{Duration, Instant};
 
 use app::client;
-use app::proto::{Action, ActionId, ClientId, DaemonMessage, State};
+use app::proto::{Action, ActionId, ClientId, DaemonMessage, Outcome, State};
 use app::tui::app::{App, Effect};
 use app::tui::draw::{Colors, draw};
 use app::tui::keyboard;
@@ -91,17 +94,24 @@ impl Screen {
         self.state(state);
     }
 
-    /// The daemon refuses the forward that the last key asked for.
+    /// The daemon refuses the tunnel that the last key asked for.
     pub fn refuse(&mut self, reply: &str) {
         let DaemonMessage::Reply { outcome, .. } = message(reply) else {
             panic!("{reply} is not a reply");
         };
         let effect = self.take_effects().pop();
-        let Some(Effect::Send(action @ Action::Forward { .. })) = effect else {
-            panic!("no forward but {effect:?}");
+        let Some(Effect::Send(action @ (Action::Forward { .. } | Action::Expose { .. }))) = effect
+        else {
+            panic!("no tunnel but {effect:?}");
         };
+        self.answer(action, outcome);
+    }
+
+    /// What the daemon says to an action that has left.
+    pub fn answer(&mut self, action: Action, outcome: Outcome) {
         self.app.sent(ActionId::from("a1"), action);
-        self.app.reply(&ActionId::from("a1"), outcome, self.now);
+        let effects = (self.app).reply(&ActionId::from("a1"), outcome, self.now);
+        self.effects.extend(effects);
     }
 
     pub fn wait(&mut self, time: Duration) {
@@ -209,6 +219,7 @@ impl Screen {
                 DialogLine::Text(text) | DialogLine::Strong(text) | DialogLine::Problem(text) => {
                     text
                 }
+                DialogLine::Row { text, value, .. } => format!("{text} {value}"),
                 DialogLine::Field { label, value, .. } => format!("{label} {value}"),
             });
         }

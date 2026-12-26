@@ -2,6 +2,7 @@
 //! that does not fit is already left out here, and every line is already wrapped. Only cutting
 //! a text to its column is left to the drawing, which knows the columns.
 
+mod all;
 mod detail;
 mod dialog;
 mod hosts;
@@ -9,12 +10,13 @@ mod keys;
 
 use crossterm::event::KeyCode;
 
+pub use all::{AllLine, AllPane};
 pub use detail::{DetailBody, DetailPane, PortRow, Ports, TunnelRow, Tunnels};
 pub use dialog::{DialogBox, DialogLine};
 pub use hosts::{HostLine, HostsPane};
 pub use keys::Hint;
 
-use super::app::{App, Command};
+use super::app::{App, Command, Pane};
 use super::text::wrap;
 use super::words::{self, Message};
 
@@ -29,6 +31,7 @@ pub struct View {
     pub dialog: Option<DialogBox>,
     /// Lines above the keys.
     pub notice: Vec<String>,
+    pub notice_is_warning: bool,
     /// The keys that work now, as rows at the bottom.
     pub keys: Vec<Vec<Hint>>,
     /// These work too. The screen does not need to name them.
@@ -44,6 +47,9 @@ pub struct First {
     pub hosts: usize,
     pub tunnels: usize,
     pub ports: usize,
+    pub local_ports: usize,
+    /// Of the tunnels of all hosts, with the headings between them.
+    pub all: usize,
     /// Of the text in the dialog.
     pub dialog: usize,
 }
@@ -59,6 +65,8 @@ pub enum Body {
         hosts: HostsPane,
         detail: Option<DetailPane>,
     },
+    /// The tunnels of all hosts.
+    All(AllPane),
 }
 
 /// A message, wrapped, in the middle of the rows it gets.
@@ -170,6 +178,7 @@ fn empty(app: &App, (width, height): (u16, u16)) -> View {
         }),
         dialog: None,
         notice: vec![],
+        notice_is_warning: app.notice.as_ref().is_some_and(|notice| notice.is_warning),
         keys: vec![],
         more_keys: vec![],
         typing: false,
@@ -177,6 +186,8 @@ fn empty(app: &App, (width, height): (u16, u16)) -> View {
             hosts: app.hosts.first,
             tunnels: app.tunnels.first,
             ports: app.ports.first,
+            local_ports: app.local_ports.first,
+            all: app.all.first,
             dialog: app.scroll,
         },
     }
@@ -202,6 +213,11 @@ pub fn panes(app: &App, size: (u16, u16)) -> View {
             title: "Forward Port".into(),
             block: Block::new(&app.down.message(), wide, high.saturating_sub(2)),
         };
+        return view;
+    }
+    if app.pane == Pane::All {
+        view.body = Body::All(all::build(app, wide, high, &mut view.first));
+        view.dialog = dialog::build(app, wide, size, &mut view.first);
         return view;
     }
     let left = match app.opened_host() {
@@ -238,11 +254,21 @@ fn window(first: usize, selected: Option<usize>, rows: usize, room: usize) -> us
     }
 }
 
-/// Wrapped with the sign of a warning in front of each text.
+/// Wrapped, with the sign of a warning in front of each text. A text that has no room is counted
+/// and not cut in the middle of a sentence.
 fn banner(texts: &[String], cells: usize, most: usize) -> Vec<(bool, String)> {
-    let lines = texts.iter().flat_map(|text| {
-        let lines = wrap(text, cells).into_iter().enumerate();
-        lines.map(|(number, line)| (number == 0, line))
-    });
-    lines.take(most).collect()
+    let mut lines: Vec<(bool, String)> = Vec::new();
+    for (number, text) in texts.iter().enumerate() {
+        let text = wrap(text, cells);
+        let is_last = number + 1 == texts.len();
+        if lines.len() + text.len() + usize::from(!is_last) > most && number > 0 {
+            let more = wrap(&words::more_warnings(texts.len() - number), cells);
+            lines.extend(more.into_iter().take(1).map(|line| (true, line)));
+            break;
+        }
+        let text = text.into_iter().enumerate();
+        lines.extend(text.map(|(number, line)| (number == 0, line)));
+    }
+    lines.truncate(most);
+    lines
 }

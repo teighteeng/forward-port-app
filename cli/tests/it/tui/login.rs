@@ -222,7 +222,10 @@ fn only_y_trusts_a_new_host_key() {
     screen.view();
     screen.wait(Duration::from_millis(900));
     assert_eq!(screen.keys("y").take_effects(), []);
+    // Nor the ones of a key that is held down.
     screen.wait(Duration::from_millis(600));
+    assert_eq!(screen.keys("y").take_effects(), []);
+    screen.wait(Duration::from_secs(1));
     assert_eq!(screen.keys("y").take_effects(), trust);
 }
 

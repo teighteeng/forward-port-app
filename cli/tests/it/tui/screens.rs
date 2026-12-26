@@ -5,7 +5,9 @@ use std::fmt::Write;
 
 use super::{Screen, message};
 use app::client::Update;
-use app::proto::DaemonMessage;
+use app::proto::action::OpenTo;
+use app::proto::state::{Direction, Scan, TunnelStatus, WhoCanConnect};
+use app::proto::{DaemonMessage, State};
 use app::tui::app::App;
 use app::tui::view;
 use app::tui::words::Down;
@@ -71,6 +73,190 @@ const SCREENS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+type Change = fn(&mut State);
+
+fn nothing(_: &mut State) {}
+
+fn a_program_without_a_name(state: &mut State) {
+    let Scan::Done { ports, .. } = &mut state.local_scan else {
+        panic!("no scan");
+    };
+    (ports[1].program, ports[1].usually) = (None, None);
+}
+
+fn may_miss_ports(state: &mut State) {
+    for scan in [&mut state.local_scan, &mut state.hosts[0].scan] {
+        let Scan::Done { may_miss_ports, .. } = scan else {
+            panic!("no scan");
+        };
+        *may_miss_ports = true;
+    }
+}
+
+fn only_system_ports(state: &mut State) {
+    let Scan::Done { ports, .. } = &mut state.local_scan else {
+        panic!("no scan");
+    };
+    ports.retain(|port| port.system);
+}
+
+fn is_lost_for_good(state: &mut State) {
+    let tunnel = &mut state.tunnels[0];
+    (tunnel.status, tunnel.auto_reconnect) = (TunnelStatus::Stopped, false);
+}
+
+fn agreed_to_anyone(state: &mut State) {
+    let tunnel = state.tunnels.last_mut().unwrap();
+    tunnel.direction = Direction::Expose {
+        asked_for: OpenTo::Anyone,
+        who_can_connect: WhoCanConnect::Nobody,
+    };
+}
+
+/// Name, fixture, what is different in it, keys.
+const NEWER: &[(&str, &str, Change, &str)] = &[
+    (
+        "This machine, ports of the system",
+        "state-main",
+        nothing,
+        "enter 2 v end",
+    ),
+    (
+        "This machine, only ports of the system",
+        "state-main",
+        only_system_ports,
+        "enter 2",
+    ),
+    (
+        "This machine, no scan tool",
+        "state-main",
+        |state| state.local_scan = Scan::NoTool,
+        "enter 2",
+    ),
+    (
+        "A scan that may miss ports",
+        "state-main",
+        may_miss_ports,
+        "enter",
+    ),
+    (
+        "This machine, a scan that may miss ports",
+        "state-main",
+        may_miss_ports,
+        "enter 2",
+    ),
+    (
+        "Expose a port by number",
+        "state-main",
+        may_miss_ports,
+        "enter 2 n 5000! tab 80!",
+    ),
+    (
+        "Open to anyone, too early",
+        "state-main",
+        nothing,
+        "enter 2 down e y",
+    ),
+    (
+        "Open to anyone, a program without a name",
+        "state-main",
+        a_program_without_a_name,
+        "enter 2 down e",
+    ),
+    (
+        "Open a closed tunnel to anyone",
+        "state-program-changed",
+        nothing,
+        "enter backtab e",
+    ),
+    (
+        "A tunnel that does not reconnect",
+        "state-main",
+        is_lost_for_good,
+        "enter backtab",
+    ),
+    (
+        "Another local port",
+        "state-main",
+        is_lost_for_good,
+        "enter backtab p 6379! enter",
+    ),
+    (
+        "Another server port",
+        "state-expose-refused",
+        nothing,
+        "enter 2 backtab p",
+    ),
+    (
+        "Another server port for a saved tunnel that opens to anyone",
+        "state-main",
+        agreed_to_anyone,
+        "t end p 8026! enter",
+    ),
+    (
+        "Forget a saved tunnel",
+        "state-main",
+        agreed_to_anyone,
+        "t end s",
+    ),
+    (
+        "All tunnels, a filter without a match",
+        "state-main",
+        nothing,
+        "t / nope! enter",
+    ),
+    ("All tunnels, filtered", "state-worst", nothing, "t / kube!"),
+    (
+        "All tunnels, saved ones of a newer build",
+        "state-saved-tunnels-need-newer-build",
+        nothing,
+        "t",
+    ),
+    (
+        "All tunnels, a damaged file",
+        "state-saved-and-settings-damaged",
+        nothing,
+        "t",
+    ),
+    ("Pick a host", "state-worst", nothing, "t f down"),
+    (
+        "Settings, a wrong time",
+        "state-main",
+        nothing,
+        ", enter 4! enter",
+    ),
+    ("Settings, reconnect", "state-main", nothing, ", down"),
+    (
+        "Settings, a damaged file",
+        "state-saved-and-settings-damaged",
+        nothing,
+        ",",
+    ),
+    ("Hidden hosts", "state-main", nothing, ", down*2 enter"),
+    ("No hidden hosts", "state-worst", nothing, ", down*2"),
+    (
+        "Stop all, one tunnel",
+        "state-expose-checking",
+        nothing,
+        "Q",
+    ),
+    ("Stop all, many hosts", "state-worst", nothing, "Q"),
+    ("Stop all, no tunnels", "state-no-tunnels", nothing, "Q"),
+    ("Stop all, on its way", "state-main", nothing, "Q y"),
+    (
+        "An address that was copied",
+        "state-main",
+        nothing,
+        "enter 2 c",
+    ),
+    (
+        "Opened in the browser",
+        "state-main",
+        nothing,
+        "enter down*6 o",
+    ),
+];
+
 /// Name, question, keys.
 const QUESTIONS: &[(&str, &str, &str)] = &[
     (
@@ -108,6 +294,11 @@ fn all() -> String {
     for (name, fixture, keys) in SCREENS {
         add(name, Screen::of(fixture).keys(keys));
     }
+    for (name, fixture, change, keys) in NEWER {
+        let mut state = super::fixture(fixture);
+        change(&mut state);
+        add(name, Screen::new(state).keys(keys));
+    }
     for (name, prompt, keys) in QUESTIONS {
         let mut screen = Screen::of("state-login-in-terminal");
         screen.app.client_id = Some("c2".into());
@@ -139,6 +330,7 @@ fn screens_without_a_design_stay_as_they_are() {
 /// Every state that the daemon can send, in every pane and in sizes down to nothing.
 #[test]
 fn every_fixture_can_be_drawn_in_any_size() {
+    let mut fixtures = vec![];
     for file in std::fs::read_dir(crate::fixtures::dir()).unwrap() {
         let name = file.unwrap().file_name().into_string().unwrap();
         let Some(name) = name
@@ -147,51 +339,72 @@ fn every_fixture_can_be_drawn_in_any_size() {
         else {
             continue;
         };
-        let DaemonMessage::State(state) = message(name) else {
-            panic!("{name}");
-        };
-        for keys in [
-            "",
-            "enter",
-            "enter tab",
-            "enter tab*2",
-            "enter p",
-            "down*2 enter p",
-            "/ a!",
+        fixtures.push(name.to_string());
+    }
+    std::thread::scope(|scope| {
+        for name in &fixtures {
+            scope.spawn(|| draw_in_any_size(name));
+        }
+    });
+    let _ = view::build(&App::default(), (80, 24));
+}
+
+fn draw_in_any_size(name: &str) {
+    let DaemonMessage::State(state) = message(name) else {
+        panic!("{name}");
+    };
+    for keys in [
+        "",
+        "enter",
+        "enter tab",
+        "enter tab*2",
+        "enter p",
+        "down*2 enter p",
+        "/ a!",
+        "enter 2",
+        "enter 2 down e",
+        "enter 2 p",
+        "t",
+        "t end",
+        "t end p",
+        "t end s",
+        "t f",
+        ",",
+        ", enter",
+        ", down*2 enter",
+        "Q",
+    ] {
+        let mut screen = Screen::new(state.clone());
+        screen.keys(keys);
+        for size in [(80, 24), (200, 60), (80, 25), (81, 24), (300, 24)] {
+            screen.size = size;
+            let first = screen.view();
+            assert_eq!(
+                first,
+                screen.view(),
+                "{name}, {keys}: drawing moves the rows"
+            );
+            screen.lines();
+        }
+        for size in [
+            (79, 24),
+            (80, 23),
+            (40, 10),
+            (10, 3),
+            (1, 1),
+            (0, 0),
+            (300, 2),
         ] {
-            let mut screen = Screen::new(state.clone());
-            screen.keys(keys);
-            for size in [(80, 24), (200, 60), (80, 25), (81, 24), (300, 24)] {
-                screen.size = size;
-                let first = screen.view();
-                assert_eq!(
-                    first,
-                    screen.view(),
-                    "{name}, {keys}: drawing moves the rows"
-                );
-                screen.lines();
-            }
-            for size in [
-                (79, 24),
-                (80, 23),
-                (40, 10),
-                (10, 3),
-                (1, 1),
-                (0, 0),
-                (300, 2),
-            ] {
-                let view = view::build(&screen.app, size);
-                let text =
-                    super::lines(&super::paint(&view, app::tui::draw::Colors::On)).join("\n");
-                if size == (40, 10) {
-                    let key = match view.dialog {
-                        Some(_) => "esc cancel",
-                        None => "q quit",
-                    };
-                    assert!(text.contains(key), "{name}, {keys}:\n{text}");
-                }
+            let view = view::build(&screen.app, size);
+            let text = super::lines(&super::paint(&view, app::tui::draw::Colors::On)).join("\n");
+            if size == (40, 10) {
+                let ways_out: &[&str] = match view.dialog {
+                    Some(_) => &["esc cancel", "enter cancel", "esc close", "esc back"],
+                    None => &["q quit"],
+                };
+                let is_there = ways_out.iter().any(|key| text.contains(key));
+                assert!(is_there, "{name}, {keys}:\n{text}");
             }
         }
     }
-    let _ = view::build(&App::default(), (80, 24));
 }
