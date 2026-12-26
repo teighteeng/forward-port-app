@@ -2,8 +2,10 @@
 
 use super::session::{Failure, Session, no_scan};
 use super::{print_json, say, status};
+use crate::NAME;
 use crate::proto::Outcome;
 use crate::proto::action::{Action, OpenTo};
+use crate::proto::reply::Error;
 use crate::proto::state::{Connection, Host, ListeningPort, Scan, Tunnel, TunnelStatus};
 
 pub fn scan(session: &mut Session, name: &str, json: bool) -> Result<(), Failure> {
@@ -19,7 +21,10 @@ pub fn scan(session: &mut Session, name: &str, json: bool) -> Result<(), Failure
         host_id: Some(host_id.clone()),
     })?;
     let host = session.host(&host_id);
-    let host = host.ok_or_else(|| Failure::Other("the host is gone from the list".into()))?;
+    let host = host.ok_or_else(|| {
+        let text = "the host is gone from the list, another client has removed it: add it again";
+        Failure::Known(Error::NotFound, text.into())
+    })?;
     if json {
         print_json::<Host>(host);
     }
@@ -39,6 +44,7 @@ pub fn scan(session: &mut Session, name: &str, json: bool) -> Result<(), Failure
             let text = ssh_text.lines().join("\n");
             Err(Failure::Other(format!("{}\n{text}", no_scan(&host.scan))))
         }
+        // The host was printed, and says it too.
         scan => Err(Failure::Other(no_scan(scan).into())),
     }
 }
@@ -111,7 +117,10 @@ fn open(session: &mut Session, action: Action, json: bool) -> Result<(), Failure
     let mut tunnels = session.state.tunnels.iter();
     // Another client can be faster and stop it again.
     let tunnel = tunnels.find(|tunnel| Some(&tunnel.id) == id.as_ref());
-    let tunnel = tunnel.ok_or_else(|| Failure::Other("the tunnel was stopped again".into()))?;
+    let tunnel = tunnel.ok_or_else(|| {
+        let text = "the tunnel was opened, and another client has stopped it: try again";
+        Failure::Known(Error::NotFound, text.into())
+    })?;
     if json {
         print_json::<Tunnel>(tunnel);
     } else {
@@ -131,9 +140,12 @@ pub fn find(session: &Session, which: &str, meant: fn(&Tunnel) -> bool) -> Resul
         found.retain(|tunnel| meant(tunnel));
     }
     match found[..] {
-        [] => Err(Failure::Other(format!(
-            "no tunnel has the local port or id {which}"
-        ))),
+        [] => {
+            let text = format!(
+                "no tunnel has the local port or id {which}, {NAME} status shows the ports"
+            );
+            Err(Failure::Known(Error::NotFound, text))
+        }
         [tunnel] => Ok(tunnel.clone()),
         _ => {
             let list = found.iter().map(|tunnel| {
@@ -142,7 +154,7 @@ pub fn find(session: &Session, which: &str, meant: fn(&Tunnel) -> bool) -> Resul
             });
             let list: String = list.collect();
             let text = format!("several tunnels have the local port {which}, name one by its id:");
-            Err(Failure::Other(text + &list))
+            Err(Failure::Known(Error::NotPossible, text + &list))
         }
     }
 }

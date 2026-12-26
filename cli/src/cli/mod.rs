@@ -15,52 +15,121 @@ use serde::Serialize;
 
 use crate::NAME;
 use crate::paths::Paths;
-use crate::proto::Outcome;
 use crate::proto::action::OpenTo;
+use crate::proto::{ForeignText, Outcome};
 use session::{Failure, Session};
 
-fn usage() -> String {
-    format!(
-        "usage: {NAME}                     open the terminal screen
-       {NAME} <command> [--json]
-
-  status                             what is connected and open
-  scan <host>                        the ports that programs on the server listen on
-  forward <host> <port> [<local>]    a port of the server on this machine, under the
-                                     same number or the local one; only for programs here
-  expose <host> <port> [<server>]    a port of this machine on the server, under the same
-                                     number or the server's one; only for programs there
-  stop <local port | tunnel id>      close one tunnel
-  stop --all                         close all tunnels and connections
-
-  saved                              the saved tunnels, which stay in the list when closed
-  save <local port | tunnel id>      save a tunnel
-  start <local port | tunnel id>     open one that is not open
-  forget <local port | tunnel id>    do not save it any more; an open one stays open
-
-  settings                           the settings
+/// The groups of the help: each command with its lines.
+const COMMANDS: &[&[(&str, &str)]] = &[
+    &[
+        (
+            "status",
+            "  status                             what is connected and open",
+        ),
+        (
+            "scan",
+            "  scan <host>                        the ports that programs on the server listen on",
+        ),
+        (
+            "forward",
+            "  forward <host> <port> [<local>]    a port of the server on this machine, under the
+                                     same number or the local one; only for programs here",
+        ),
+        (
+            "expose",
+            "  expose <host> <port> [<server>]    a port of this machine on the server, under the same
+                                     number or the server's one; only for programs there",
+        ),
+        (
+            "stop",
+            "  stop <local port | tunnel id>      close one tunnel
+  stop --all                         close all tunnels and connections",
+        ),
+    ],
+    &[
+        (
+            "saved",
+            "  saved                              the saved tunnels, which stay in the list when closed",
+        ),
+        (
+            "save",
+            "  save <local port | tunnel id>      save a tunnel",
+        ),
+        (
+            "start",
+            "  start <local port | tunnel id>     open one that is not open",
+        ),
+        (
+            "forget",
+            "  forget <local port | tunnel id>    do not save it any more; an open one stays open",
+        ),
+    ],
+    &[(
+        "settings",
+        "  settings                           the settings
   settings scan-every <seconds>      how often the ports are read, 5 to 3600
-  settings auto-reconnect <on|off>   whether new tunnels open again after a lost connection
+  settings auto-reconnect <on|off>   whether new tunnels open again after a lost connection",
+    )],
+];
 
-  --anyone --yes with expose: open it to anyone who can reach the server, also when nobody
+/// Of everything, or of one command.
+fn usage(command: Option<&str>) -> String {
+    let group = |group: &&[(&str, &'static str)]| {
+        let named = group.iter();
+        let named = named.filter(|(name, _)| command.is_none_or(|command| command == *name));
+        named.map(|(_, lines)| *lines).collect::<Vec<_>>()
+    };
+    let groups = COMMANDS.iter().map(group);
+    let groups = groups.filter(|lines| !lines.is_empty());
+    let commands = groups.map(|lines| lines.join("\n")).collect::<Vec<_>>();
+    let mut text = match command {
+        None => format!("usage: {NAME}                     open the terminal screen\n       "),
+        Some(_) => "usage: ".into(),
+    };
+    text += &format!(
+        "{NAME} {} [--json]\n\n{}\n\n",
+        command.unwrap_or("<command>"),
+        commands.join("\n\n")
+    );
+    if matches!(command, None | Some("expose" | "start")) {
+        text += "  --anyone --yes with expose: open it to anyone who can reach the server, also when nobody
                  can tell who that is. With start: the same, for a tunnel that was closed
                  because of that, or because another program has its port
-  --json         one JSON object: the state, the host, the tunnel, the list or settings, or
-                 how it ended
-  --self-check   check that this machine is ready
+";
+    }
+    text += "  --json         one JSON object: the state, the host, the tunnel, the list or settings, or
+                 how it ended. When it fails, the words go to stderr
+";
+    if command.is_none() {
+        text += "  --self-check   check that this machine is ready
   --version      version and build number
-  -h, --help     this help
+  -h, --help     this help, or the one of a command
 
 A host is a name from the SSH config. The commands start the background daemon if none runs,
 and connect with a key, never with a question.
+";
+    }
+    text + "\nexit 0 ok, 1 error, 2 wrong usage\n"
+}
 
-exit 0 ok, 1 error, 2 wrong usage
-"
-    )
+/// The first word, when it is a command that the help knows.
+fn known(words: &[String]) -> Option<&str> {
+    let first = words.first()?;
+    let mut all = COMMANDS.iter().copied().flatten();
+    all.any(|(name, _)| name == first).then_some(first)
+}
+
+/// `eprintln` panics when nobody reads it any more.
+fn complain(text: &str) {
+    let _ = write!(std::io::stderr(), "{NAME}: {text}");
 }
 
 fn wrong_usage(message: &str) -> ExitCode {
-    eprint!("{NAME}: {message}\n\n{}", usage());
+    wrong_usage_of(&[], message)
+}
+
+fn wrong_usage_of(words: &[String], message: &str) -> ExitCode {
+    complain(&format!("{message}\n\n{}", usage(known(words))));
     ExitCode::from(2)
 }
 
@@ -228,15 +297,15 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("-h" | "--help") => {
-                print!("{}", usage());
+                say(usage(known(&words)).trim_end());
                 return ExitCode::SUCCESS;
             }
             Some("--version") => {
-                println!(
-                    "{NAME} {} (build {})",
-                    env!("CARGO_PKG_VERSION"),
+                let version = env!("CARGO_PKG_VERSION");
+                say(&format!(
+                    "{NAME} {version} (build {})",
                     crate::build_number()
-                );
+                ));
                 return ExitCode::SUCCESS;
             }
             Some("--json") => json = true,
@@ -267,7 +336,7 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
         (false, true) => Command::Screen,
         (false, false) => match Command::from_words(&words, &flags) {
             Ok(command) => command,
-            Err(message) => return wrong_usage(&message),
+            Err(message) => return wrong_usage_of(&words, &message),
         },
     };
     if json
@@ -335,6 +404,15 @@ fn talk(paths: &Paths, command: Command, json: bool) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure::Other(message)) => fail(&message),
+        Err(Failure::Known(error, message)) => {
+            if json {
+                print_json(&Outcome::Failed {
+                    error,
+                    ssh_text: ForeignText::default(),
+                });
+            }
+            fail(&message)
+        }
         Err(Failure::Outcome(error, ssh_text)) => {
             let message = session.explain(&error);
             let said = ssh_text.lines().iter().map(|line| format!("\nssh: {line}"));
@@ -348,7 +426,7 @@ fn talk(paths: &Paths, command: Command, json: bool) -> ExitCode {
 }
 
 fn fail(message: &str) -> ExitCode {
-    eprintln!("{NAME}: {message}");
+    complain(&format!("{message}\n"));
     ExitCode::FAILURE
 }
 
