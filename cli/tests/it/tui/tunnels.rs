@@ -789,8 +789,8 @@ fn a_key_that_connects_says_that_a_port_opens_to_anyone() {
 /// The Mac app says it in the same words.
 #[test]
 fn a_port_that_waits_for_a_scan_says_so() {
-    let sentence = "This machine's ports cannot be scanned, so Forward Port cannot tell which \
-                    program has port 4000. The port is closed until it can.";
+    let sentence = "Forward Port cannot see which program has port 4000 on this machine. The port \
+                    is closed until it can.";
     let mut state = fixture("state-main");
     state.tunnels.retain(|tunnel| tunnel.host_id.0 == "h1");
     state.tunnels.truncate(1);

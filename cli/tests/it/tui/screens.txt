@@ -2019,9 +2019,9 @@
 │>!atlas-staging 3 tunnels │├─ * Tunnels 3 ────────────────────────────────────┤
 │  pine-metrics   1 tunnel ││  This machine       Server                Tunnel │
 │                          ││> 5432 postgres   <- 5432            reconnecting │
-│ Other hosts              ││    This machine's ports cannot be scanned, so    │
-│  birch-web-1   reachable ││    Forward Port cannot tell which program has    │
-│  birch-web-2   reachable ││    port 5432. The port is closed until it can.   │
+│ Other hosts              ││    Forward Port cannot see which program has     │
+│  birch-web-1   reachable ││    port 5432 on this machine. The port is        │
+│  birch-web-2   reachable ││    closed until it can.                          │
 │  cedar-build   reachable ││  localhost:6379  -> 6379  redis-server listening │
 │  edge-gate     reachable ││  3000 node       <- 3000  server only  listening │
 │  maple-db    not checked │├──────────────────────────────────────────────────┤
@@ -2059,8 +2059,8 @@
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  atlas-staging                                                               │
 │  postgres, saved, reconnects                                                 │
-│  This machine's ports cannot be scanned, so Forward Port cannot tell which   │
-│  program has port 5432. The port is closed until it can.                     │
+│  Forward Port cannot see which program has port 5432 on this machine. The    │
+│  port is closed until it can.                                                │
 └──────────────────────────────────────────────────────────────────────────────┘
  up/down move  x stop  s unsave  a auto reconnect  f pick host  / filter
  esc hosts  Q stop all and quit  ? help  q quit, tunnels stay
@@ -2123,9 +2123,8 @@
 ├─ * Tunnels 3 ────────────────────────────────────────────┤
 │  This machine       Server                        Tunnel │
 │> 5432 postgres   <- 5432                    reconnecting │
-│    This machine's ports cannot be scanned, so Forward    │
-│    Port cannot tell which program has port 5432. The     │
-│    port is closed until it can.                          │
+│    Forward Port cannot see which program has port 5432   │
+│    on this machine. The port is closed until it can.     │
 │  localhost:6379  -> 6379  redis-server         listening │
 │  3000 node       <- 3000  server only          listening │
 ├──────────────────────────────────────────────────────────┤
@@ -2136,7 +2135,8 @@
 │   3100  grafana            127.0.0.1                     │
 │   4317  otelcol            127.0.0.1                     │
 │   5432  postgres           127.0.0.1                     │
-├────────────────────────────────────────────── 1-6 of 14 ─┤
+│   5672  beam.smp           0.0.0.0                       │
+├────────────────────────────────────────────── 1-7 of 14 ─┤
 │  postgres, saved, reconnects                             │
 └──────────────────────────────────────────────────────────┘
  up/down move  x stop  s unsave  a auto reconnect
@@ -2158,12 +2158,12 @@
 │                                                          │
 │                                                          │
 │                                                          │
+│                                                          │
 ├──────────────────────────────────────────────────────────┤
 │  atlas-staging                                           │
 │  postgres, saved, reconnects                             │
-│  This machine's ports cannot be scanned, so Forward      │
-│  Port cannot tell which program has port 5432. The port  │
-│  is closed until it can.                                 │
+│  Forward Port cannot see which program has port 5432 on  │
+│  this machine. The port is closed until it can.          │
 └──────────────────────────────────────────────────────────┘
  up/down move  x stop  s unsave  a auto reconnect
  f pick host  / filter  esc hosts  Q stop all and quit
@@ -2227,11 +2227,10 @@
 ├─ * Tunnels 3 ────────────────────────┤
 │  This machine       Server     State │
 │> 5432 postgres   <- 5432    retrying │
-│    This machine's ports cannot be    │
-│    scanned, so Forward Port cannot   │
-│    tell which program has port       │
-│    5432. The port is closed until    │
-│    it can.                           │
+│    Forward Port cannot see which     │
+│    program has port 5432 on this     │
+│    machine. The port is closed       │
+│    until it can.                     │
 │  localhost:6379  -> 6379   listening │
 │  3000 node       <- 3000   listening │
 ├──────────────────────────────────────┤
@@ -2239,7 +2238,8 @@
 │     22  sshd                         │
 │     80  nginx                        │
 │    443  nginx                        │
-├────────────────────────── 1-3 of 14 ─┤
+│   3100  grafana                      │
+├────────────────────────── 1-4 of 14 ─┤
 │  postgres, saved, reconnects         │
 └──────────────────────────────────────┘
  up/down move  x stop  s unsave
@@ -2265,10 +2265,10 @@
 ├──────────────────────────────────────┤
 │  atlas-staging                       │
 │  postgres, saved, reconnects         │
-│  This machine's ports cannot be      │
-│  scanned, so Forward Port cannot     │
-│  tell which program has port 5432.   │
-│  The port is closed until it can.    │
+│  Forward Port cannot see which       │
+│  program has port 5432 on this       │
+│  machine. The port is closed until   │
+│  it can.                             │
 └──────────────────────────────────────┘
  up/down move  x stop  s unsave
  / filter  esc hosts  ? help  q quit
@@ -2331,10 +2331,10 @@
 ├─ * Tunnels 3 ────────────────────────┤
 │  This machine       Server     State │
 │> 5432 postgres   <- 5432    retrying │
-│    This machine's ports cannot be    │
-│    scanned, so Forward Port cannot   │
-│    tell which program has port       │
-│    (more: make the terminal higher)  │
+│    Forward Port cannot see which     │
+│    program has port 5432 on this     │
+│    machine. The port is closed       │
+│    until it can.                     │
 └──────────────────── 2 more, press t ─┘
  up/down move  x stop  t all tunnels
  ? help  esc hosts  q quit
