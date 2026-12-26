@@ -150,7 +150,8 @@ final class SettingsTests: XCTestCase {
         model.loginItemIs(.off)
         XCTAssertEqual(
             model.settingsWindow?.loginWarning,
-            "2 saved tunnels are set to start at login. They do so only when this is on.")
+            "2 saved tunnels are set to start at login. With this off, they start when you "
+                + "first open Forward Port after a restart.")
         _ = model.handle(.state(try Fixtures.state("state-no-tunnels")))
         XCTAssertNil(model.settingsWindow?.loginWarning)
     }
@@ -190,16 +191,16 @@ final class SettingsTests: XCTestCase {
         var hint = try XCTUnwrap(model.tunnelList?.loginHint)
         XCTAssertEqual(
             hint.text,
-            "2 tunnels here are set to start at login. They will not, because Forward Port does "
-                + "not open at login.")
+            "2 tunnels here are set to start at login. Forward Port does not open at login, so "
+                + "they start when you first open it after a restart.")
         XCTAssertEqual(
-            model.tunnelList?.sections[0].rows[0].flags, "Will not start at login, reconnects")
+            model.tunnelList?.sections[0].rows[0].flags, "Starts when Forward Port first opens, reconnects")
         model.tunnelFilter = "no such tunnel"
         XCTAssertNil(model.tunnelList?.loginHint)
 
         _ = model.perform(.showHost("h1"))
         hint = try XCTUnwrap(model.hostDetail?.tunnels?.loginHint)
-        XCTAssertTrue(hint.text.hasPrefix("1 tunnel here is set to start at login. It will not"))
+        XCTAssertTrue(hint.text.hasPrefix("1 tunnel here is set to start at login. Forward Port does not"))
         // Turning on the tunnel's own setting asks macOS for nothing.
         let action = DaemonAction.changeTunnel("t4", startAtLogin: true)
         XCTAssertEqual(model.perform(.send(action)), [.send(action)])

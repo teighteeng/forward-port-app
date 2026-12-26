@@ -27,7 +27,7 @@ final class HostsTests: XCTestCase {
     }
 
     func testAProblemThisBuildDoesNotKnowReadsAsDamaged() throws {
-        let read = try JSONDecoder().decode([HostsFileProblem].self, from: Data(#"["x"]"#.utf8))
+        let read = try JSONDecoder().decode([FileProblem].self, from: Data(#"["x"]"#.utf8))
         XCTAssertEqual(read, [.damaged])
     }
 

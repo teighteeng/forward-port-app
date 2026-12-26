@@ -256,7 +256,7 @@ public struct HostDetail: Equatable, Sendable {
         }
         let hide = host.hidden ? "Show in the List" : "Hide Host"
         if let problem = state.hostsFileProblem {
-            menu.append(.unavailable(title: hide, why: problem.reason))
+            menu.append(.unavailable(title: hide, why: problem.hostsReason))
         } else {
             menu.append(.item(hide, .send(.hideHost(host.id, hidden: !host.hidden))))
         }
@@ -275,7 +275,7 @@ public struct HostDetail: Equatable, Sendable {
     private static func keeps(
         _ host: RemoteHost, _ tunnels: [Tunnel], in state: DaemonState
     ) -> String? {
-        if let problem = state.hostsFileProblem { return problem.reason }
+        if let problem = state.hostsFileProblem { return problem.hostsReason }
         switch host.connection {
         case .connected, .reconnecting: return "Disconnect it before you remove it."
         case .connecting, .loggingIn: return "It is connecting. Cancel that first."
@@ -329,7 +329,7 @@ public struct HostDetail: Equatable, Sendable {
     /// About the host as a whole.
     private static func wholeMessage(
         _ host: RemoteHost, _ tunnels: [Tunnel], clientId: ClientId?, hasLoginWindow: Bool,
-        hostsProblem: HostsFileProblem?
+        hostsProblem: FileProblem?
     ) -> Message? {
         let name = host.name
         let connecting = Message(
@@ -509,7 +509,7 @@ public struct HostDetail: Equatable, Sendable {
 
         init(
             _ host: RemoteHost, _ tunnels: [Tunnel], scan: Scan, input: Input, every: Int,
-            hostsProblem: HostsFileProblem?
+            hostsProblem: FileProblem?
         ) {
             let isServer = input.side == .server
             switch scan {
@@ -748,7 +748,7 @@ public struct ByNumber: Equatable, Sendable {
     private let host: HostId
 
     init(
-        _ host: RemoteHost, problem: Problem, sshText: [String], hostsProblem: HostsFileProblem?
+        _ host: RemoteHost, problem: Problem, sshText: [String], hostsProblem: FileProblem?
     ) {
         self.host = host.id
         self.sshText = sshText
@@ -807,8 +807,8 @@ public struct ByNumber: Equatable, Sendable {
 }
 
 extension Choice {
-    fileprivate static func hide(_ host: HostId, _ problem: HostsFileProblem?) -> Self {
-        Self("Hide Host", .send(.hideHost(host, hidden: true)), why: problem?.reason)
+    fileprivate static func hide(_ host: HostId, _ problem: FileProblem?) -> Self {
+        Self("Hide Host", .send(.hideHost(host, hidden: true)), why: problem?.hostsReason)
     }
 }
 

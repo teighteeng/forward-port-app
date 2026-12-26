@@ -12,6 +12,7 @@ struct SettingsView: View {
             login
             Divider()
             if let daemon = settings.daemon {
+                if let warning = daemon.fileWarning { WarningView(text: warning) }
                 scan(daemon)
                 SwitchView(item: daemon.reconnect) { perform(settings.setReconnect($0)) }
                 Divider()

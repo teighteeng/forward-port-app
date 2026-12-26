@@ -64,6 +64,8 @@ extension Tunnel {
 
     /// "ruby, was python3".
     var programText: String {
+        // A saved tunnel that nobody started has never seen a program.
+        if status == .notRunning, program == nil, programBefore == nil { return "" }
         let name = program ?? "Unknown program"
         return programBefore.map { "\(name), was \($0)" } ?? name
     }
@@ -138,7 +140,7 @@ public struct TunnelRow: Equatable, Sendable, Identifiable {
             .send(.changeTunnel(tunnel.id, saved: !tunnel.saved)))
         let flags = [
             tunnel.startAtLogin
-                ? (loginItem ?? .on == .on ? "starts at login" : "will not start at login") : nil,
+                ? (loginItem ?? .on == .on ? "starts at login" : "starts when Forward Port first opens") : nil,
             tunnel.autoReconnect ? "reconnects" : nil,
         ].compactMap { $0 }.joined(separator: ", ")
         self.flags = flags.prefix(1).uppercased() + flags.dropFirst()
@@ -232,7 +234,12 @@ struct TunnelWords {
             }
         case .open:
             open(tunnel, port: port, program: program, accepted: accepted)
-        case .opening, .reconnecting, .stopped, .notRunning:
+        case .stopped:
+            // On a connected host: it was lost, and this one is not opened again.
+            if case .connected = state.host(tunnel.hostId)?.connection, !tunnel.autoReconnect {
+                notice = "Its connection was lost, and it does not reconnect by itself."
+            }
+        case .opening, .reconnecting, .notRunning:
             break
         }
 
@@ -269,10 +276,10 @@ struct TunnelWords {
             return "You asked for server only, but \(host) opened port \(port) to anyone for a "
                 + "moment. Forward Port closed it at once."
         case .programChanged where tunnel.program == nil && tunnel.programBefore == nil:
-            // After a crash or an update: nobody knows that another program has the port.
-            return "Forward Port cannot see whether port \(tunnel.localPort) on this Mac still "
-                + "belongs to the same program. Port \(port) was open to anyone, so Forward Port "
-                + "closed it until you choose."
+            // After a crash, an update or a restart: no program was ever agreed on, or it is
+            // not remembered.
+            return "Forward Port cannot tell which program port \(tunnel.localPort) on this Mac "
+                + "is for, so it stays closed until you choose."
         case .programChanged:
             let program = tunnel.program ?? "Another program"
             let before = tunnel.programBefore.map { ", in place of \($0)" } ?? ""
