@@ -106,6 +106,7 @@ impl Daemon {
         let Some(reporter) = self.reporter(id) else {
             return;
         };
+        let panics = self.panics("check");
         let Some(link) = self.links.get_mut(id) else {
             return;
         };
@@ -116,7 +117,6 @@ impl Daemon {
             is_second,
         });
         let master = link.master.clone();
-        let panics = self.panics("check");
         let test = move || {
             // ssh still notices by itself, only later.
             let answers = always_ends(panics, || master.answers(), true);
