@@ -142,6 +142,8 @@ pub struct Run {
     /// The server has refused it so often, and when it is asked again.
     pub tries: u32,
     pub due: Option<Instant>,
+    /// How often in a row its connection had to end because nobody knew whether it had opened.
+    pub ended: u32,
     /// Never open so far: if that fails, it leaves the list again.
     pub new: bool,
     pub open_askers: Vec<Asker>,
@@ -159,6 +161,7 @@ impl Run {
             sent: is_open,
             tries: 0,
             due: None,
+            ended: 0,
             new: false,
             open_askers: vec![],
             stop_askers: vec![],
@@ -511,6 +514,7 @@ impl Daemon {
             sent: false,
             tries: 0,
             due: None,
+            ended: 0,
             new,
             open_askers: vec![asker.clone()],
             stop_askers: vec![],
@@ -985,7 +989,7 @@ impl Daemon {
         let Some(run) = self.runs.get_mut(id) else {
             return;
         };
-        (run.new, run.tries) = (false, 0);
+        (run.new, run.tries, run.ended) = (false, 0, 0);
         let outcome = Outcome::Done {
             tunnel_id: Some(id.clone()),
             host_id: None,

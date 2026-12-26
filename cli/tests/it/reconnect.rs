@@ -15,7 +15,7 @@ use crate::exposes::{
     self, PATIENCE, PUBLIC, get, open, open_ports, patient_program, prompt, who, world,
 };
 use crate::rig::{HOST, Rig};
-use crate::tunnels::{World, ask, host, program};
+use crate::tunnels::{World, ask, host, program, start_with_ssh};
 
 fn screen(world: &World) -> Raw {
     world.ok(&["status"]);
@@ -272,6 +272,46 @@ fn a_server_port_that_is_still_ours_is_tried_again() {
     assert_eq!(ask(tunnel.server_port).as_deref(), Some("hello"));
     // All on one connection.
     assert_eq!(logins(&world), 2);
+    assert_as_shown(&world);
+}
+
+/// Each time nobody knows whether its port is open, so the whole connection has to go. The healthy
+/// tunnel does not pay for that without an end.
+#[test]
+fn a_tunnel_that_ends_the_connection_each_time_is_given_up() {
+    let world = world(PUBLIC);
+    let broken = world.rig.dir.join("broken");
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in\n*\" -O forward -R \"*) [ -e {} ] && exit 1 ;;\nesac\n\
+         exec /usr/bin/ssh \"$@\"\n",
+        broken.display()
+    );
+    start_with_ssh(&world, &script);
+    let mut client = exposes::client(&world);
+    let healthy = world.forward(program("healthy"));
+    let tunnel = open(&mut client, program("hello"), OpenTo::Anyone);
+    fs::write(&broken, "").unwrap();
+    signal(world.master(), "-KILL");
+    let state = client.wait_for_state(|state| {
+        let status = &get(state, &tunnel.id).status;
+        matches!(status, TunnelStatus::Refused { .. })
+    });
+    let reason = Refusal::Other;
+    let status = &get(&state, &tunnel.id).status;
+    assert!(matches!(status, TunnelStatus::Refused { reason: it, .. } if *it == reason));
+    client.wait_for_state(|state| get(state, &healthy.id).status == TunnelStatus::Open);
+    // The first one, one after the kill, and one after each of the three.
+    assert_eq!(logins(&world), 5);
+    let master = world.master();
+    thread::sleep(Duration::from_secs(3));
+    assert_eq!(world.master(), master);
+    assert_eq!(ask(healthy.local_port).as_deref(), Some("healthy"));
+    assert_as_shown(&world);
+
+    // The user can start it again.
+    fs::remove_file(&broken).unwrap();
+    let tunnel_id = tunnel.id.clone();
+    assert!(is_done(&client.act("a", Action::Start { tunnel_id })));
     assert_as_shown(&world);
 }
 

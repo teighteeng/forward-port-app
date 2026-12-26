@@ -298,7 +298,7 @@ impl Daemon {
         let Some(run) = self.runs.get_mut(id) else {
             return;
         };
-        (run.new, run.tries) = (false, 0);
+        (run.new, run.tries, run.ended) = (false, 0, 0);
         let Some(watch) = &mut run.watch else { return };
         watch.since = Some(since);
         watch.address = here.address;

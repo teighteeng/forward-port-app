@@ -26,6 +26,10 @@ const STABLE: Duration = Duration::from_secs(60);
 
 const LOGINS_AT_ONCE: usize = 3;
 
+/// A tunnel that ends the connection so often in a row, by opening, stays away: it takes the other
+/// tunnels of its host along each time.
+const ENDS_LIMIT: u32 = 3;
+
 /// How long tunnels wait for the end of what an earlier daemon has left behind. After that they
 /// come back even if nobody can tell, and an old port of ours counts as taken.
 const LEFTOVERS_LIMIT: Duration = Duration::from_secs(30);
@@ -289,6 +293,13 @@ impl Daemon {
         if !connection_ended && !(taken && run.watch.is_some()) {
             return false;
         }
+        if connection_ended {
+            run.ended += 1;
+            if run.ended >= ENDS_LIMIT {
+                log("a tunnel ends its connection each time: it is not tried again");
+                return false;
+            }
+        }
         run.tries = run.tries.saturating_add(1);
         run.due = Some(Instant::now() + pause(run.tries));
         run.sent = false;
@@ -313,9 +324,12 @@ impl Daemon {
                 host.connection = connection;
             }
         }
-        for run in self.runs.values_mut().filter(|run| run.due.is_some()) {
-            run.tries = 1;
-            run.due = Some(Instant::now() + pause(1));
+        for run in self.runs.values_mut() {
+            run.ended = 0;
+            if run.due.is_some() {
+                run.tries = 1;
+                run.due = Some(Instant::now() + pause(1));
+            }
         }
     }
 
