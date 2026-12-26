@@ -2,15 +2,16 @@
 //! Names inside them are cut, so that one long name cannot fill the screen.
 
 pub mod ask;
+pub mod help;
 pub mod settings;
 pub mod tunnels;
 
 use super::lists;
-use super::text::cut_middle;
+use super::text::{cut_middle, width};
 use crate::NAME;
 use crate::client::Update;
 use crate::proto::action::OpenTo;
-use crate::proto::reply::Error;
+use crate::proto::reply::{Error, own_words};
 use crate::proto::state::{
     Answering, CannotTell, ClosedReason, ConnectFailure, Connection, Direction, DropCause,
     FileProblem, Host, ListeningPort, LoginShellProblem, PortUser, Reach, Refusal, Scan, Tunnel,
@@ -179,15 +180,30 @@ impl Down {
     }
 }
 
-pub fn too_small(width: u16, height: u16) -> Message {
-    message(
-        "Terminal too small",
-        format!(
-            "This one is {width} columns by {height} rows. Make it 80 by 24 or larger. Your \
-             tunnels keep running."
+pub fn too_small(width: u16, height: u16, least: (u16, u16)) -> Message {
+    let stays = "Your tunnels keep running.";
+    match width < least.0 {
+        true => message(
+            "Terminal too narrow",
+            format!(
+                "This one is {} wide. Make it {} or wider. {stays}",
+                count(width.into(), "column"),
+                least.0
+            ),
         ),
-    )
+        false => message(
+            "Terminal too short",
+            format!(
+                "This one is {} tall. Make it {} or taller. {stays}",
+                count(height.into(), "row"),
+                least.1
+            ),
+        ),
+    }
 }
+
+/// In place of lines that have no room. What it stands for must never be missing without a word.
+pub const MORE_TEXT: &str = "(more: make the terminal higher)";
 
 /// While a dialog is open that has no room.
 pub fn too_small_to_ask(width: u16, height: u16) -> Message {
@@ -281,7 +297,7 @@ pub fn host_short(state: &State, host: &Host, client: Option<&ClientId>) -> Stat
 }
 
 /// At the top of the host's own pane.
-pub fn host_long(host: &Host, client: Option<&ClientId>) -> Status {
+pub fn host_long(host: &Host, client: Option<&ClientId>, is_tiny: bool) -> Status {
     match &host.connection {
         _ if host.touch_key.is_some() => status("! touch your key", Tone::Warning),
         Connection::NotConnected => status("not connected", Tone::Plain),
@@ -290,6 +306,9 @@ pub fn host_long(host: &Host, client: Option<&ClientId>) -> Status {
             status("! waiting for login", Tone::Warning)
         }
         Connection::LoggingIn { .. } => status("logging in", Tone::Plain),
+        Connection::Connected { response_ms } if is_tiny => {
+            status(format!("{response_ms} ms"), Tone::Good)
+        }
         Connection::Connected { response_ms } => {
             status(format!("connected, {response_ms} ms"), Tone::Good)
         }
@@ -471,9 +490,42 @@ pub fn settings_file(problem: FileProblem) -> String {
 
 // One host
 
-/// In place of the ports, while the host has none to show. `stopped` is how many of its tunnels
-/// are stopped, `is_asked` whether a question of its login waits for the user here.
+/// In place of the ports, while the host has none to show. `stopped` are its stopped tunnels,
+/// `is_asked` is whether a question of its login waits for the user here.
 pub fn connection(
+    host: &Host,
+    stopped: &[&Tunnel],
+    client: Option<&ClientId>,
+    is_asked: bool,
+) -> Option<Message> {
+    let about = about_connection(host, stopped.len(), client, is_asked)?;
+    let connecting = match &host.connection {
+        _ if host.touch_key.is_some() => return Some(about),
+        Connection::NotConnected => "Connecting",
+        Connection::NeedsLogin => "Logging in",
+        Connection::Dropped => "Reconnecting",
+        Connection::Failed { .. } | Connection::HostKeyChanged { .. } => "Trying again",
+        _ => return Some(about),
+    };
+    // They were agreed to when they were made, and connecting does not ask again.
+    let ports = stopped.iter().filter(|it| lists::asks_for_anyone(it));
+    let ports: Vec<_> = ports.map(|tunnel| tunnel.server_port).collect();
+    let ports = match ports[..] {
+        [] => return Some(about),
+        [port] => format!("port {port}"),
+        _ => format!("{} ports", ports.len()),
+    };
+    let name = label(&host.name);
+    Some(Message {
+        text: format!(
+            "{} {connecting} opens {ports} on {name} to anyone.",
+            about.text
+        ),
+        ..about
+    })
+}
+
+fn about_connection(
     host: &Host,
     stopped: usize,
     client: Option<&ClientId>,
@@ -709,11 +761,26 @@ pub fn port(port: &ListeningPort, reached: Option<&ListeningPort>, has_tunnel: b
 }
 
 /// "1-10 of 14".
-pub fn range(first: usize, last: usize, all: usize, left_out: usize, may_miss: bool) -> String {
-    match (left_out, may_miss) {
-        (0, false) => format!("{first}-{last} of {all}"),
-        (0, true) => format!("{first}-{last} of {all}, there may be more"),
-        _ => format!("{first}-{last} of {all}, {left_out} more not listed"),
+pub fn range(
+    first: usize,
+    last: usize,
+    all: usize,
+    left_out: usize,
+    may_miss: bool,
+    cells: usize,
+) -> String {
+    let range = format!("{first}-{last} of {all}");
+    let [long, short] = match (left_out, may_miss) {
+        (0, false) => return range,
+        (0, true) => [", there may be more".into(), ", maybe more".into()],
+        _ => [
+            format!(", {left_out} more not listed"),
+            format!(", {left_out} not listed"),
+        ],
+    };
+    match width(&range) + width(&long) <= cells {
+        true => range + &long,
+        false => range + &short,
     }
 }
 
@@ -743,6 +810,26 @@ pub fn hidden(above: usize, below: usize) -> Vec<Status> {
     };
     let parts = [part(above, "above"), part(below, "more below")];
     parts.into_iter().flatten().collect()
+}
+
+/// Of the tunnels of all hosts, when there is no room for both numbers.
+pub fn hidden_in_all(number: usize) -> Vec<Status> {
+    (number > 0)
+        .then(|| status(format!("{number} more"), Tone::Plain))
+        .into_iter()
+        .collect()
+}
+
+/// Who can connect, if that can be anyone, else what the tunnel does. For one narrow column.
+pub fn tunnel_state(it: &Tunnel) -> Status {
+    match who(it) {
+        Some(who) if lists::maybe_anyone(it) => who,
+        _ if it.status == TunnelStatus::Reconnecting => status("retrying", Tone::Plain),
+        _ => match tunnel(it) {
+            Status { text, tone } if text == "not open yet" => status("not open", tone),
+            state => state,
+        },
+    }
 }
 
 /// What the tunnel does. Who can connect is [`who`].
@@ -814,9 +901,12 @@ pub fn tunnel_notice(state: &State, tunnel: &Tunnel) -> Option<String> {
         ),
         TunnelStatus::Checking => Some("The port is open. Checking who can connect.".into()),
         TunnelStatus::Closed { reason } => Some(closed(reason, tunnel, &host)),
-        TunnelStatus::Refused { reason, .. } => {
+        TunnelStatus::Refused { reason, ssh_text } => {
             let (local, server) = (tunnel.local_port, tunnel.server_port);
-            let refusal = refusal(reason, local, server, &tunnel.host_id, state);
+            let refusal = match own_words(reason, ssh_text) {
+                Some(text) => text.to_string(),
+                None => refusal(reason, local, server, &tunnel.host_id, state),
+            };
             Some(match opens_to_anyone("Trying again", tunnel, &host) {
                 None => refusal,
                 Some(again) => format!("{refusal} {again}"),
@@ -834,6 +924,11 @@ pub fn tunnel_notice(state: &State, tunnel: &Tunnel) -> Option<String> {
             }
         }
         TunnelStatus::NotRunning => opens_to_anyone("Starting it", tunnel, &host),
+        TunnelStatus::Reconnecting if tunnel.waits_for_a_scan() => Some(format!(
+            "This machine's ports cannot be scanned, so Forward Port cannot tell which program \
+             has port {}. The port is closed until it can.",
+            tunnel.local_port
+        )),
         TunnelStatus::Opening | TunnelStatus::Reconnecting => None,
     };
     // Whatever the tunnel does, an open port is never left out.
@@ -1084,6 +1179,14 @@ pub fn failure(
     ssh_text: &ForeignText,
     state: &State,
 ) -> Option<Notice> {
+    if let Error::Refused {
+        reason,
+        tunnel_id: None,
+    } = error
+        && let Some(text) = own_words(reason, ssh_text)
+    {
+        return Some(Notice::new(text));
+    }
     let text = match error {
         Error::Refused { reason, tunnel_id } => match (action, tunnel_id) {
             (

@@ -10,13 +10,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::claim::Claim;
-use super::hosts::{Link, Run};
+use super::hosts::{CANCELLED, Link, Run, failed};
 use super::outbox::{LAST_WORDS, Outbox};
 use super::{Asker, Daemon, End, log, parent};
 use crate::proto::action::Action;
 use crate::proto::state::TunnelStatus;
 use crate::proto::{
-    ClientId, ClosingReason, DaemonMessage, Hello, PROTOCOL, TunnelId, Verdict, Welcome,
+    ClientId, ClosingReason, DaemonMessage, ForeignText, Hello, PROTOCOL, TunnelId, Verdict,
+    Welcome,
 };
 
 /// For what runs to end. A client waits 5 seconds for its welcome.
@@ -113,6 +114,36 @@ impl Daemon {
             return None;
         }
         Some((action, asker))
+    }
+
+    /// What waits and would open something that this one closes is over: the user has asked for the
+    /// end of it later. Else the port would open after the stop was answered.
+    pub fn drop_held(&mut self, stop: &Action) {
+        let (all, host, tunnel) = match stop {
+            Action::StopAll => (true, None, None),
+            Action::Disconnect { host_id } => (false, Some(host_id), None),
+            Action::Stop { tunnel_id } => (false, None, Some(tunnel_id)),
+            _ => return,
+        };
+        let host_of = |id: &TunnelId| {
+            let tunnel = self.state.tunnels.iter().find(|tunnel| tunnel.id == *id);
+            tunnel.map(|tunnel| &tunnel.host_id)
+        };
+        let is_over = |(held, _): &mut (Action, Asker)| match &*held {
+            Action::Connect { host_id }
+            | Action::Forward { host_id, .. }
+            | Action::Expose { host_id, .. } => all || host == Some(host_id),
+            Action::Start { tunnel_id }
+            | Action::ChangePort { tunnel_id, .. }
+            | Action::AllowAnyone { tunnel_id, .. } => {
+                all || tunnel == Some(tunnel_id) || host.is_some() && host == host_of(tunnel_id)
+            }
+            _ => false,
+        };
+        let over: Vec<_> = self.handover.held.extract_if(.., is_over).collect();
+        for (_, asker) in over {
+            self.reply(asker, failed(CANCELLED, ForeignText::default()));
+        }
     }
 
     /// The next step, after every event. The end, when the next daemon can go on.

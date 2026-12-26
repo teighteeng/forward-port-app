@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use super::directory::Directory;
+use super::expose::Closing;
 use super::hosts::{Run, done, failed, reply_all};
 use super::{Asker, Daemon, log};
 use crate::proto::reply::Error;
@@ -425,6 +426,7 @@ impl Daemon {
             // On its way back right now, and nobody waits for it.
             if tunnel.status == TunnelStatus::Reconnecting && !run.sent && !run.starting {
                 (run.held, run.due) = (true, None);
+                run.watch.iter_mut().for_each(|w| w.waits_for_scan = false);
                 self.shut_tunnel(id, TunnelStatus::Stopped);
             }
         } else if std::mem::take(&mut run.held) {
@@ -468,13 +470,18 @@ impl Daemon {
             let Some(run) = self.runs.get_mut(&tunnel) else {
                 continue;
             };
-            let is_closing = run.watch.as_ref().is_some_and(|w| w.closing.is_some());
+            let why = run.watch.as_ref().and_then(|watch| watch.closing.as_ref());
+            let is_closing = matches!(why, Some(Closing::Until(_)));
             if !run.stop_askers.is_empty() || is_closing {
                 // Its port is closed, together with the connection.
                 self.closed(&tunnel);
                 continue;
             }
             (run.sent, run.tries, run.due) = (false, 0, None);
+            if let Some(watch) = &mut run.watch {
+                // It was being closed as long as no scan can tell. The next try finds that out.
+                (watch.waits_for_scan, watch.closing) = (false, None);
+            }
             if keeps_new && run.new {
                 self.shut_tunnel(&tunnel, TunnelStatus::Opening);
                 continue;

@@ -1,6 +1,6 @@
 //! The list of hosts.
 
-use super::{Block, FilterLine, First, banner, window};
+use super::{Block, FilterLine, First, MIN_SIZE, banner, window};
 use crate::tui::app::{App, Pane};
 use crate::tui::lists;
 use crate::tui::words::{self, Status};
@@ -34,7 +34,7 @@ pub enum HostLine {
     },
 }
 
-/// Fills the whole width while no host is open.
+/// Fills the whole width while no host is beside it.
 pub(super) fn build(app: &App, width: usize, height: usize, first: &mut First) -> HostsPane {
     let state = app.state.as_ref().expect("the caller has one");
     let client = app.client_id.as_ref();
@@ -53,18 +53,19 @@ pub(super) fn build(app: &App, width: usize, height: usize, first: &mut First) -
         below: None,
     };
     let mut room = height.saturating_sub(2);
-    if app.opened.is_none() {
-        // Beside a host there is no room for whole sentences.
+    if pane.filter.is_some() {
+        room = room.saturating_sub(2);
+    }
+    // Beside a host the list is narrow.
+    if width >= MIN_SIZE.0.into() {
         let texts = words::warnings(state).into_iter();
         let mut texts: Vec<_> = texts.map(|(_, text)| text).collect();
         texts.extend(words::reconnecting(state));
-        pane.banner = banner(&texts, width.saturating_sub(6), room / 2);
+        let most = (room / 2).min(room.saturating_sub(2)).max(1);
+        pane.banner = banner(&texts, width.saturating_sub(6), most);
         if !pane.banner.is_empty() {
             room = room.saturating_sub(pane.banner.len() + 1);
         }
-    }
-    if pane.filter.is_some() {
-        room = room.saturating_sub(2);
     }
 
     let groups = lists::hosts(state, &app.host_filter.text);

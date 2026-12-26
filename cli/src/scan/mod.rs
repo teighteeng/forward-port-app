@@ -93,7 +93,7 @@ pub fn is_root(master: &Master) -> Option<bool> {
     user.and_then(|id| id.parse().ok()).map(|id: u32| id == 0)
 }
 
-/// Of this machine.
+/// Of this machine. Like every scan here it has all ports, see [`Scan::whole`].
 pub fn this_machine() -> Scan {
     let mut scan = read(run(
         Command::new("/bin/sh"),
@@ -138,7 +138,7 @@ fn listening(answer: &[Part], now: u64) -> Scan {
     }
     let (ports, is_readable) = rows::ports(&rows);
     is_blind |= ports.is_empty() || answer.iter().any(|part| part.is_partial);
-    let mut scan = Scan::done(now, ports);
+    let mut scan = Scan::whole(now, ports);
     if let Scan::Done { may_miss_ports, .. } = &mut scan {
         *may_miss_ports = is_blind || !is_readable;
     }

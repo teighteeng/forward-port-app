@@ -103,6 +103,8 @@ pub enum Report {
         /// The connection had to be closed, see [`Report::Closed`].
         connection_ended: bool,
     },
+    /// Nothing opened, because no scan could tell which program has the local port of an expose.
+    Blind(TunnelId),
     Closed {
         tunnel: TunnelId,
         /// ssh did not close the port, so the whole connection is closed, and with it the other
@@ -276,6 +278,7 @@ fn serve(
                             here,
                             connection_ended,
                         },
+                        Why::Blind => Report::Blind(tunnel),
                         Why::Stopped => Report::Closed {
                             tunnel,
                             connection_ended,

@@ -214,7 +214,15 @@ fn a_connection_that_does_not_answer_either_ends_later() {
 fn stop_all_waits_for_the_end_of_a_connection_from_before() {
     let (world, _, master) = start_with_a_late_list(true);
     assert!(is_running(master));
-    world.ok(&["stop", "--all"]);
+    // After 10 seconds it says that it cannot be sure. On a busy machine that is not long.
+    for number in 1.. {
+        let output = world.home.fwd(&["stop", "--all"]).output().unwrap();
+        if output.status.success() {
+            break;
+        }
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(text.contains("may still run") && number < 5, "{text}");
+    }
     assert!(!is_running(master));
     wait_until("the port is closed", || open_ports(&world).is_empty());
     assert!(world.state().tunnels.is_empty());

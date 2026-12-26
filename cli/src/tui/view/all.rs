@@ -1,7 +1,7 @@
 //! The tunnels of all hosts, or of one of them, also the saved ones that do not run.
 
 use super::detail::{TunnelRow, row};
-use super::{Block, FilterLine, First, banner, window};
+use super::{Block, FilterLine, First, Layout, banner, out_of_sight, shortened, window};
 use crate::proto::State;
 use crate::tui::app::App;
 use crate::tui::lists;
@@ -12,6 +12,8 @@ use crate::tui::words::{self, Kind, Status, tunnels};
 pub struct AllPane {
     pub width: usize,
     pub height: usize,
+    /// Which columns there are.
+    pub layout: Layout,
     pub title: String,
     /// Each line, and whether a new warning starts there.
     pub banner: Vec<(bool, String)>,
@@ -33,12 +35,26 @@ pub enum AllLine {
 
 pub(super) fn build(app: &App, width: usize, height: usize, first: &mut First) -> AllPane {
     let state = app.state.as_ref().expect("the caller has one");
+    // One pane has room for all columns a little before two panes do.
+    let layout = match width {
+        76.. => Layout::TwoPanes,
+        _ => Layout::of(width),
+    };
+    let filter = FilterLine::of(&app.all_filter);
+    // Two rows of the frame, the heading, the rule, a tunnel, its host, and a blank line.
+    let least = 7 + usize::from(filter.is_some());
+    let for_banner = (height / 3).min(height.saturating_sub(least));
+    let texts = match for_banner {
+        0 => vec![],
+        _ => about_saved(state),
+    };
     let mut pane = AllPane {
         width,
         height,
+        layout,
         title: format!("* {}", tunnels::all_title(state, app.scope.as_ref())),
-        banner: banner(&about_saved(state), width.saturating_sub(6), height / 3),
-        filter: FilterLine::of(&app.all_filter),
+        banner: banner(&texts, width.saturating_sub(6), for_banner),
+        filter,
         lines: vec![],
         message: None,
         more: vec![],
@@ -72,6 +88,9 @@ pub(super) fn build(app: &App, width: usize, height: usize, first: &mut First) -
         for tunnel in tunnels {
             let name = lists::host(state, &tunnel.host_id).map_or("", |host| host.name.as_str());
             let mut row = row(state, tunnel, width);
+            if layout != Layout::TwoPanes {
+                row.status = words::tunnel_state(tunnel);
+            }
             row.current = selected == Some(&tunnel.id);
             if row.current {
                 pane.footer = vec![name.to_string(), words::tunnel_flags(tunnel)];
@@ -89,7 +108,9 @@ pub(super) fn build(app: &App, width: usize, height: usize, first: &mut First) -
     }
     // The heading of the columns, and the rule below the list.
     room = room.saturating_sub(2);
-    pane.footer.truncate(room.saturating_sub(4));
+    // In a low terminal the list is what gets shorter first, but not to nothing.
+    let most = room.saturating_sub(4).max(room / 2);
+    pane.footer = shortened(pane.footer, most, width.saturating_sub(6));
     if let Some(host) = pane.footer.first_mut() {
         *host = cut_middle(host, width.saturating_sub(6));
     }
@@ -111,10 +132,9 @@ pub(super) fn build(app: &App, width: usize, height: usize, first: &mut First) -
     let (above, below) = (number(&lines[..first.all]), number(&lines[end..]));
     let hidden = is_open[..first.all].iter().chain(&is_open[end..]);
     let open = hidden.filter(|is_open| **is_open).count();
-    if open > 0 {
-        pane.more.push(words::hidden_open(open));
-    }
-    pane.more.extend(words::hidden(above, below));
+    let short = words::hidden_in_all(above + below);
+    let ways = [words::hidden(above, below), short];
+    pane.more = out_of_sight(open, ways, width.saturating_sub(4));
     pane.lines = lines.drain(first.all..end).collect();
     pane
 }

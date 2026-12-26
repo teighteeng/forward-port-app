@@ -119,7 +119,8 @@ fn a_locked_key_opens_two_hosts() {
     // The keys after the enter are not for the next question.
     pty.send(&format!("{TYPED}\rand more\r"));
     pty.wait("the second question", |text| {
-        text.contains("Enter the passphrase") && !text.contains("on the way to")
+        // The first one, on its way, has the same words except for these.
+        text.contains("Nothing shows while") && !text.contains("on the way to")
     });
     thread::sleep(Duration::from_millis(1100));
     assert!(!pty.text().contains("did not unlock"), "{}", pty.text());
@@ -327,8 +328,6 @@ fn a_question_fits_a_small_terminal() {
     pty.resize(80, 12);
     read(&pty, "Enter the passphrase");
     pty.send(&format!("{TYPED}\r"));
-    pty.wait_for("Terminal too small");
-    pty.resize(80, 24);
     pty.wait_for("connected,");
 }
 

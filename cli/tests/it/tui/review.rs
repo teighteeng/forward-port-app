@@ -16,7 +16,7 @@ use app::tui::app::{Command, Dialog, Effect};
 use app::tui::draw::Colors;
 use app::tui::keyboard;
 use app::tui::lists;
-use app::tui::view::{self, Body, DialogLine, View};
+use app::tui::view::{self, Body, DialogBox, DialogLine, View};
 use app::tui::words::Down;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -327,8 +327,10 @@ fn random(seed: u64) -> BTreeMap<&'static str, u32> {
                     sim.visible = None;
                 }
                 19..=22 => {
-                    sim.s.size =
-                        [(80, 24), (40, 8), (60, 12), (30, 6), (120, 40)][d.roll(5) as usize]
+                    sim.s.size = match d.roll(8) {
+                        0 => (30, 6),
+                        _ => size(&mut d),
+                    }
                 }
                 23..=24 => {
                     let letters: String = (0..5)
@@ -402,6 +404,8 @@ struct Lists {
     shown: View,
     /// What the user has in front of them: its text, and the state it was drawn from.
     text: String,
+    /// The dialog with all of its text.
+    whole: String,
     state: Option<State>,
     /// The dialog as it was asked, and since when all of it has been on the screen.
     asked: Option<(String, Option<Instant>)>,
@@ -432,6 +436,7 @@ impl Lists {
             s,
             shown,
             text: String::new(),
+            whole: String::new(),
             state: None,
             asked: None,
             seen: 0,
@@ -455,6 +460,15 @@ impl Lists {
         self.s.app.drawn(&self.shown, self.s.now);
         self.text = super::lines(&super::paint(&self.shown, Colors::Off)).join("\n");
         self.state = self.s.app.state.clone();
+        self.whole = String::new();
+        if self.s.app.dialog.is_some() {
+            let dialog = view::build(&self.s.app, (120, 60)).dialog;
+            self.whole = dialog.map_or_else(String::new, |dialog| format!("{dialog:?}"));
+        }
+        let (app, size) = (&self.s.app, self.s.size);
+        if let Err(what) = super::sizes::says_enough(app, &self.shown, &self.text, size) {
+            panic!("{what}\n{}", self.tail());
+        }
         let question = match &self.s.app.dialog {
             Some(dialog @ Dialog::Anyone(_)) => Some(format!("{dialog:?}")),
             _ => None,
@@ -510,10 +524,11 @@ impl Lists {
         let host = |id: &HostId| {
             let host = lists::host(&state, id);
             let host = host.unwrap_or_else(|| panic!("no such host\n{}", tail()));
-            // Without room for the lists, only the dialog is there.
-            let is_small = matches!(self.shown.body, Body::Plain(_));
-            let is_there = self.text.contains(host.name.as_str());
-            assert!(is_small || is_there, "{}", tail());
+            let is_there = |text: &str| text.contains(host.name.as_str());
+            // Of a dialog that does not fit, the part above was there before.
+            let is_cut = |dialog: &DialogBox| dialog.above + dialog.below > 0;
+            let was_there = self.shown.dialog.as_ref().is_some_and(is_cut) && is_there(&self.whole);
+            assert!(is_there(&self.text) || was_there, "{}", tail());
         };
         let tunnel = |id: &TunnelId| {
             let tunnel = state.tunnels.iter().find(|tunnel| tunnel.id == *id);
@@ -724,6 +739,7 @@ fn change(state: &mut State, original: &State, d: &mut Dice) {
                 TunnelStatus::Stopped,
                 TunnelStatus::NotRunning,
                 TunnelStatus::Checking,
+                TunnelStatus::Reconnecting,
                 TunnelStatus::Refused {
                     reason: taken,
                     ssh_text: ForeignText::default(),
@@ -731,8 +747,9 @@ fn change(state: &mut State, original: &State, d: &mut Dice) {
                 TunnelStatus::Closed {
                     reason: ClosedReason::ProgramChanged,
                 },
-            ][d.roll(6) as usize]
+            ][d.roll(7) as usize]
                 .clone();
+            state.tunnels[at].needs_look = d.roll(2) == 0;
         }
         7 if tunnels > 0 => state.tunnels[at].program = Some(name),
         8 => state.hosts.reverse(),
@@ -742,10 +759,39 @@ fn change(state: &mut State, original: &State, d: &mut Dice) {
             let at = d.roll(state.hosts.len() as u64) as usize;
             match d.roll(4) {
                 0 => state.hosts[at].hidden ^= true,
-                1 => state.hosts[at].connection = Connection::Dropped,
+                1 => {
+                    state.hosts[at].connection = match d.roll(3) {
+                        0 => Connection::Dropped,
+                        1 => Connection::NeedsLogin,
+                        _ => Connection::NotConnected,
+                    }
+                }
                 _ => state.hosts.clone_from(&original.hosts),
             }
         }
+    }
+}
+
+/// Mostly the ones around a border, where the layout changes.
+fn size(d: &mut Dice) -> (u16, u16) {
+    const SIZES: [(u16, u16); 12] = [
+        (80, 24),
+        (120, 40),
+        (60, 24),
+        (59, 24),
+        (40, 24),
+        (40, 12),
+        (79, 23),
+        (50, 12),
+        (49, 14),
+        (40, 8),
+        (60, 11),
+        (39, 24),
+    ];
+    match d.roll(20) as usize {
+        at @ 0..12 => SIZES[at],
+        // With 80 columns and 13 to 23 rows.
+        _ => (80, 13 + d.roll(11) as u16),
     }
 }
 
@@ -822,9 +868,8 @@ fn random_lists(seed: u64) -> BTreeMap<&'static str, u32> {
                     let effects = sim.s.app.new_state(original.clone());
                     sim.effects(effects, None);
                 }
-                21..=23 => {
-                    let sizes = [(80, 24), (80, 24), (40, 8), (60, 12), (120, 40)];
-                    sim.s.size = sizes[d.roll(5) as usize];
+                21..=29 => {
+                    sim.s.size = size(&mut d);
                     sim.log.push(format!("size {:?}", sim.s.size));
                 }
                 _ => {

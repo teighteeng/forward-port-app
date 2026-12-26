@@ -58,6 +58,19 @@ pub fn asks_for_anyone(tunnel: &Tunnel) -> bool {
     *asked_for == OpenTo::Anyone
 }
 
+/// The stopped tunnels of a host. They open again when the user connects it.
+pub fn stopped<'a>(state: &'a State, id: &HostId) -> Vec<&'a Tunnel> {
+    let all = tunnels(state, id).into_iter();
+    all.filter(|tunnel| tunnel.status == TunnelStatus::Stopped)
+        .collect()
+}
+
+/// Whether to connect this host also opens a port to anyone.
+pub fn connects_to_anyone(state: &State, id: &HostId) -> bool {
+    let stopped = stopped(state, id);
+    stopped.into_iter().any(asks_for_anyone)
+}
+
 /// The first scan right after opening does not count: it ends within seconds.
 pub fn maybe_anyone(tunnel: &Tunnel) -> bool {
     match who(tunnel) {

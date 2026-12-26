@@ -2,7 +2,7 @@
 //! its keys always do.
 
 use super::keys::{self, Hint};
-use super::{First, window};
+use super::{First, Layout, window};
 use crate::proto::prompt::{Prompt, Question};
 use crate::proto::state::{Connection, Host};
 use crate::proto::{HostId, State};
@@ -48,6 +48,11 @@ pub enum DialogLine {
         width: usize,
     },
     Problem(String),
+    /// Keys and signs, beside each other when there is room.
+    Help {
+        left: Option<words::help::Line>,
+        right: Option<words::help::Line>,
+    },
     /// Of a list in the dialog.
     Row {
         text: String,
@@ -70,6 +75,7 @@ struct Content {
     title: String,
     is_warning: bool,
     lines: Vec<DialogLine>,
+    layout: Layout,
     /// The line with the field that has the keys, and the last one of what is wrong with it.
     field: Option<(usize, usize)>,
 }
@@ -83,6 +89,7 @@ impl Content {
             title,
             is_warning: false,
             lines: vec![],
+            layout: Layout::TwoPanes,
             field: None,
         }
     }
@@ -90,6 +97,10 @@ impl Content {
     fn centered(most: usize, wide: usize, title: String) -> Self {
         let width = most.min(wide.saturating_sub(2));
         Self::new((wide - width) / 2, width, title)
+    }
+
+    fn title_room(&self) -> usize {
+        self.width.saturating_sub(6)
     }
 
     /// The columns for text.
@@ -152,8 +163,24 @@ impl Content {
         });
     }
 
+    /// A title that does not fit is there as text too: it can be what the question is about.
+    fn name_all_of_title(&mut self) {
+        if cells(&self.title) <= self.title_room() {
+            return;
+        }
+        let title = text::wrap(&self.title, self.room());
+        let added = title.len();
+        self.lines
+            .splice(0..0, title.into_iter().map(DialogLine::Strong));
+        if let Some((first, last)) = &mut self.field {
+            *first += added;
+            *last += added;
+        }
+    }
+
     fn fit(mut self, app: &App, high: usize, first: &mut First) -> DialogBox {
-        let mut hints = keys::of(app).hints;
+        self.name_all_of_title();
+        let mut hints = keys::of(app, self.layout).hints;
         let mut keys = keys::rows(hints.clone(), self.width.saturating_sub(2));
         let fits = |keys: usize| (high.saturating_sub(keys + 2)).max(1);
         if self.lines.len() > fits(keys.len()) {
@@ -200,13 +227,22 @@ pub(super) fn build(
     let (wide, high) = (usize::from(wide), usize::from(high));
     // Inside the pane, where its list stays in sight.
     let beside = |title: String| match wide - left {
-        pane if pane == 0 || pane == wide => Content::centered(50, wide, title),
+        0 => Content::centered(50, wide, title),
         pane => Content::new(left + 1, pane.saturating_sub(2), title),
     };
     let state = app.state.as_ref()?;
     let host = |id: &HostId| lists::host(state, id);
     let mut content = match app.dialog.as_ref()? {
-        Dialog::Port(form) => port(form, beside(form.title.clone())),
+        Dialog::Port(form) => {
+            // The lists behind it say which host it is about, when they have room.
+            let is_alone = wide < super::MIN_SIZE.0.into() || high < super::MIN_SIZE.1.into();
+            let id = match &form.goal {
+                Goal::Forward(id) | Goal::Expose(id) => id,
+                Goal::Change(tunnel) => &tunnel.host_id,
+            };
+            let name = host(id).filter(|_| is_alone).map(|host| host.name.as_str());
+            port(form, name, beside(form.title.clone()))
+        }
         Dialog::Anyone(question) => anyone(state, question, beside),
         Dialog::Forget(tunnel) => {
             let (title, text) = words::tunnels::forget(state, tunnel);
@@ -227,7 +263,9 @@ pub(super) fn build(
         Dialog::Login(form) => login(state, form, wide),
         Dialog::KeyChanged { host_id, is_copied } => key_changed(host(host_id)?, *is_copied, wide)?,
         Dialog::AddHost(form) => add_host(form, wide),
+        Dialog::Help => help(app, state, wide),
     };
+    content.layout = Layout::of(wide);
     // It says why nothing happened, below the text that was not read.
     let is_said = |line: &DialogLine| matches!(line, DialogLine::Problem(_));
     if app.is_too_early && !content.lines.iter().any(is_said) {
@@ -236,13 +274,56 @@ pub(super) fn build(
     }
     if app.pane == Pane::All {
         content.y = None;
+    } else if content.layout.is_tiny() {
+        content.y = content.y.map(|y| y.min(7));
     }
     Some(content.fit(app, high, first))
 }
 
 fn anyone(state: &State, question: &Anyone, beside: impl Fn(String) -> Content) -> Content {
-    let title = words::tunnels::anyone_title(question);
-    yes_or_no(beside(title), &words::tunnels::anyone(state, question))
+    let mut content = beside(String::new());
+    content.title = words::tunnels::anyone_title(question, content.title_room());
+    yes_or_no(content, &words::tunnels::anyone(state, question))
+}
+
+/// The keys of the list behind it, from the same place that gives them to the keyboard, so it
+/// never names one that does nothing.
+fn help(app: &App, state: &State, wide: usize) -> Content {
+    use words::help as say;
+    /// The columns of the design.
+    const TWO: usize = 74;
+    let mut content = Content::centered(TWO, wide, say::TITLE.into());
+    let set = keys::of_pane(app, state, Layout::of(wide));
+    let mut keys = vec![say::Line::Heading(say::pane(app.pane, app.tab))];
+    let named = set.hints.iter().chain(&set.more);
+    keys.extend(
+        named
+            .filter(|hint| !hint.label.is_empty() && hint.key != "?")
+            .map(|hint| say::Line::Sign(hint.key, hint.label)),
+    );
+    let mut signs = vec![say::Line::Heading(say::SIGNS)];
+    signs.extend(say::signs().map(|(sign, text)| say::Line::Sign(sign, text)));
+    if content.width == TWO {
+        let rows = keys.len().max(signs.len());
+        let mut signs = signs.into_iter();
+        let mut keys = keys.into_iter();
+        for _ in 0..rows {
+            content.lines.push(DialogLine::Help {
+                left: keys.next(),
+                right: signs.next(),
+            });
+        }
+    } else {
+        let line = |left| DialogLine::Help {
+            left: Some(left),
+            right: None,
+        };
+        content.lines.extend(keys.into_iter().map(line));
+        content.blank();
+        content.lines.extend(signs.into_iter().map(line));
+    }
+    content.blank();
+    content
 }
 
 /// The columns of the design.
@@ -260,7 +341,11 @@ fn settings(state: &State, form: &SettingsForm, wide: usize) -> Content {
                 content.field(&format!("> {}", say::NEW_TIME), &time.text, 9, true);
                 content.problem(form.problem.as_deref());
             }
-            (Row::ScanTime, None) => content.row(say::SCAN, &say::scan_time(settings), is_on),
+            (Row::ScanTime, None) => {
+                let room = content.room().min(DialogLine::ROW);
+                let time = say::scan_time(settings, room);
+                content.row(say::SCAN, &time, is_on);
+            }
             (Row::Reconnect, _) => content.row(say::RECONNECT, say::reconnect(settings), is_on),
             (Row::HiddenHosts, _) => {
                 let number = lists::hidden(state).count().to_string();
@@ -330,7 +415,7 @@ fn stop_all(state: &State, is_sent: bool, wide: usize) -> Content {
     content
 }
 
-fn port(form: &PortForm, mut content: Content) -> Content {
+fn port(form: &PortForm, host: Option<&str>, mut content: Content) -> Content {
     content.is_warning = form.is_warning;
     // Under the tunnels when there are few of them, as the design has it.
     content.y = Some(match form.is_warning || form.program.is_some() {
@@ -339,6 +424,12 @@ fn port(form: &PortForm, mut content: Content) -> Content {
     });
     content.text(&form.text);
     content.blank();
+    let start = content.lines.len();
+    if let Some(host) = host {
+        let label = "Host ";
+        let room = content.room().saturating_sub(cells(label));
+        content.text(&format!("{label}{}", cut_middle(host, room)));
+    }
     let mut field = |label: &str, number: &Number, has_keys| {
         content.field(label, &number.text, 9, has_keys);
     };
@@ -363,6 +454,9 @@ fn port(form: &PortForm, mut content: Content) -> Content {
                 form.on_port,
             );
         }
+    }
+    if let Some((first, _)) = content.field.as_mut().filter(|_| host.is_some()) {
+        *first = start;
     }
     content.problem(form.problem.as_deref());
     content.blank();

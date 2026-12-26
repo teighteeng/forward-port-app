@@ -2,6 +2,8 @@
 //! does not leave the rest of it as dead code.
 
 #[cfg(target_os = "linux")]
+mod agreement;
+#[cfg(target_os = "linux")]
 mod check;
 mod cli;
 mod client;

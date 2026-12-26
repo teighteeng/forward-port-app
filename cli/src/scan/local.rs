@@ -78,7 +78,12 @@ mod tests {
 
     #[test]
     fn a_port_in_use_is_taken_and_another_one_is_offered() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        // Not one that the system gives out by itself: another test could get it at the moment
+        // it is closed below.
+        let first = 20_000 + (std::process::id() % 12_000) as u16;
+        let mut ports = first..first + 1000;
+        let listener = ports.find_map(|port| TcpListener::bind(("127.0.0.1", port)).ok());
+        let listener = listener.unwrap();
         let port = listener.local_addr().unwrap().port();
         assert_eq!(check(port), LocalPort::Taken);
         let other = free_port(port).unwrap();
@@ -89,7 +94,12 @@ mod tests {
         };
         assert!(free_port.is_some());
         drop(listener);
-        assert_eq!(refusal(port), None);
+        // A program that another test starts at this moment has a copy of it until it runs.
+        let is_free = (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            refusal(port).is_none()
+        });
+        assert!(is_free);
     }
 
     /// On macOS only `answers` may see this one.

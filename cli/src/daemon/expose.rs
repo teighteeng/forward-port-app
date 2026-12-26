@@ -11,14 +11,14 @@ use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::Instant;
 
-use super::hosts::{Probe, Run, done, failed, reply_all, shut};
+use super::hosts::{PUBLIC_CHECK, Probe, Run, done, failed, reply_all, shut};
 use super::journal::Exposed;
 use super::link::{Job, Spec};
 use super::probe::{Behind, Expose, Forwarded, Here};
 use super::saved::shown;
 use super::{Asker, Daemon, log};
 use crate::proto::action::{OpenTo, ShownProgram};
-use crate::proto::reply::Error;
+use crate::proto::reply::{Error, cannot_look};
 use crate::proto::state::{
     ClosedReason, Direction, PortUser, Refusal, Scan, Tunnel, TunnelStatus, WhoCanConnect,
 };
@@ -45,12 +45,30 @@ pub struct Watch {
     was_gone: bool,
     /// The last scan had no name for a program that had one.
     is_unsure: bool,
+    /// It did not open because no scan could tell which program has the port, and waits for one
+    /// that can.
+    pub waits_for_scan: bool,
     /// It comes from an earlier daemon and no scan of the server has ended since. Until then,
     /// nobody knows whether a change of the program is a reason to close it.
     is_adopted: bool,
     /// Why it is being closed, when nobody has asked for that.
-    pub closing: Option<ClosedReason>,
+    pub closing: Option<Closing>,
+    /// How many scans in a row could not tell which program has the port, and when the first of
+    /// them started.
+    blind: Option<(u32, Instant)>,
 }
+
+/// Of a port that is open to anyone.
+pub enum Closing {
+    /// Until the user chooses.
+    Until(ClosedReason),
+    /// Until a scan can tell again which program has the local port.
+    Blind,
+}
+
+/// So many scans in a row, at the pace for such ports. One that fails can be a bad moment, but
+/// with a port that is open for ever nobody would notice another program.
+const BLIND_LIMIT: u32 = 3;
 
 impl Watch {
     fn new(behind: Option<Behind>) -> Self {
@@ -99,6 +117,11 @@ impl Watch {
         self.was_gone && self.has_no_name()
     }
 
+    /// The user has agreed to one program, and only that one may be reached by anyone.
+    pub fn is_for_one(&self) -> bool {
+        (self.behind.as_ref()).is_some_and(|behind| behind.program.is_some())
+    }
+
     fn has_no_name(&self) -> bool {
         (self.behind.as_ref()).is_some_and(|behind| behind.program.is_none())
     }
@@ -106,6 +129,16 @@ impl Watch {
     /// What the scans before this moment said does not count any more.
     pub fn doubt(&mut self) {
         self.since = self.since.map(|_| Instant::now());
+    }
+
+    /// Of a port that is open to anyone for one program. Whether that has to end, because one scan
+    /// more could not tell which program is there.
+    fn is_blind_too_long(&mut self, scan_started: Option<Instant>) -> bool {
+        let started = scan_started.unwrap_or_else(Instant::now);
+        let (count, first) = self.blind.get_or_insert((0, started));
+        *count += 1;
+        // The user can ask for more scans in between.
+        *count >= BLIND_LIMIT && started - *first >= PUBLIC_CHECK * (BLIND_LIMIT - 1)
     }
 
     /// Whether a scan can say something about the open port.
@@ -327,7 +360,7 @@ impl Daemon {
         watch.since = Some(since);
         watch.address = here.address;
         watch.ours = ours;
-        watch.is_unsure = false;
+        (watch.is_unsure, watch.blind) = (false, None);
         if watch.behind.is_none() {
             watch.behind.clone_from(&here.behind);
         }
@@ -376,6 +409,25 @@ impl Daemon {
             if let Some(now) = here.and_then(|here| here.behind) {
                 show_program(tunnel, exposed.as_ref(), &now);
             }
+        }
+    }
+
+    /// Its port did not open to anyone, because it could have been for another program than the
+    /// agreed one. Who has asked for it hears that. One that comes back by itself waits: the
+    /// first scan that can tell opens it, or shows that it is another program.
+    pub fn no_scan_can_tell(&mut self, id: &TunnelId) {
+        if !self.is_tried_again(id, &Refusal::Other, false) {
+            let port = self.tunnel(id).map_or(0, |tunnel| tunnel.local_port);
+            return self.refused(id, Refusal::Other, cannot_look(port));
+        }
+        let run = self.runs.get_mut(id);
+        let Some(run) = run else { return };
+        if let Some(watch) = &mut run.watch {
+            watch.waits_for_scan = true;
+        }
+        // It can have been one bad moment. If not, the next scans come at their pace.
+        if run.tries <= 1 {
+            self.scan_this_machine(None);
         }
     }
 
@@ -443,6 +495,14 @@ impl Daemon {
                 let here = Here::look(scan, tunnel.local_port, watch.address, before);
                 let is_gone = here.behind.is_none() && matches!(scan, Scan::Done { .. });
                 watch.was_gone |= is_gone && watch.has_no_name();
+                if watch.waits_for_scan {
+                    let here = Here::look_first(scan, tunnel.local_port, watch.behind.as_ref());
+                    watch.waits_for_scan = here.is_blind();
+                    if !watch.waits_for_scan {
+                        // Now, and not only after the pause.
+                        run.due = None;
+                    }
+                }
                 continue;
             }
             if tunnel.status != TunnelStatus::Open || !watch.counts(started) || watch.is_adopted {
@@ -451,12 +511,22 @@ impl Daemon {
             let before = watch.behind.as_ref();
             let here = Here::look(scan, tunnel.local_port, watch.address, before);
             tunnel.answering = here.answering;
+            let here_is_blind = here.is_blind();
             let Some(now) = here.behind else {
                 let has_no_name = before.is_some_and(|before| before.program.is_none());
                 // Also when the tool may have missed it: another one can have come meanwhile.
                 watch.was_gone |= has_no_name && matches!(scan, Scan::Done { .. });
+                let is_public = who(tunnel).is_some_and(WhoCanConnect::maybe_anyone);
+                if !here_is_blind || !is_public || !watch.is_for_one() {
+                    watch.blind = None;
+                } else if watch.is_blind_too_long(started) {
+                    log("no scan can tell which program has a port that is open to anyone");
+                    watch.closing = Some(Closing::Blind);
+                    to_close.push((tunnel.host_id.clone(), tunnel.id.clone()));
+                }
                 continue;
             };
+            watch.blind = None;
             let Some(before) = before else {
                 // The first one ever: there was none when the user opened the port.
                 show_program(tunnel, None, &now);
@@ -475,12 +545,13 @@ impl Daemon {
             show_program(tunnel, Some(before), &now);
             watch.was_gone = false;
             if is_other && who(tunnel).is_some_and(WhoCanConnect::maybe_anyone) {
-                watch.closing = Some(ClosedReason::ProgramChanged);
+                log("another program has a port that is open to anyone");
+                watch.closing = Some(Closing::Until(ClosedReason::ProgramChanged));
                 to_close.push((tunnel.host_id.clone(), tunnel.id.clone()));
             }
         }
         if !to_close.is_empty() {
-            log("another program has a port that is open to anyone: closing it");
+            log("closing it");
             self.write_journal();
         }
         for (host_id, tunnel) in to_close {

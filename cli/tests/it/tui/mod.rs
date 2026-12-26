@@ -14,6 +14,7 @@ mod pty;
 mod review;
 mod screens;
 mod session;
+mod sizes;
 mod surprises;
 mod terminal;
 mod tunnels;
@@ -133,7 +134,7 @@ impl Screen {
 
     /// In any size, also one that the program does not draw yet.
     pub fn view(&mut self) -> View {
-        let view = view::panes(&self.app, self.size);
+        let view = view::build(&self.app, self.size);
         self.app.drawn(&view, self.now);
         view
     }
@@ -217,6 +218,7 @@ impl Screen {
         let mut words = vec![dialog.title];
         for line in dialog.lines {
             words.push(match line {
+                DialogLine::Help { left, right } => format!("{left:?} {right:?}"),
                 DialogLine::Blank => continue,
                 DialogLine::Text(text) | DialogLine::Strong(text) | DialogLine::Problem(text) => {
                     text

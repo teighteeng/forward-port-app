@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::check::Test;
-use super::expose::{Watch, set_who};
+use super::expose::{Closing, Watch, set_who};
 use super::link::{self, Forward, Job, Report, Reporter, Spec};
 use super::login::Login;
 use super::probe::Behind;
@@ -33,9 +33,9 @@ const CLOSE_LIMIT: Duration = Duration::from_secs(2);
 const LEFTOVERS_LIMIT: Duration = Duration::from_secs(10);
 
 /// The longest time between two looks at what is behind a port that is open to anyone.
-const PUBLIC_CHECK: Duration = Duration::from_secs(10);
+pub const PUBLIC_CHECK: Duration = Duration::from_secs(10);
 
-const CANCELLED: Error = Error::LoginCancelled { timed_out: None };
+pub const CANCELLED: Error = Error::LoginCancelled { timed_out: None };
 
 /// A connection, or the attempt to make one.
 pub struct Link {
@@ -191,7 +191,19 @@ impl Run {
 
     /// Nobody has asked ssh for it yet, and nothing speaks against that.
     pub fn is_due(&self, now: Instant) -> bool {
-        !self.sent && !self.held && self.due.is_none_or(|due| due <= now)
+        let is_blind = self.waits_for_a_scan();
+        !self.sent && !self.held && !is_blind && self.due.is_none_or(|due| due <= now)
+    }
+
+    /// Its port was open and is closed now, because no scan could tell for too long.
+    fn waits_for_scan_again(&mut self) {
+        (self.sent, self.tries, self.due) = (false, 0, None);
+        self.watch.iter_mut().for_each(|w| w.waits_for_scan = true);
+    }
+
+    /// To tell which program has its port. It opens again right after one that can.
+    pub fn waits_for_a_scan(&self) -> bool {
+        !self.sent && (self.watch.as_ref()).is_some_and(|watch| watch.waits_for_scan)
     }
 }
 
@@ -287,10 +299,15 @@ impl Daemon {
         if !self.knows(&host_id) {
             return self.reply(asker, failed(Error::NotFound, ForeignText::default()));
         }
-        let elsewhere = self.login_elsewhere(&host_id, &asker.0);
-        for tunnel in self.tunnels_that_run(&host_id) {
-            if let Some(run) = self.runs.get_mut(&tunnel).filter(|_| elsewhere.is_none()) {
-                run.held = false;
+        // A command only wants the connection. The tunnels that wait for the user, maybe with a
+        // port that is open to anyone, are for a screen that says so.
+        let client = self.clients.get(&asker.0);
+        let has_screen = client.is_some_and(|client| client.kind != ClientKind::Command);
+        if has_screen && self.login_elsewhere(&host_id, &asker.0).is_none() {
+            for tunnel in self.tunnels_that_run(&host_id) {
+                if let Some(run) = self.runs.get_mut(&tunnel) {
+                    run.held = false;
+                }
             }
         }
         match self.links.get_mut(&host_id) {
@@ -770,7 +787,7 @@ impl Daemon {
         let is_first = self.look_at_exposed(id, &mut scan, started);
         // Now, because a forward is made after what is left in the list.
         scan::mark_not_reached(&mut scan);
-        self.host(id).scan = scan;
+        self.host(id).scan = scan.cut();
         self.look_behind_tunnels(id);
         if is_first {
             self.scan_this_machine(None);
@@ -846,7 +863,7 @@ impl Daemon {
             let loopback = [Label::new("127.0.0.1")];
             ports.retain(|row| row.addresses != loopback || !ours(row.port));
         }
-        self.state.local_scan = scan;
+        self.state.local_scan = scan.cut();
         let (askers, again) = self.local_scans.finish();
         reply_all(&mut self.replies, askers, &done());
         if again || is_unsure {
@@ -878,7 +895,10 @@ impl Daemon {
             true => every.min(PUBLIC_CHECK),
             false => every,
         };
-        if is_wanted && self.local_scans.is_due(every) && self.state.local_scan != Scan::NoTool {
+        // A list that cannot be made does not change by itself. But a port that is open to anyone,
+        // or that waits to be, needs to hear that no scan can tell, and when one can again.
+        let may_help = self.state.local_scan != Scan::NoTool || self.exposes_to_anyone();
+        if is_wanted && may_help && self.local_scans.is_due(every) {
             self.scan_this_machine(None);
         }
     }
@@ -963,6 +983,7 @@ impl Daemon {
                     (true, false) => self.reconnect(id, None),
                 }
             }
+            Report::Blind(tunnel) => self.no_scan_can_tell(&tunnel),
             Report::Closed {
                 tunnel,
                 connection_ended,
@@ -1028,7 +1049,7 @@ impl Daemon {
                 spec.behind.clone_from(&watch.behind);
                 // With nobody there who waits, the daemon asks again later.
                 spec.waits_for_release = !run.new && !run.open_askers.is_empty();
-                spec.has_to_see = run.starting;
+                spec.has_to_see = run.starting || watch.is_for_one();
                 tunnel.status = TunnelStatus::Checking;
             } else if tunnel.status == TunnelStatus::Stopped {
                 tunnel.status = TunnelStatus::Reconnecting;
@@ -1149,7 +1170,7 @@ impl Daemon {
         self.scan_what_is_due();
     }
 
-    fn refused(&mut self, id: &TunnelId, reason: Refusal, ssh_text: ForeignText) {
+    pub fn refused(&mut self, id: &TunnelId, reason: Refusal, ssh_text: ForeignText) {
         let Some(run) = self.runs.remove(id) else {
             return;
         };
@@ -1174,9 +1195,14 @@ impl Daemon {
         let Some(run) = self.runs.get_mut(id) else {
             return;
         };
-        let reason = run.watch.as_mut().and_then(|watch| watch.closing.take());
-        if let Some(reason) = reason.filter(|_| run.stop_askers.is_empty()) {
-            return self.kept_closed(id, reason, None);
+        let why = run.watch.as_mut().and_then(|watch| watch.closing.take());
+        match why.filter(|_| run.stop_askers.is_empty()) {
+            None => {}
+            Some(Closing::Until(reason)) => return self.kept_closed(id, reason, None),
+            Some(Closing::Blind) => {
+                run.waits_for_scan_again();
+                return self.shut_tunnel(id, TunnelStatus::Reconnecting);
+            }
         }
         let stop_askers = std::mem::take(&mut run.stop_askers);
         reply_all(&mut self.replies, stop_askers, &done());

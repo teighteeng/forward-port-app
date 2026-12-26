@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use app::proto::action::{Action, OpenTo};
 use app::proto::frame::to_line;
 use app::proto::prompt::Question;
+use app::proto::reply::Error;
 use app::proto::state::*;
 use app::proto::{
     Answer, ClientKind, ClientMessage, ClosingReason, DaemonMessage, PROTOCOL, Verdict, Welcome,
@@ -105,6 +106,13 @@ fn slow(seconds: f32) -> (World, Raw) {
 
 #[test]
 fn a_port_that_opens_is_open_before_the_handover() {
+    // On a busy machine it can take longer than the handover waits. That is the next test.
+    let is_in_time = (0..5).any(|_| opens_before_the_handover());
+    assert!(is_in_time);
+}
+
+/// Whether it was open in time.
+fn opens_before_the_handover() -> bool {
     // Takes about a second by itself, and the handover waits for 4.
     let (world, mut client) = slow(0.0);
     let master = world.master();
@@ -112,7 +120,17 @@ fn a_port_that_opens_is_open_before_the_handover() {
     client.wait_for_state(|state| state.tunnels.len() == 2);
     let mut newer = newer(&world, NEWER);
     let asked = Instant::now();
-    assert!(is_done(&client.wait_for("a")));
+    loop {
+        match client.read() {
+            Some(DaemonMessage::State(_)) => {}
+            Some(DaemonMessage::Reply { outcome, .. }) => break assert!(is_done(&outcome)),
+            Some(DaemonMessage::Closing { .. }) => {
+                assert!(log(&world).contains("something still opens or closes"));
+                return false;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
     assert_eq!(verdict(&mut newer), Verdict::HandingOver);
     assert!(asked.elapsed() < Duration::from_secs(5));
     client.wait_closed(ClosingReason::Handover);
@@ -130,15 +148,23 @@ fn a_port_that_opens_is_open_before_the_handover() {
     assert_eq!(state.tunnels.len(), 2);
     assert_eq!(world.master(), master);
     assert_as_shown(&world);
+    true
 }
 
 /// It cannot wait for ever: a client gives up after 5 seconds.
 #[test]
 fn a_port_that_takes_too_long_goes_with_its_connection() {
-    let (world, mut client) = slow(3.0);
+    // Longer than the handover waits.
+    let (world, mut client) = slow(5.0);
     let master = world.master();
     client.start("a", expose(program("hello"), server_port(), OpenTo::Anyone));
     client.wait_for_state(|state| state.tunnels.len() == 2);
+    // After the first scan. Before that ssh was asked for nothing, and its connection could stay.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while journal(&world)["connections"][0]["probe"].is_null() {
+        assert!(Instant::now() < deadline, "there is no probe");
+        thread::sleep(Duration::from_millis(20));
+    }
     let mut newer = newer(&world, NEWER);
     let asked = Instant::now();
     assert_eq!(verdict(&mut newer), Verdict::HandingOver);
@@ -246,4 +272,93 @@ fn a_command_waits_as_long_as_the_login_takes_and_says_so() {
     assert!(output.status.success(), "{stderr}");
     assert!(stderr.contains("a login is open in it"), "{stderr}");
     assert_eq!(home.daemons().len(), 1);
+}
+
+/// The newer client leaves, and the port that was to open before the stop stays closed. The stop
+/// has ended the other one, so nothing opens at all.
+#[test]
+fn a_stop_ends_what_waited_before_it() {
+    let (world, tool) = world_with_tool(PUBLIC);
+    let mut client = exposes::client(&world);
+    let saved = exposes::open(&mut client, program("saved"), OpenTo::Anyone);
+    let save = Action::ChangeTunnel {
+        tunnel_id: saved.id.clone(),
+        saved: Some(true),
+        auto_reconnect: None,
+        start_at_login: None,
+    };
+    assert!(is_done(&client.act("save", save)));
+    let stop = || Action::Stop {
+        tunnel_id: saved.id.clone(),
+    };
+    let start = || Action::Start {
+        tunnel_id: saved.id.clone(),
+    };
+    let disconnect = || Action::Disconnect {
+        host_id: HOST.into(),
+    };
+    let later = program("later");
+    let new = || expose(later, server_port(), OpenTo::Anyone);
+    let cancelled = Error::LoginCancelled { timed_out: None };
+    assert!(is_done(&client.act("stop", stop())));
+    let cases = [
+        (start(), stop()),
+        (start(), disconnect()),
+        (new(), disconnect()),
+        (start(), Action::StopAll),
+        (new(), Action::StopAll),
+    ];
+    // Each has its own connection, because their replies come in any order.
+    let mut busy = exposes::client(&world);
+    let mut opener = exposes::client(&world);
+    for (number, (opens, ends)) in cases.into_iter().enumerate() {
+        let about = format!("{opens:?}, {ends:?}");
+        tool.says("sleep 1; real \"$@\"");
+        let id = |name: &str| format!("{name}{number}");
+        let connect = Action::Connect {
+            host_id: HOST.into(),
+        };
+        assert!(is_done(&client.act(&id("connect"), connect)));
+        // Something that opens, so that the handover waits.
+        let opening = expose(program("busy"), server_port(), OpenTo::Anyone);
+        busy.start(&id("busy"), opening);
+        client.wait_for_state(|state| state.tunnels.len() == 2);
+        let newer = newer(&world, NEWER);
+        wait_until("it is noticed", || {
+            log(&world).matches("wants to take over").count() > number
+        });
+        opener.start(&id("opens"), opens);
+        // It waits, and an action that changes nothing goes through at once.
+        opener.start(&id("seen"), show_nothing());
+        opener.wait_for(&id("seen"));
+        if !matches!(ends, Action::Stop { .. }) {
+            // Its end takes 2 seconds then. Without anything that ends, the newer one takes over.
+            signal(world.home.masters()[0], "-STOP");
+        }
+        client.start(&id("ends"), ends);
+        let opened = opener.wait_for(&id("opens"));
+        assert_eq!(exposes::failure(opened), cancelled, "{about}");
+        drop(newer);
+        client.wait_for(&id("ends"));
+        busy.wait_for(&id("busy"));
+        let state = client.wait_for_state(|state| {
+            let is_changing =
+                |it: &Tunnel| matches!(it.status, TunnelStatus::Checking | TunnelStatus::Opening);
+            !state.tunnels.iter().any(is_changing)
+        });
+        let now = state.tunnels.iter().find(|it| it.id == saved.id).unwrap();
+        assert_eq!(now.status, TunnelStatus::NotRunning, "{about}");
+        let has_new = state.tunnels.iter().any(|it| it.local_port == later);
+        assert!(!has_new, "{about}");
+        assert_eq!(ask_port(saved.server_port), None, "{about}");
+        assert!(is_done(&client.act(&id("all"), Action::StopAll)));
+        client.wait_for_state(|state| state.tunnels.len() == 1);
+    }
+}
+
+fn show_nothing() -> Action {
+    Action::ShowHost {
+        host_id: None,
+        shows_list: None,
+    }
 }

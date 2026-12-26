@@ -65,10 +65,13 @@ impl<T: PartialEq + Clone> Cursor<T> {
         rows.iter().position(|row| row == selected)
     }
 
-    /// After the rows have changed.
+    /// After the rows have changed. The selected one stays where it is on the screen.
     fn follow(&mut self, rows: &[T]) {
         match self.index(rows) {
-            Some(place) => self.place = place,
+            Some(place) => {
+                self.first = (self.first + place).saturating_sub(self.place);
+                self.place = place;
+            }
             None => self.selected = None,
         }
     }
@@ -140,6 +143,8 @@ pub enum Dialog {
         /// The daemon is doing it.
         is_sent: bool,
     },
+    /// All keys that work in the list behind it, and what the signs mean.
+    Help,
 }
 
 impl Dialog {
@@ -183,7 +188,8 @@ impl Dialog {
             | Self::Forget(_)
             | Self::HiddenHosts(_)
             | Self::PickHost(_)
-            | Self::StopAll { .. } => false,
+            | Self::StopAll { .. }
+            | Self::Help => false,
         }
     }
 }
@@ -209,6 +215,11 @@ pub enum Command {
     TryAgain,
     Move(isize),
     NextPane(isize),
+    /// Between the tunnels and the ports of the open host.
+    OtherList,
+    /// Back to the list of hosts.
+    ShowHosts,
+    Help,
     ShowPorts(Tab),
     OpenHost(HostId),
     Send(Action),
@@ -994,6 +1005,12 @@ impl App {
             }
             Command::Move(step) => self.move_by(step),
             Command::NextPane(step) => self.next_pane(step),
+            Command::OtherList => self.go_to(match self.pane {
+                Pane::Ports if !self.tunnel_ids().is_empty() => Pane::Tunnels,
+                _ => Pane::Ports,
+            }),
+            Command::ShowHosts => self.go_to(Pane::Hosts),
+            Command::Help => self.open_dialog(Dialog::Help),
             Command::ShowPorts(tab) => {
                 self.tab = tab;
                 self.go_to(Pane::Ports);
@@ -1303,8 +1320,10 @@ impl App {
             .as_ref()
             .and_then(|state| lists::host(state, &id));
         let Some(host) = host else { return vec![] };
-        // A host that failed has its own key to try again.
-        let connects = host.connection == Connection::NotConnected;
+        // A host that failed has its own key to try again. So has one that would open a port to
+        // anyone with it, because "open" does not say that.
+        let opens_more = (self.state.as_ref()).is_some_and(|it| lists::connects_to_anyone(it, &id));
+        let connects = host.connection == Connection::NotConnected && !opens_more;
         if self.opened.as_ref() != Some(&id) {
             self.opened = Some(id.clone());
             self.tunnels = Cursor::default();

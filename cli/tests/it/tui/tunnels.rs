@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use app::proto::action::{OpenTo, ShownProgram};
-use app::proto::reply::{Error, Field, ValueProblem};
+use app::proto::reply::{Error, Field, ValueProblem, cannot_look};
 use app::proto::state::{
-    CannotTell, ClosedReason, Connection, Direction, FileProblem, Refusal, Scan, TunnelStatus,
-    Warning, WhoCanConnect,
+    CannotTell, ClosedReason, ConnectFailure, Connection, Direction, FileProblem, Refusal, Scan,
+    TunnelStatus, Warning, WhoCanConnect,
 };
 use app::proto::{
     Action, DaemonMessage, ForeignText, HostId, Label, Outcome, Prompt, State, TunnelId,
@@ -728,6 +728,103 @@ fn a_tunnel_that_does_not_reconnect_says_so() {
     assert!(!screen.words_from(28).contains(lost));
 }
 
+/// Whatever has ended the connection, the stopped tunnels open again with it, and nothing asks.
+#[test]
+fn a_key_that_connects_says_that_a_port_opens_to_anyone() {
+    let failed = Connection::Failed {
+        reason: ConnectFailure::Unreachable,
+        ssh_text: ForeignText::default(),
+    };
+    let cases = [
+        (Connection::NotConnected, "enter connect", "Connecting"),
+        (Connection::NeedsLogin, "enter log in", "Logging in"),
+        (Connection::Dropped, "enter reconnect", "Reconnecting"),
+        (failed, "r try again", "Trying again"),
+    ];
+    for (connection, key, start) in cases {
+        let mut state = fixture("state-main");
+        state.tunnels.retain(|tunnel| tunnel.host_id.0 == "h1");
+        state.tunnels.truncate(1);
+        state.hosts[0].connection = connection.clone();
+        let tunnel = &mut state.tunnels[0];
+        tunnel.status = TunnelStatus::Stopped;
+        tunnel.server_port = 4321;
+        tunnel.direction = Direction::Expose {
+            asked_for: OpenTo::ServerOnly,
+            who_can_connect: WhoCanConnect::Nobody,
+        };
+        for size in [(80, 24), (60, 24), (40, 24)] {
+            let mut screen = Screen::new(state.clone());
+            screen.size = size;
+            screen.app.hosts.selected = Some(HostId::from("h1"));
+            screen.keys("enter");
+            assert!(!screen.text().contains("to anyone"), "{}", screen.text());
+            screen.change(|state| {
+                state.tunnels[0].direction = Direction::Expose {
+                    asked_for: OpenTo::Anyone,
+                    who_can_connect: WhoCanConnect::Nobody,
+                };
+            });
+            let text = screen.text();
+            assert!(text.contains(&format!("{key}, open to anyone")), "{text}");
+            let from = if size.0 == 80 { 28 } else { 0 };
+            let sentence = format!("{start} opens port 4321 on atlas-staging to anyone.");
+            assert!(screen.words_from(from).contains(&sentence), "{text}");
+        }
+        // "enter open" in the list of hosts does not say it, so it does not connect.
+        state.tunnels[0].direction = Direction::Expose {
+            asked_for: OpenTo::Anyone,
+            who_can_connect: WhoCanConnect::Nobody,
+        };
+        let mut screen = Screen::new(state);
+        screen.app.hosts.selected = Some(HostId::from("h1"));
+        screen.keys("enter");
+        let sent = screen.take_effects();
+        let connects = |it: &Effect| matches!(it, Effect::Send(Action::Connect { .. }));
+        assert!(!sent.iter().any(connects), "{connection:?}: {sent:?}");
+    }
+}
+
+/// The Mac app says it in the same words.
+#[test]
+fn a_port_that_waits_for_a_scan_says_so() {
+    let sentence = "This machine's ports cannot be scanned, so Forward Port cannot tell which \
+                    program has port 4000. The port is closed until it can.";
+    let mut state = fixture("state-main");
+    state.tunnels.retain(|tunnel| tunnel.host_id.0 == "h1");
+    state.tunnels.truncate(1);
+    state.local_scan = Scan::Failed {
+        ssh_text: ForeignText::default(),
+    };
+    let tunnel = &mut state.tunnels[0];
+    tunnel.local_port = 4000;
+    tunnel.direction = Direction::Expose {
+        asked_for: OpenTo::Anyone,
+        who_can_connect: WhoCanConnect::Nobody,
+    };
+    tunnel.status = TunnelStatus::Reconnecting;
+    tunnel.update_needs_look();
+    let mut waits = state.clone();
+    waits.tunnels[0].needs_look = true;
+    for size in [(80, 24), (60, 24), (40, 24)] {
+        for keys in ["enter backtab", "t"] {
+            for (state, says) in [(&state, false), (&waits, true)] {
+                let mut screen = Screen::new(state.clone());
+                screen.size = size;
+                screen.keys(keys);
+                let from = match (size.0, keys) {
+                    (80, "enter backtab") => 28,
+                    _ => 0,
+                };
+                let text = screen.words_from(from);
+                assert_eq!(text.contains(sentence), says, "{size:?}, {keys}: {text}");
+                let is_listed = screen.text().contains("Needs a look");
+                assert!(keys != "t" || is_listed == says, "{}", screen.text());
+            }
+        }
+    }
+}
+
 // All tunnels
 
 #[test]
@@ -788,9 +885,11 @@ fn a_host_that_is_gone_ends_its_list() {
 #[test]
 fn an_open_port_out_of_sight_is_counted() {
     let mut screen = after("state-worst", "t end");
-    screen.size = (80, 20);
-    let text = screen.text();
-    assert!(text.contains("! 1 open to anyone, 3 above"), "{text}");
+    for size in [(80, 20), (80, 13), (60, 20), (40, 24), (40, 12)] {
+        screen.size = size;
+        let text = screen.text();
+        assert!(text.contains("! 1 open to anyone, "), "{text}");
+    }
 }
 
 // Settings
@@ -1069,6 +1168,42 @@ fn every_reply_to_an_expose_is_in_words() {
             .words_from(0)
             .contains("refused port 4000 and gave no reason")
     );
+}
+
+/// It is a sentence of the daemon, also beside a tunnel of the list, and no quote of ssh.
+#[test]
+fn a_program_that_nobody_can_see_is_said_in_words() {
+    let sentence = "This machine could not be scanned, so Forward Port cannot tell which program \
+                    has port 4000. Nothing was opened.";
+    let blind = |tunnel_id| Outcome::Failed {
+        error: Error::Refused {
+            reason: Refusal::Other,
+            tunnel_id,
+        },
+        ssh_text: cannot_look(4000),
+    };
+    let mut screen = after("state-main", "enter 2 down");
+    screen.answer(expose(4000, 4000, OpenTo::Anyone), blind(None));
+    let text = screen.words_from(0);
+    assert!(text.contains(sentence) && !text.contains("ssh:"), "{text}");
+
+    let mut state = fixture("state-main");
+    let tunnel = &mut state.tunnels[0];
+    tunnel.local_port = 4000;
+    tunnel.status = TunnelStatus::Refused {
+        reason: Refusal::Other,
+        ssh_text: cannot_look(4000),
+    };
+    let id = tunnel.id.clone();
+    let mut screen = Screen::new(state);
+    screen.keys("enter");
+    let start = Action::Start {
+        tunnel_id: id.clone(),
+    };
+    screen.answer(start, blind(Some(id)));
+    assert!(screen.app.notice.is_none());
+    let text = screen.words_from(28);
+    assert!(text.contains(sentence) && !text.contains("ssh:"), "{text}");
 }
 
 /// The user has moved the text, and the number is below the edge.

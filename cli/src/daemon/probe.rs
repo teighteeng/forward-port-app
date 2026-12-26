@@ -39,8 +39,8 @@ pub struct Expose {
     /// It was open before, and somebody waits for it: gives the server a moment to let go of the
     /// port. When nobody waits, the daemon tries again later, and other tunnels do not wait.
     pub waits_for_release: bool,
-    /// It starts at login, so nobody would notice another program in place of the agreed one. It
-    /// opens to anyone only when a scan can tell which program is there, or that none is.
+    /// It is for one program, or it starts at login, so nobody would notice another one in its
+    /// place. It opens to anyone only when a scan can tell which program is there, or that none is.
     pub has_to_see: bool,
     /// Set when somebody stops it, so that it does not have to come to its end first.
     pub stopped: Arc<AtomicBool>,
@@ -118,20 +118,34 @@ impl Here {
 
     /// Before the port opens, when it is not decided yet where it leads.
     fn first_look(spec: &Expose) -> Self {
-        let mut here = Self::first_look_once(spec);
+        let here = Self::first_look_once(spec);
         let had_name = |behind: &Behind| behind.program.is_some();
-        if spec.behind.as_ref().is_some_and(had_name) && !here.behind.as_ref().is_none_or(had_name)
-        {
-            // A scan can miss the name of a program that starts at that moment.
-            here = Self::first_look_once(spec);
+        let has_lost_name = spec.behind.as_ref().is_some_and(had_name)
+            && !here.behind.as_ref().is_none_or(had_name);
+        // A scan can miss the name of a program that starts at that moment, or fail once.
+        match has_lost_name || here.is_blind_for(spec) {
+            true => Self::first_look_once(spec),
+            false => here,
         }
-        here
+    }
+
+    /// Whether no scan can tell which program has the port, or that none has.
+    pub fn is_blind(&self) -> bool {
+        self.answering == Answering::NotChecked
+    }
+
+    fn is_blind_for(&self, spec: &Expose) -> bool {
+        spec.has_to_see && spec.open_to == OpenTo::Anyone && self.is_blind()
     }
 
     fn first_look_once(spec: &Expose) -> Self {
-        let scan = scan::this_machine();
-        let address = scan::reached_by(&scan, spec.local_port).map(|(_, address)| address);
-        Self::look(&scan, spec.local_port, address, spec.behind.as_ref())
+        Self::look_first(&scan::this_machine(), spec.local_port, spec.behind.as_ref())
+    }
+
+    /// Where a tunnel would lead that opens now, and what is there.
+    pub fn look_first(scan: &Scan, port: u16, before: Option<&Behind>) -> Self {
+        let address = scan::reached_by(scan, port).map(|(_, address)| address);
+        Self::look(scan, port, address, before)
     }
 }
 
@@ -199,6 +213,8 @@ pub struct NotOpen {
 pub enum Why {
     Refused(Refusal, ForeignText),
     Closed(ClosedReason, Here),
+    /// No scan could tell which program has the local port. Nothing was opened, also no probe.
+    Blind,
     Stopped,
 }
 
@@ -229,10 +245,9 @@ pub fn open(
     reporter: &Reporter,
 ) -> Result<Open, NotOpen> {
     let here = Here::first_look(spec);
-    let can_see = here.behind.is_some() || here.answering == Answering::No;
-    if spec.has_to_see && spec.open_to == OpenTo::Anyone && !can_see {
-        let text = "a scan cannot tell which program has the local port";
-        return Err(NotOpen::refused(Refusal::Other, text));
+    if here.is_blind_for(spec) {
+        log("no scan can tell which program has the local port: it stays closed");
+        return Err(NotOpen::new(Why::Blind));
     }
     // The agreement was about another program.
     let is_other = spec.open_to == OpenTo::Anyone

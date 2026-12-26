@@ -8,6 +8,7 @@ use super::session::{Failure, Session};
 use super::{print_json, say, status, tunnels};
 use crate::NAME;
 use crate::proto::action::Action;
+use crate::proto::reply::Error;
 use crate::proto::state::{FileProblem, Settings, Tunnel, Warning};
 
 #[derive(Serialize)]
@@ -79,7 +80,8 @@ pub fn save(session: &mut Session, which: &str, json: bool) -> Result<(), Failur
 pub fn forget(session: &mut Session, which: &str, json: bool) -> Result<(), Failure> {
     let tunnel = tunnels::find(session, which, |tunnel| tunnel.saved)?;
     if !tunnel.saved {
-        return Err(Failure::Other("this tunnel is not saved".into()));
+        let text = "this tunnel is not saved, so there is nothing to forget".into();
+        return Err(Failure::Known(Error::NotPossible, text));
     }
     change(session, &tunnel, false)?;
     let is_left = session.state.tunnels.iter().any(|it| it.id == tunnel.id);

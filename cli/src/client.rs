@@ -121,7 +121,7 @@ pub fn connect(
         }
         if Instant::now() > deadline {
             return Err(Error::Failed(format!(
-                "no daemon answered within {} seconds",
+                "no daemon answered within {} seconds, try again",
                 START_LIMIT.as_secs()
             )));
         }
@@ -184,7 +184,7 @@ fn greet(paths: &Paths, client: ClientKind, on_wait: &mut impl FnMut()) -> Resul
                 if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
             {
                 return Err(Error::Failed(format!(
-                    "the daemon runs but gave no answer in {} seconds",
+                    "the daemon runs but gave no answer in {} seconds, try again",
                     WELCOME_LIMIT.as_secs()
                 )));
             }

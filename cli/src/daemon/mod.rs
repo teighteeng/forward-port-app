@@ -42,7 +42,7 @@ use crate::NAME;
 use crate::paths::Paths;
 use crate::proto::action::{Action, CheckCause};
 use crate::proto::reply::Error;
-use crate::proto::state::{DropCause, FileProblem, LoginShellProblem, Scan, Warning};
+use crate::proto::state::{DropCause, FileProblem, LoginShellProblem, Scan, TunnelStatus, Warning};
 use crate::proto::{
     ActionId, ClientId, ClientKind, ClientMessage, ClosingReason, DaemonMessage, ForeignText,
     Hello, HostId, Outcome, PROTOCOL, Prompt, State, Verdict, Welcome,
@@ -399,7 +399,16 @@ impl Daemon {
         self.update_saved();
         self.update_file_problems();
         self.drop_gone_hosts();
-        (self.state.tunnels.iter_mut()).for_each(|tunnel| tunnel.update_needs_look());
+        for tunnel in &mut self.state.tunnels {
+            tunnel.update_needs_look();
+            let is_connected = |link: &hosts::Link| link.is_connected();
+            let waits = self
+                .runs
+                .get(&tunnel.id)
+                .is_some_and(hosts::Run::waits_for_a_scan)
+                && self.links.get(&tunnel.host_id).is_some_and(is_connected);
+            tunnel.needs_look |= waits && tunnel.status == TunnelStatus::Reconnecting;
+        }
         if self.state != self.sent {
             let line = outbox::state_line(&self.state);
             for client in self.clients.values() {
@@ -510,6 +519,7 @@ impl Daemon {
         let Some((action, asker)) = self.hold(action, asker) else {
             return;
         };
+        self.drop_held(&action);
         let outcome = match action {
             Action::Connect { host_id } => return self.connect(host_id, asker),
             Action::Disconnect { host_id } => return self.disconnect(host_id, asker),

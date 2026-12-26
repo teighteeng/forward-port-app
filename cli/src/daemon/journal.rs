@@ -22,7 +22,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use super::expose::Watch;
+use super::expose::Closing;
 use super::probe::Behind;
 use super::{Daemon, log};
 use crate::paths::{Paths, replace_file_fast};
@@ -125,7 +125,7 @@ pub enum Phase {
     Closing,
 }
 
-/// What protects an expose, see [`Watch`].
+/// What protects an expose, see [`super::expose::Watch`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Exposed {
     pub open_to: OpenTo,
@@ -342,11 +342,14 @@ impl Daemon {
                 let tunnel = tunnels.find(|it| it.id == entry.id);
                 let is_open = tunnel.is_some_and(|it| it.status == TunnelStatus::Open);
                 entry.auto_reconnect = tunnel.map(|it| it.auto_reconnect);
-                let closing = |watch: &Watch| watch.closing.is_some();
+                let why = run.watch.as_ref().and_then(|watch| watch.closing.as_ref());
                 if !run.sent {
                     entry.phase = Phase::Waiting;
-                } else if !run.stop_askers.is_empty() || run.watch.as_ref().is_some_and(closing) {
+                } else if !run.stop_askers.is_empty() || matches!(why, Some(Closing::Until(_))) {
                     entry.phase = Phase::Closing;
+                } else if why.is_some() {
+                    // It may be open or not, like one that closes, but it comes back.
+                    entry.phase = Phase::Opening;
                 } else if is_open {
                     entry.phase = Phase::Open;
                 }

@@ -8,7 +8,7 @@ use crate::proto::state::{
 use crate::proto::{HostId, Label, State};
 use crate::tui::lists::{self, Section};
 use crate::tui::subject::{Anyone, Subject};
-use crate::tui::text::cut_middle;
+use crate::tui::text::{cut_middle, width};
 
 // The ports of this machine
 
@@ -73,6 +73,14 @@ pub fn exposed(tunnel: &Tunnel) -> Status {
             let Status { text, tone } = super::tunnel(tunnel);
             to(&text, tone)
         }
+    }
+}
+
+/// The same for a narrow terminal, where the port is only below the list.
+pub fn exposed_short(tunnel: &Tunnel) -> Status {
+    match (lists::who(tunnel), &tunnel.status) {
+        (Some(WhoCanConnect::ServerOnly), TunnelStatus::Open) => status("server only", Tone::Good),
+        _ => super::tunnel_state(tunnel),
     }
 }
 
@@ -248,12 +256,17 @@ pub fn expose_by_number(host: &Host) -> (String, String) {
     )
 }
 
-pub fn anyone_title(question: &Anyone) -> String {
+pub fn anyone_title(question: &Anyone, cells: usize) -> String {
     let port = question.server_port();
-    match &question.reason {
+    let short = format!("! Port {port} open to anyone?");
+    let title = match &question.reason {
         None => format!("! Open port {port} to anyone?"),
         Some(ClosedReason::CannotTell { .. }) => format!("! Port {port} may be open to anyone"),
         Some(_) => format!("! Port {port} would be open to anyone"),
+    };
+    match width(&title) <= cells {
+        true => title,
+        false => short,
     }
 }
 

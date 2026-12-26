@@ -93,6 +93,9 @@ pub fn line(session: &Session, tunnel: &Tunnel) -> String {
         TunnelStatus::Open => "open",
         TunnelStatus::Opening => "opening",
         TunnelStatus::Checking => "checking who can connect",
+        TunnelStatus::Reconnecting if tunnel.waits_for_a_scan() => {
+            "closed until a scan can tell which program has the local port"
+        }
         TunnelStatus::Reconnecting => "reconnecting",
         TunnelStatus::Closed { reason } => match reason {
             ClosedReason::WouldOpenToAnyone => "closed, the server would open it to anyone",

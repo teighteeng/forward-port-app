@@ -56,7 +56,8 @@ enum Event {
 /// `fwd` without a command.
 pub fn run(paths: &Paths) -> ExitCode {
     if !terminal::is_usable() {
-        eprintln!("{NAME}: the terminal screen needs a terminal, see `{NAME} --help`");
+        let text = "the terminal screen needs a terminal, for a script there are commands:";
+        let _ = writeln!(io::stderr(), "{NAME}: {text} {NAME} --help");
         return ExitCode::FAILURE;
     }
     // https://no-color.org: set and not empty.

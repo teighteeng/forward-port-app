@@ -13,8 +13,15 @@ pub const NEW_TIME: &str = "Scan for ports, seconds";
 pub const TIMES: &str = "From 5 to 3600 seconds.";
 pub const WRONG_TIME: &str = "! Type a number of seconds from 5 to 3600.";
 
-pub fn scan_time(settings: &Settings) -> String {
-    format!("every {} seconds", settings.scan_every_seconds)
+/// `room` is for the name of the row too.
+pub fn scan_time(settings: &Settings, room: usize) -> String {
+    let seconds = settings.scan_every_seconds;
+    let long = format!("every {seconds} seconds");
+    // The sign, and a blank.
+    match 3 + SCAN.len() + long.len() <= room {
+        true => long,
+        false => format!("every {seconds} s"),
+    }
 }
 
 pub fn reconnect(settings: &Settings) -> &'static str {

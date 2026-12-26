@@ -1037,7 +1037,6 @@ fn another_program_closes_a_port_that_is_open_to_anyone() {
     assert!(open_ports(&world).is_empty());
 }
 
-/// Nobody new can reach it, so it stays, and the change is shown.
 /// The yes was for the program that the user saw, and no scan has seen the other one yet.
 #[test]
 fn a_yes_with_a_program_opens_the_port_for_no_other_one() {
@@ -1116,6 +1115,7 @@ fn a_yes_with_a_program_opens_the_port_for_no_other_one() {
     assert_eq!(ask(server).as_deref(), Some("delta"));
 }
 
+/// Nobody new can reach it, so it stays, and the change is shown.
 #[test]
 fn another_program_behind_a_server_only_port_is_shown() {
     let world = world("");

@@ -3,7 +3,7 @@
 
 use crossterm::event::KeyCode;
 
-use super::detail;
+use super::{Layout, detail};
 use crate::proto::action::OpenTo;
 use crate::proto::state::{
     ClosedReason, Connection, Host, HostSource, Refusal, Scan, Tunnel, TunnelStatus, Warning,
@@ -25,11 +25,31 @@ pub struct Hint {
     pub commands: Vec<(KeyCode, Command)>,
 }
 
+/// Everything that a key does now. The help is made from it too.
 #[derive(Default)]
 pub(super) struct KeySet {
+    /// The line at the bottom.
     pub hints: Vec<Hint>,
-    pub more: Vec<(KeyCode, Command)>,
+    /// These work too. Without a label when the line says the same with another key.
+    pub more: Vec<Hint>,
     pub typing: bool,
+}
+
+/// See [`KeySet::more`].
+fn unnamed(code: KeyCode, command: Command) -> Hint {
+    Hint {
+        key: "",
+        label: "",
+        commands: vec![(code, command)],
+    }
+}
+
+fn named(key: &'static str, label: &'static str, commands: Vec<(KeyCode, Command)>) -> Hint {
+    Hint {
+        key,
+        label,
+        commands,
+    }
 }
 
 fn hint(key: &'static str, label: &'static str, command: Command) -> Hint {
@@ -47,25 +67,41 @@ fn hint(key: &'static str, label: &'static str, command: Command) -> Hint {
 }
 
 fn move_keys() -> Hint {
-    Hint {
-        key: "up/down",
-        label: "move",
-        commands: vec![
-            (KeyCode::Up, Command::Move(-1)),
-            (KeyCode::Down, Command::Move(1)),
-        ],
-    }
+    let up = (KeyCode::Up, Command::Move(-1));
+    let down = (KeyCode::Down, Command::Move(1));
+    named("up/down", "move", vec![up, down])
 }
 
-pub(super) fn quit() -> Hint {
-    hint("q", "quit, tunnels stay", Command::Quit)
+/// The rest of the keys that move in a list.
+fn far_keys() -> [Hint; 2] {
+    let first = (KeyCode::Home, Command::Move(isize::MIN));
+    let last = (KeyCode::End, Command::Move(isize::MAX));
+    [
+        named(
+            "pgup/pgdn",
+            "move by 10 rows",
+            vec![
+                (KeyCode::PageUp, Command::Move(-10)),
+                (KeyCode::PageDown, Command::Move(10)),
+            ],
+        ),
+        named("home/end", "first and last row", vec![first, last]),
+    ]
 }
 
-pub(super) fn of(app: &App) -> KeySet {
+pub(super) fn quit(says_more: bool) -> Hint {
+    let label = match says_more {
+        true => "quit, tunnels stay",
+        false => "quit",
+    };
+    hint("q", label, Command::Quit)
+}
+
+pub(super) fn of(app: &App, layout: Layout) -> KeySet {
     let mut set = KeySet::default();
     if app.interrupted {
         set.hints.push(hint("enter", "continue", Command::Continue));
-        set.more.push((KeyCode::Esc, Command::Continue));
+        set.more.push(unnamed(KeyCode::Esc, Command::Continue));
         return set;
     }
     let Some(state) = &app.state else {
@@ -92,72 +128,121 @@ pub(super) fn of(app: &App) -> KeySet {
         ];
         return set;
     }
+    of_pane(app, state, layout)
+}
 
+/// What the keys do while no dialog is open and nobody types. Only the ones of the pane that has
+/// them: with one pane at a time, the other one is not on the screen.
+pub(super) fn of_pane(app: &App, state: &State, layout: Layout) -> KeySet {
+    let mut set = KeySet::default();
     let stop_all = hint("Q", "stop all and quit", Command::AskToStopAll);
     match app.pane {
-        Pane::Hosts => hosts(app, state, &mut set),
-        Pane::Tunnels => tunnels(app, state, &mut set),
+        Pane::Hosts => hosts(app, state, layout, &mut set),
+        Pane::Tunnels => tunnels(app, state, layout, &mut set),
         Pane::Ports => {
             if let Some(host) = app.opened_host() {
-                ports(app, state, host, &mut set);
+                ports(app, state, layout, host, &mut set);
             }
         }
-        Pane::All => all(app, state, &stop_all, &mut set),
+        Pane::All => all(app, state, layout, &stop_all, &mut set),
     }
     let can_filter = set.hints.iter().position(|hint| hint.key == "/");
-    if app.shown_filter().is_on() && app.pane != Pane::Tunnels {
+    let is_filtered = app.shown_filter().is_on() && app.pane != Pane::Tunnels;
+    if is_filtered {
         let clear = hint("esc", "clear filter", Command::ClearFilter);
         let place = can_filter.map_or(0, |place| place + 1);
         set.hints.insert(place, clear);
     }
     if app.pane != Pane::All {
-        around(app, state, &mut set);
-        set.more.extend(stop_all.commands);
+        around(app, state, layout, &mut set);
+        set.more.push(stop_all);
+    }
+    set.hints.push(hint("?", "help", Command::Help));
+    let is_host = matches!(app.pane, Pane::Tunnels | Pane::Ports);
+    // The list of hosts is beside it else. The filter goes first.
+    if is_host && layout != Layout::TwoPanes && !is_filtered {
+        set.hints.push(hint("esc", "hosts", Command::ShowHosts));
     }
     let has_none = app.pane == Pane::All && state.tunnels.is_empty();
-    set.hints.push(match has_none {
-        true => hint("q", "quit", Command::Quit),
-        false => quit(),
-    });
+    let has_room = match layout {
+        Layout::TwoPanes => true,
+        Layout::OnePane => !is_host,
+        Layout::Tiny => app.pane == Pane::Hosts,
+    };
+    set.hints.push(quit(has_room && !has_none));
 
     if set.hints.iter().any(|hint| hint.key == "up/down") {
-        set.more.extend([
-            (KeyCode::PageUp, Command::Move(-10)),
-            (KeyCode::PageDown, Command::Move(10)),
-            (KeyCode::Home, Command::Move(isize::MIN)),
-            (KeyCode::End, Command::Move(isize::MAX)),
-        ]);
+        set.more.extend(far_keys());
+    }
+    set
+}
+
+/// The ones that go first when a low terminal has no room for all of them. The others stay:
+/// whatever opens or stops something, goes back, and the help, which has all of them.
+const LESS_NEEDED: [&str; 14] = [
+    "1 2", "tab", "r", "c", "o", "a", "f", "n", "d", "h", ",", "p", "s", "t",
+];
+
+/// The lists need the rows more than the keys do. What has no name here is in the help.
+pub(super) fn fit(mut set: KeySet, wide: usize, high: usize) -> KeySet {
+    let most = match (high, Layout::of(wide)) {
+        (20.., _) => return set,
+        (_, Layout::TwoPanes) => (high.saturating_sub(8) / 4).max(1),
+        _ => (high.saturating_sub(8) / 4).max(2),
+    };
+    let rows_of = |set: &KeySet| rows(set.hints.clone(), wide).len();
+    if rows_of(&set) > most
+        && let Some(last) = set.hints.last_mut()
+        && last.commands == quit(true).commands
+    {
+        *last = quit(false);
+    }
+    for key in LESS_NEEDED {
+        if rows_of(&set) <= most {
+            break;
+        }
+        let place = set.hints.iter().position(|hint| hint.key == key);
+        set.more.extend(place.map(|place| set.hints.remove(place)));
     }
     set
 }
 
 /// The keys to other lists.
-fn around(app: &App, state: &State, set: &mut KeySet) {
+fn around(app: &App, state: &State, layout: Layout, set: &mut KeySet) {
     // The list of hosts names it.
-    let settings = Command::Settings(Row::ScanTime);
-    set.more.push((KeyCode::Char(','), settings));
-    if let Some(host) = app.opened_host() {
-        set.hints
-            .push(hint("tab", "next pane", Command::NextPane(1)));
-        set.more.push((KeyCode::BackTab, Command::NextPane(-1)));
+    if app.pane != Pane::Hosts {
+        let settings = Command::Settings(Row::ScanTime);
+        set.more.push(hint(",", "settings", settings));
+    }
+    // With one pane at a time, the list of hosts has nothing beside it.
+    let has_host = layout == Layout::TwoPanes || app.pane != Pane::Hosts;
+    if let Some(host) = app.opened_host().filter(|_| has_host) {
+        let [next, before] = match layout {
+            Layout::TwoPanes => [Command::NextPane(1), Command::NextPane(-1)],
+            _ => [Command::OtherList, Command::OtherList],
+        };
+        // Else there is no other list.
+        if layout == Layout::TwoPanes || !lists::tunnels(state, &host.id).is_empty() {
+            set.hints.push(hint("tab", "next pane", next));
+            let before = vec![(KeyCode::BackTab, before)];
+            set.more.push(named("shift-tab", "pane before", before));
+        }
         if !detail::is_only_message(state, host) {
-            let lists = Hint {
-                key: "1 2",
-                label: "port lists",
-                commands: vec![
-                    (KeyCode::Char('1'), Command::ShowPorts(Tab::Server)),
-                    (KeyCode::Char('2'), Command::ShowPorts(Tab::ThisMachine)),
-                ],
-            };
-            match names_port_lists(app, state, host) {
+            let server = (KeyCode::Char('1'), Command::ShowPorts(Tab::Server));
+            let this = (KeyCode::Char('2'), Command::ShowPorts(Tab::ThisMachine));
+            let lists = named("1 2", "port lists", vec![server, this]);
+            // As designed: there it is one key too many.
+            let is_left_out =
+                layout == Layout::OnePane && app.pane == Pane::Ports && app.tab == Tab::Server;
+            match names_port_lists(app, state, host) && !is_left_out {
                 true => set.hints.push(lists),
-                false => set.more.extend(lists.commands),
+                false => set.more.push(lists),
             }
         }
     }
     let all = hint("t", "all tunnels", Command::ShowAll);
     match app.pane == Pane::Hosts && lists::hosts(state, &app.host_filter.text).is_empty() {
-        true => set.more.extend(all.commands),
+        true => set.more.push(all),
         false => set.hints.push(all),
     }
 }
@@ -187,14 +272,9 @@ fn names_port_lists(app: &App, state: &State, host: &Host) -> bool {
 
 /// Every dialog has these too. The hint is only there when the text does not fit.
 pub(super) fn scroll() -> Hint {
-    Hint {
-        key: "pgup/pgdn",
-        label: "scroll",
-        commands: vec![
-            (KeyCode::PageUp, Command::Page(-1)),
-            (KeyCode::PageDown, Command::Page(1)),
-        ],
-    }
+    let up = (KeyCode::PageUp, Command::Page(-1));
+    let down = (KeyCode::PageDown, Command::Page(1));
+    named("pgup/pgdn", "scroll", vec![up, down])
 }
 
 fn dialog(dialog: &Dialog, state: &State, set: &mut KeySet) {
@@ -211,32 +291,30 @@ fn dialog(dialog: &Dialog, state: &State, set: &mut KeySet) {
         _ => false,
     };
     set.typing = dialog.is_typing();
-    set.more.extend(scroll().commands);
+    set.more.push(scroll());
     if is_list {
         set.hints.push(move_keys());
-        set.more.extend([
-            (KeyCode::Home, Command::Move(isize::MIN)),
-            (KeyCode::End, Command::Move(isize::MAX)),
-        ]);
+        let [_, ends] = far_keys();
+        set.more.push(ends);
     } else if has_fields {
         let next = Command::NextField(1);
         set.hints.push(hint("tab", "next field", next));
         set.more.extend([
-            (KeyCode::BackTab, Command::NextField(-1)),
-            (KeyCode::Up, Command::NextField(-1)),
-            (KeyCode::Down, Command::NextField(1)),
+            unnamed(KeyCode::BackTab, Command::NextField(-1)),
+            unnamed(KeyCode::Up, Command::NextField(-1)),
+            unnamed(KeyCode::Down, Command::NextField(1)),
         ]);
     } else {
         set.more.extend([
-            (KeyCode::Up, Command::Scroll(-1)),
-            (KeyCode::Down, Command::Scroll(1)),
+            unnamed(KeyCode::Up, Command::Scroll(-1)),
+            unnamed(KeyCode::Down, Command::Scroll(1)),
         ]);
     }
     // For a question whose usual answer is no.
     let asks = |set: &mut KeySet, label, command| {
         set.hints.push(hint("enter", "cancel", Command::Cancel));
         set.hints.push(hint("y", label, command));
-        set.more.push((KeyCode::Esc, Command::Cancel));
+        set.more.push(unnamed(KeyCode::Esc, Command::Cancel));
     };
     match dialog {
         Dialog::Port(form) => {
@@ -301,14 +379,18 @@ fn dialog(dialog: &Dialog, state: &State, set: &mut KeySet) {
             }
             set.hints.push(cancel());
         }
+        Dialog::Help => {
+            set.hints.push(close());
+            set.more.push(unnamed(KeyCode::Char('?'), Command::Cancel));
+        }
         Dialog::StopAll { is_sent: true } => set.hints.push(close()),
         Dialog::StopAll { is_sent: false } => {
             set.hints.extend([
                 hint("y", "stop all and quit", Command::StopAll),
-                quit(),
+                quit(true),
                 cancel(),
             ]);
-            set.more.push((KeyCode::Enter, Command::Cancel));
+            set.more.push(unnamed(KeyCode::Enter, Command::Cancel));
         }
     }
 }
@@ -343,8 +425,8 @@ fn login(form: &LoginForm) -> Hint {
     }
 }
 
-fn hosts(app: &App, state: &State, set: &mut KeySet) {
-    let hints = &mut set.hints;
+fn hosts(app: &App, state: &State, layout: Layout, set: &mut KeySet) {
+    let KeySet { hints, more, .. } = set;
     let groups = lists::hosts(state, &app.host_filter.text);
     let add = hint("a", "add host", Command::AddHost);
     let settings = hint(",", "settings", Command::Settings(Row::ScanTime));
@@ -371,13 +453,20 @@ fn hosts(app: &App, state: &State, set: &mut KeySet) {
     if let Some(host) = selected {
         if lists::can_disconnect(host, app.client_id.as_ref()) {
             let disconnect = Command::Disconnect(host.id.clone());
-            hints.push(hint("d", "disconnect", disconnect));
+            let disconnect = hint("d", "disconnect", disconnect);
+            match layout {
+                Layout::TwoPanes => hints.push(disconnect),
+                _ => more.push(disconnect),
+            }
         }
         if host.source == HostSource::Added {
             let remove = Command::RemoveHost(host.id.clone());
             hints.push(hint("x", "remove host", remove));
         }
-        hints.push(hide(host));
+        match layout {
+            Layout::TwoPanes => hints.push(hide(host)),
+            _ => more.push(hide(host)),
+        }
     }
     hints.push(settings);
 }
@@ -403,14 +492,14 @@ fn selected_tunnel<'a>(app: &App, state: &'a State) -> Option<&'a Tunnel> {
     (state.tunnels.iter()).find(|tunnel| Some(&tunnel.id) == selected)
 }
 
-fn tunnels(app: &App, state: &State, set: &mut KeySet) {
+fn tunnels(app: &App, state: &State, layout: Layout, set: &mut KeySet) {
     set.hints.push(move_keys());
     if let Some(tunnel) = selected_tunnel(app, state) {
-        tunnel_keys(app, state, tunnel, set);
+        tunnel_keys(app, state, layout, tunnel, set);
     }
 }
 
-fn all(app: &App, state: &State, stop_all: &Hint, set: &mut KeySet) {
+fn all(app: &App, state: &State, layout: Layout, stop_all: &Hint, set: &mut KeySet) {
     let leave = hint("esc", "hosts", Command::LeaveAll);
     let pick = hint("f", "pick host", Command::PickHost);
     let sections = lists::all_tunnels(state, &app.all_filter.text, app.scope.as_ref());
@@ -422,20 +511,27 @@ fn all(app: &App, state: &State, stop_all: &Hint, set: &mut KeySet) {
         if !app.all_filter.is_on() {
             set.hints.push(leave);
         }
-        return set.more.extend(stop_all.commands.clone());
+        return set.more.push(stop_all.clone());
     }
-    tunnels(app, state, set);
+    tunnels(app, state, layout, set);
     let filter = hint("/", "filter", Command::StartFilter);
-    set.hints.extend([pick, filter]);
+    match layout.is_tiny() {
+        true => set.more.push(pick),
+        false => set.hints.push(pick),
+    }
+    set.hints.push(filter);
     // The filter goes first.
     if !app.all_filter.is_on() {
         set.hints.push(leave);
     }
-    set.hints.push(stop_all.clone());
+    match layout.is_tiny() {
+        true => set.more.push(stop_all.clone()),
+        false => set.hints.push(stop_all.clone()),
+    }
 }
 
 /// What can be done with this tunnel, in a list of tunnels or at the port it leads to.
-fn tunnel_keys(app: &App, state: &State, tunnel: &Tunnel, set: &mut KeySet) {
+fn tunnel_keys(app: &App, state: &State, layout: Layout, tunnel: &Tunnel, set: &mut KeySet) {
     let KeySet { hints, more, .. } = set;
     let subject = || Box::new(Subject::of(tunnel));
     let start = Command::Send(Action::Start {
@@ -444,6 +540,7 @@ fn tunnel_keys(app: &App, state: &State, tunnel: &Tunnel, set: &mut KeySet) {
     let is_forward = lists::who(tunnel).is_none();
     let other_port = || {
         let label = match is_forward {
+            _ if layout.is_tiny() => "pick port",
             true => "pick local port",
             false => "pick server port",
         };
@@ -520,18 +617,23 @@ fn tunnel_keys(app: &App, state: &State, tunnel: &Tunnel, set: &mut KeySet) {
             false => (tunnel.server_port, Some(tunnel.host_id.clone())),
         };
         let copy = Command::Copy(format!("localhost:{port}"), place);
-        hints.push(hint("c", "copy address", copy));
+        let named = if layout.is_tiny() {
+            &mut *more
+        } else {
+            &mut *hints
+        };
+        named.push(hint("c", "copy address", copy));
         if is_forward {
             let open = Command::OpenInBrowser(words::tunnels::url(tunnel));
-            hints.push(hint("o", "open in browser", open));
+            named.push(hint("o", "open in browser", open));
         }
     }
     // Only a saved one keeps it.
     if tunnel.saved && app.pane != Pane::Ports {
         let is_closed = matches!(tunnel.status, TunnelStatus::Closed { .. });
-        match is_closed && app.pane == Pane::Tunnels {
+        match layout.is_tiny() || is_closed && app.pane == Pane::Tunnels {
             // As designed: there it is one key too many.
-            true => more.extend(reconnect.commands),
+            true => more.push(reconnect),
             false => hints.push(reconnect),
         }
     }
@@ -547,23 +649,38 @@ fn stop(tunnel: &Tunnel) -> Hint {
 }
 
 /// Of the host that is open, or of what is in place of its ports.
-fn ports(app: &App, state: &State, host: &Host, set: &mut KeySet) {
+fn ports(app: &App, state: &State, layout: Layout, host: &Host, set: &mut KeySet) {
     let id = || host.id.clone();
     let hints = &mut set.hints;
     let connect = Command::Send(Action::Connect { host_id: id() });
+    // The stopped tunnels open with it, and nothing asks again.
+    let connect = |key, plain, to_anyone| {
+        let label = match lists::connects_to_anyone(state, &host.id) {
+            true => to_anyone,
+            false => plain,
+        };
+        hint(key, label, connect.clone())
+    };
+    let try_again = || connect("r", "try again", "try again, open to anyone");
     match &host.connection {
         Connection::Connected { .. } => {}
-        Connection::NotConnected => return hints.push(hint("enter", "connect", connect)),
-        Connection::NeedsLogin => return hints.push(hint("enter", "log in", connect)),
-        Connection::Dropped => return hints.push(hint("enter", "reconnect", connect)),
+        Connection::NotConnected => {
+            return hints.push(connect("enter", "connect", "connect, open to anyone"));
+        }
+        Connection::NeedsLogin => {
+            return hints.push(connect("enter", "log in", "log in, open to anyone"));
+        }
+        Connection::Dropped => {
+            return hints.push(connect("enter", "reconnect", "reconnect, open to anyone"));
+        }
         Connection::Failed { .. } => {
-            hints.push(hint("r", "try again", connect));
+            hints.push(try_again());
             return hints.push(hide(host));
         }
         Connection::HostKeyChanged { .. } => {
             let show = Command::ShowKeyChange(id());
             hints.push(hint("enter", "see what changed", show));
-            return hints.push(hint("r", "try again", connect));
+            return hints.push(try_again());
         }
         Connection::Connecting | Connection::LoggingIn { .. } => {
             if lists::can_disconnect(host, app.client_id.as_ref()) {
@@ -586,6 +703,7 @@ fn ports(app: &App, state: &State, host: &Host, set: &mut KeySet) {
         host_id: is_server.then(id),
     });
     let rescan = hint("r", "rescan", rescan);
+    let is_tiny = layout.is_tiny();
     let by_number = Command::ByNumber(id(), app.tab);
     let by_number_label = match app.tab {
         Tab::Server => "forward a port by number",
@@ -594,7 +712,11 @@ fn ports(app: &App, state: &State, host: &Host, set: &mut KeySet) {
     let system = lists::system_ports(scan);
     if !is_server && system > 0 {
         let toggle = Command::ToggleSystem;
-        set.more.push((KeyCode::Char('v'), toggle));
+        let label = match app.shows_system {
+            true => "hide system ports",
+            false => "show system ports",
+        };
+        set.more.push(hint("v", label, toggle));
     }
     let may_miss = match scan {
         Scan::Done {
@@ -646,7 +768,7 @@ fn ports(app: &App, state: &State, host: &Host, set: &mut KeySet) {
         let number = port.port;
         let pick = Command::PickPort(id(), app.tab, port_id.clone());
         match (tunnels.first(), app.tab) {
-            (Some(tunnel), _) => tunnel_keys(app, state, tunnel, set),
+            (Some(tunnel), _) => tunnel_keys(app, state, layout, tunnel, set),
             (None, _) if port.not_reached => {}
             (None, Tab::Server) => {
                 let forward = Command::Send(Action::Forward {
@@ -655,7 +777,12 @@ fn ports(app: &App, state: &State, host: &Host, set: &mut KeySet) {
                     local_port: number,
                 });
                 hints.push(hint("enter", "forward", forward));
-                hints.push(hint("p", "pick local port", pick));
+                let label = if is_tiny {
+                    "pick port"
+                } else {
+                    "pick local port"
+                };
+                hints.push(hint("p", label, pick));
             }
             (None, Tab::ThisMachine) => {
                 let expose = Command::Send(Action::Expose {
@@ -665,18 +792,27 @@ fn ports(app: &App, state: &State, host: &Host, set: &mut KeySet) {
                     open_to: OpenTo::ServerOnly,
                     program: None,
                 });
-                hints.push(hint("enter", "expose, server only", expose));
+                let [enter, anyone, port] = match is_tiny {
+                    true => ["expose", "to anyone", "pick port"],
+                    false => ["expose, server only", "open to anyone", "pick server port"],
+                };
+                hints.push(hint("enter", enter, expose));
                 let question = Anyone::new(state, id(), (number, number), None);
                 let ask = Command::AskToOpen(Box::new(question));
-                hints.push(hint("e", "open to anyone", ask));
-                hints.push(hint("p", "pick server port", pick));
+                hints.push(hint("e", anyone, ask));
+                hints.push(hint("p", port, pick));
             }
         }
     }
-    let hints = &mut set.hints;
+    let KeySet { hints, more, .. } = set;
     hints.push(hint("/", "filter", Command::StartFilter));
     hints.extend(number);
-    hints.push(rescan);
+    // As designed: there it is one key too many.
+    let has_more = !is_server || hints.iter().any(|hint| hint.key == "x");
+    match is_tiny && has_more {
+        true => more.push(rescan),
+        false => hints.push(rescan),
+    }
 }
 
 /// As many rows as they need.

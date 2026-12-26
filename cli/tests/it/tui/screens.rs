@@ -6,11 +6,11 @@ use std::fmt::Write;
 use super::{Screen, message};
 use app::client::Update;
 use app::proto::action::OpenTo;
-use app::proto::state::{Direction, Scan, TunnelStatus, WhoCanConnect};
+use app::proto::state::{Connection, Direction, Scan, TunnelStatus, WhoCanConnect};
 use app::proto::{DaemonMessage, State};
 use app::tui::app::App;
 use app::tui::view;
-use app::tui::words::Down;
+use app::tui::words::{Down, Notice};
 
 /// Name, fixture, keys.
 const SCREENS: &[(&str, &str, &str)] = &[
@@ -269,6 +269,71 @@ const QUESTIONS: &[(&str, &str, &str)] = &[
     ("Its dialog closed", "prompt-code", "1! enter esc"),
 ];
 
+/// Name, size, state, keys. Those that the design shows are compared in design.rs.
+const SMALL: &[(&str, (u16, u16), &str, &str)] = &[
+    ("Help", (80, 24), "state-main", "enter ?"),
+    ("Help, 60", (60, 24), "state-main", "enter ?"),
+    ("Help, 40", (40, 24), "state-main", "enter ?"),
+    ("Tunnels, 60", (60, 24), "state-main", "enter backtab"),
+    ("Tunnels, 40", (40, 24), "state-main", "enter backtab"),
+    ("Hosts, 60x12", (60, 12), "state-problems", ""),
+    ("Hosts, 40x12", (40, 12), "state-problems", ""),
+    (
+        "Ports, 60x12",
+        (60, 12),
+        "state-open-to-anyone",
+        "enter down",
+    ),
+    (
+        "Ports, 40x12",
+        (40, 12),
+        "state-open-to-anyone",
+        "enter down",
+    ),
+    (
+        "Tunnels, 80x13",
+        (80, 13),
+        "state-problems",
+        "enter backtab",
+    ),
+    (
+        "Tunnels, 40x12",
+        (40, 12),
+        "state-problems",
+        "enter backtab",
+    ),
+    ("All tunnels, 40x12", (40, 12), "state-problems", "t"),
+    ("80x16", (80, 16), "state-open-to-anyone", "enter down"),
+    ("80x20", (80, 20), "state-open-to-anyone", "enter down"),
+    ("80x23", (80, 23), "state-open-to-anyone", "enter down"),
+    (
+        "Network changed, 40",
+        (40, 24),
+        "state-network-changed",
+        "enter",
+    ),
+    ("Failed, 40", (40, 24), "state-unreachable", "down*8 enter"),
+    ("Forward, 40x8", (40, 8), "state-main", "enter down p"),
+    ("Change port, 40x12", (40, 12), "state-worst", "t end p"),
+    (
+        "Expose to anyone, 40x8",
+        (40, 8),
+        "state-main",
+        "enter 2 down e",
+    ),
+    ("Settings, 40", (40, 24), "state-main", ","),
+    ("Stop all, 40x12", (40, 12), "state-main", "Q"),
+    (
+        "Remove a host, 40x12",
+        (40, 12),
+        "state-host-added",
+        "/ spruce! enter x",
+    ),
+    ("39 columns", (39, 24), "state-main", "enter"),
+    ("11 rows", (80, 11), "state-main", "enter"),
+    ("Both", (30, 6), "state-main", "enter"),
+];
+
 const DOWN: &[Down] = &[
     Down::Starting,
     Down::WaitingToTakeOver,
@@ -304,6 +369,63 @@ fn all() -> String {
         screen.app.client_id = Some("c2".into());
         screen.keys("down enter").prompt(prompt).keys(keys);
         add(name, &mut screen);
+    }
+    for (name, size, fixture, keys) in SMALL {
+        // Pressed where there is room, and then the window gets small.
+        let mut screen = Screen::of(fixture);
+        screen.keys(keys);
+        screen.size = *size;
+        add(name, &mut screen);
+    }
+    // What waits for the user or for a scan, and what a key opens to anyone again.
+    let public = |status, needs_look, connection| {
+        let mut state = super::fixture("state-main");
+        let tunnel = &mut state.tunnels[0];
+        tunnel.direction = Direction::Expose {
+            asked_for: OpenTo::Anyone,
+            who_can_connect: WhoCanConnect::Nobody,
+        };
+        (tunnel.status, tunnel.needs_look) = (status, needs_look);
+        state.hosts[0].connection = connection;
+        state
+    };
+    let connected = Connection::Connected { response_ms: 12 };
+    let waits = public(TunnelStatus::Reconnecting, true, connected);
+    let dropped = public(TunnelStatus::Stopped, true, Connection::Dropped);
+    let needs_login = public(TunnelStatus::Stopped, true, Connection::NeedsLogin);
+    for size in [(80, 24), (60, 24), (40, 24), (40, 12)] {
+        for (name, state, keys) in [
+            ("Waits for a scan", &waits, "enter backtab"),
+            ("Waits for a scan, all tunnels", &waits, "t"),
+            ("Reconnect opens to anyone", &dropped, "enter"),
+            ("Log in opens to anyone", &needs_login, "enter"),
+        ] {
+            let mut screen = Screen::new(state.clone());
+            screen.app.hosts.selected = Some("h1".into());
+            screen.keys(keys);
+            screen.size = size;
+            add(&format!("{name}, {size:?}"), &mut screen);
+        }
+    }
+    // Everything that takes rows, at once.
+    for size in [(80, 13), (60, 13), (40, 13), (80, 18)] {
+        let mut state = super::fixture("state-open-to-anyone");
+        state.hosts[0].also_in_ssh_config = true;
+        let mut screen = Screen::new(state);
+        screen.keys("enter 2 / 0! enter");
+        let notice = "A long notice that says what happened and why. ".repeat(9);
+        screen.app.notice = Some(Notice::new(notice));
+        screen.size = size;
+        add(&format!("The worst sum, {size:?}"), &mut screen);
+    }
+    for prompt in ["prompt-new-host-key", "prompt-key-passphrase"] {
+        for size in [(40, 24), (40, 8)] {
+            let mut screen = Screen::of("state-login-in-terminal");
+            screen.app.client_id = Some("c2".into());
+            screen.keys("down enter").prompt(prompt);
+            screen.size = size;
+            add(&format!("{prompt}, {size:?}"), &mut screen);
+        }
     }
     for down in DOWN {
         let mut screen = Screen::of("state-main");

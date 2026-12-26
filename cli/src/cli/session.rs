@@ -22,6 +22,8 @@ pub struct Session {
 pub enum Failure {
     /// The daemon said no.
     Outcome(Error, ForeignText),
+    /// Seen here, before the daemon was asked. The words say more than the error.
+    Known(Error, String),
     /// There is no answer of the daemon.
     Other(String),
 }
@@ -49,7 +51,7 @@ impl Session {
     /// Returns when the action has ended. The state then shows its result.
     pub fn act(&mut self, action: Action) -> Result<Option<TunnelId>, Failure> {
         let sent = self.connection.writer.act(action);
-        let ours = sent.map_err(|e| Failure::Other(format!("cannot talk to the daemon: {e}")))?;
+        let ours = sent.map_err(|e| Failure::Other(lost(e)))?;
         loop {
             match next(&mut self.connection).map_err(Failure::Other)? {
                 DaemonMessage::State(state) => self.state = state,
@@ -68,7 +70,13 @@ impl Session {
 
     pub fn host_id(&self, name: &str) -> Result<HostId, Failure> {
         let host = self.state.hosts.iter().find(|h| h.name.as_str() == name);
-        let unknown = || Failure::Other(format!("no host named {name}"));
+        let unknown = || {
+            let text = format!(
+                "no host named {name}: use a name from your SSH config, or add the host in the \
+                 terminal screen, which is {NAME} without a command"
+            );
+            Failure::Known(Error::NotFound, text)
+        };
         host.map(|host| host.id.clone()).ok_or_else(unknown)
     }
 
@@ -86,7 +94,7 @@ impl Session {
             Error::NeedsLogin => {
                 format!("this host needs a login, which a command cannot ask for: open {NAME}")
             }
-            Error::NotConnected { reason } => not_connected(*reason).to_string(),
+            Error::NotConnected { reason } => not_connected(*reason),
             Error::Refused { reason, .. } => self.refused(reason),
             Error::Closed { reason, tunnel_id } => {
                 let mut tunnels = self.state.tunnels.iter();
@@ -101,24 +109,28 @@ impl Session {
                 };
                 format!("a login to this host is open in {place}, finish it there first")
             }
-            Error::LoginCancelled { .. } => "cancelled: the connection was closed meanwhile".into(),
-            Error::NotFound => "it is not there any more".into(),
-            Error::NotPossible => "that is not possible now".into(),
-            Error::CannotSave => {
-                "it could not be saved in the state folder, so nothing was changed".into()
+            Error::LoginCancelled { .. } => {
+                "cancelled, the connection was closed meanwhile: try again".into()
             }
+            Error::NotFound => format!("it is not there any more, {NAME} status shows what is"),
+            Error::NotPossible => {
+                format!("that is not possible now, {NAME} status shows what goes on")
+            }
+            Error::CannotSave => "it could not be saved in the state folder, so nothing was \
+                                  changed: check that the disk has room, then try again"
+                .into(),
             Error::InvalidValue {
                 field: Field::ScanEverySeconds,
                 ..
-            } => "the ports can be read every 5 to 3600 seconds".into(),
-            _ => "it did not work".into(),
+            } => "the ports can be read every 5 to 3600 seconds, give a number in between".into(),
+            _ => format!("it did not work, open {NAME} to see more"),
         }
     }
 
     fn refused(&self, reason: &Refusal) -> String {
         let instead = |port: &Option<u16>| match port {
-            Some(port) => format!(", {port} is free"),
-            None => String::new(),
+            Some(port) => format!(": use another one, {port} is free"),
+            None => ": use another one".to_string(),
         };
         match reason {
             Refusal::LocalPortTaken { used_by, free_port } => {
@@ -127,19 +139,21 @@ impl Session {
             }
             Refusal::ServerPortTaken { used_by } => {
                 let user = self.port_user(used_by);
-                format!("the port of the server is in use by {user}")
+                format!("the port of the server is in use by {user}: use another one")
             }
             Refusal::ServerPortNeedsRoot => {
-                "a port below 1024 on the server needs a root login".into()
+                "a port below 1024 on the server needs a root login: use a higher one".into()
             }
             Refusal::ServerSaidNo => "the server refused the port and gave no reason, reverse \
-                                      tunnels are probably turned off there"
+                                      tunnels are probably turned off there: ask who runs it"
                 .into(),
             Refusal::LocalPortNeedsAdmin { free_port } => format!(
                 "a local port below 1024 needs administrator rights{}",
                 instead(free_port)
             ),
-            Refusal::Other => "ssh could not open the tunnel".into(),
+            Refusal::Other => {
+                "ssh could not open the tunnel: try again, or use another port".into()
+            }
         }
     }
 
@@ -162,8 +176,12 @@ fn next(connection: &mut client::Connection) -> Result<DaemonMessage, String> {
     match connection.reader.read() {
         Ok(Some(DaemonMessage::Closing { .. }) | None) => Err("the daemon ended, try again".into()),
         Ok(Some(message)) => Ok(message),
-        Err(e) => Err(format!("cannot talk to the daemon: {e}")),
+        Err(e) => Err(lost(e)),
     }
+}
+
+fn lost(e: impl std::fmt::Display) -> String {
+    format!("cannot talk to the daemon, try again: {e}")
 }
 
 /// There is no question on the command line, so it ends here.
@@ -195,25 +213,43 @@ fn closed(reason: &ClosedReason, tunnel: Option<&Tunnel>) -> String {
     format!("{what}. To open it to anyone, add --anyone --yes")
 }
 
-fn not_connected(reason: ConnectFailure) -> &'static str {
-    match reason {
-        ConnectFailure::Unreachable => "the host does not answer",
-        ConnectFailure::PortClosed => "the host answers, but not on its SSH port",
-        ConnectFailure::NameNotFound => "the address of the host is not known",
-        ConnectFailure::LoginRefused => "the server refused the login",
-        ConnectFailure::HostKeyChanged => "the host key has changed, so the connection is blocked",
-        ConnectFailure::Other => "there is no connection",
-    }
+fn not_connected(reason: ConnectFailure) -> String {
+    let what = match reason {
+        ConnectFailure::Unreachable => {
+            "the host does not answer: check that it is on, and that you are on the right \
+             network or VPN"
+        }
+        ConnectFailure::PortClosed => {
+            "the host answers, but not on its SSH port: check the port in your SSH config"
+        }
+        ConnectFailure::NameNotFound => {
+            "the address of the host is not known: check it in your SSH config, and your network"
+        }
+        ConnectFailure::LoginRefused => {
+            "the server refused the login: check the user and the key in your SSH config"
+        }
+        ConnectFailure::HostKeyChanged => {
+            return format!(
+                "the host key has changed, so the connection is blocked: open {NAME} to see what \
+                 changed"
+            );
+        }
+        ConnectFailure::Other => return format!("there is no connection: open {NAME} to see why"),
+    };
+    what.into()
 }
 
 /// Why there is no port list.
 pub fn no_scan(scan: &Scan) -> &'static str {
     match scan {
-        Scan::NoShell => "the server runs no commands, so its ports cannot be listed",
-        Scan::NoTool => {
-            "the server has no `ss`, `netstat` or `lsof`, so its ports cannot be listed"
+        Scan::NoShell => {
+            "the server runs no commands, so its ports cannot be listed: forward one by its number"
         }
-        _ => "the scan did not work",
+        Scan::NoTool => {
+            "the server has no `ss`, `netstat` or `lsof`, so its ports cannot be listed: forward \
+             one by its number"
+        }
+        _ => "the scan did not work: try again",
     }
 }
 

@@ -1,23 +1,16 @@
-//! Every 80 column screen of `docs/design-src/tui.txt`, drawn from its fixture and compared cell
-//! by cell. What may differ is written down here, each with the task that ends it.
+//! Every screen of `docs/design-src/tui.txt`, drawn from its fixture in its size and compared cell
+//! by cell. What may differ is written down here, each with its reason.
 //!
-//! **Size.** Fewer keys work now than the design shows, so the key line can need a row less, and
-//! the panes would get it. To compare like with like, the terminal is then made that much
-//! smaller: the panes always have the size they have in the design.
+//! **Size.** When the key line needs another number of rows than designed, the terminal is made
+//! that much higher or lower: the panes always have the size they have in the design.
 
 use std::collections::BTreeMap;
 
 use super::Screen;
 
-/// Keys of the design that do not work yet, by what the key line says, and their tasks.
-const KEYS_LATER: &[(&str, &str, u8)] = &[("?", "help", 14)];
-
-/// Screens that are not compared at all, and their tasks.
-const LATER: &[(&str, u8)] = &[
-    ("80x10, too short", 14),
-    ("80x12, the lowest height", 14),
-    ("80x24, help", 14),
-];
+/// The help is made from the keys that work, so it has none of the list in the design, and it is
+/// a dialog like the others. `screens.rs` has its pictures.
+const HELP: &[&str] = &["80x24, help", "40x24, help"];
 
 /// The design has two pictures of the same state, and only one of them can be built.
 const CONTRADICTED: &[(&str, &str)] = &[(
@@ -362,6 +355,67 @@ const CASES: &[Case] = &[
         "state-worst",
         "t f down enter",
     ),
+    case("60x24, hosts", "state-main", ""),
+    case("60x24, one host", "state-main", "enter down*9"),
+    case("60x24, this machine’s ports", "state-main", "enter 2 down"),
+    Case {
+        // It names the program, which the design does not.
+        rows: (
+            10,
+            &["││ connect to python3 on port 4000 on this machine.       ││"],
+        ),
+        ..case(
+            "60x24, warning before opening to anyone",
+            "state-main",
+            "enter 2 down e",
+        )
+    },
+    case("60x24, all tunnels", "state-main", "t"),
+    case(
+        "60x24, 200 ports, scrolled",
+        "state-worst",
+        "enter down*107 up*2",
+    ),
+    case("40x24, hosts", "state-main", ""),
+    case("40x24, one host", "state-main", "enter down*5"),
+    case("40x24, this machine’s ports", "state-main", "enter 2 down"),
+    Case {
+        // It names the program, which the design does not.
+        rows: (
+            9,
+            &[
+                "││ will be able to connect to python3 ││",
+                "││ on port 4000 on this machine.      ││",
+            ],
+        ),
+        ..case(
+            "40x24, warning before opening to anyone",
+            "state-main",
+            "enter 2 down e",
+        )
+    },
+    case(
+        "40x24, all tunnels, one open to anyone",
+        "state-problems",
+        "t",
+    ),
+    case(
+        "40x24, host key changed",
+        "state-host-key-changed",
+        "down enter enter",
+    ),
+    case("40x24, 200 ports", "state-worst", "enter down*5"),
+    case("34x24, too narrow", "state-main", "enter"),
+    case("80x10, too short", "state-main", "enter"),
+    Case {
+        // The fixture has a warning at another host too.
+        differences: &[("  pine-metrics   1", " !pine-metrics   1")],
+        ..case(
+            "80x12, the lowest height",
+            "state-open-to-anyone",
+            "enter down*4",
+        )
+    },
 ];
 
 fn design() -> BTreeMap<String, Vec<String>> {
@@ -382,14 +436,12 @@ fn design() -> BTreeMap<String, Vec<String>> {
         .collect()
 }
 
-fn is_80_columns(lines: &[String]) -> bool {
-    lines.iter().map(|line| line.chars().count()).max() == Some(80)
-}
-
 /// The keys in the last lines of a screen, and how many lines they take.
 fn keys_of(lines: &[String]) -> (Vec<String>, usize) {
     let frame = |line: &String| line.starts_with(['└', '┌', '│', '├']);
-    let last = lines.iter().rposition(frame).unwrap() + 1;
+    // Without a frame there is one line of keys.
+    let last = lines.iter().rposition(frame);
+    let last = last.map_or(lines.len() - 1, |last| last + 1);
     let keys = (lines[last..].iter().flat_map(|line| line.split("  ")))
         .map(|key| key.trim().to_string())
         .filter(|key| !key.is_empty());
@@ -404,6 +456,10 @@ fn replace(line: &str, from: &str, to: &str) -> String {
 
 fn run_case(case: &Case, expected: &[String]) -> Vec<String> {
     let mut screen = Screen::of(case.fixture);
+    // The lists scroll by the size they have when the keys come.
+    let width = expected.iter().map(|line| line.chars().count()).max();
+    let width = width.unwrap() as u16;
+    screen.size = (width, expected.len() as u16);
     for word in case.keys.split_whitespace() {
         if word.starts_with("reply-") {
             screen.refuse(word);
@@ -420,25 +476,13 @@ fn run_case(case: &Case, expected: &[String]) -> Vec<String> {
 
     let (design_keys, design_rows) = keys_of(expected);
     let own_rows = screen.view().keys.len().max(1);
-    if own_rows > design_rows {
-        return vec![format!("more keys than designed\n{}", screen.text())];
-    }
-    screen.size = (80, (24 - design_rows + own_rows) as u16);
+    screen.size.1 = (expected.len() - design_rows + own_rows) as u16;
     let actual = screen.lines();
     let (own_keys, _) = keys_of(&actual);
-    let panes = 24 - design_rows;
+    let panes = expected.len() - design_rows;
     let mut problems = Vec::new();
 
-    let is_later = |key: &String| {
-        let later = KEYS_LATER
-            .iter()
-            .map(|(key, label, _)| format!("{key} {label}"));
-        later.collect::<Vec<_>>().contains(key)
-    };
-    let mut design_keys: Vec<_> = design_keys
-        .into_iter()
-        .filter(|key| !is_later(key))
-        .collect();
+    let mut design_keys = design_keys;
     design_keys.retain(|key| !case.no_keys.contains(&key.as_str()));
     let own: Vec<_> = (own_keys.iter())
         .filter(|key| !case.more_keys.contains(&key.as_str()))
@@ -456,7 +500,8 @@ fn run_case(case: &Case, expected: &[String]) -> Vec<String> {
             .checked_sub(case.rows.0)
             .and_then(|row| case.rows.1.get(row));
         if let Some(row) = row {
-            line = line.chars().take(28).chain(row.chars()).collect();
+            let start = usize::from(width) - row.chars().count();
+            line = line.chars().take(start).chain(row.chars()).collect();
         }
         let own = &actual[y];
         if line != *own {
@@ -485,12 +530,10 @@ fn no_screen_is_forgotten() {
     let design = design();
     let compared = CASES.iter().map(|case| case.title);
     let mut known: Vec<_> = compared
-        .chain(LATER.iter().map(|(title, _)| *title))
+        .chain(HELP.iter().copied())
         .chain(CONTRADICTED.iter().map(|(title, _)| *title))
         .collect();
     known.sort_unstable();
-    let wide = design.iter().filter(|(_, lines)| is_80_columns(lines));
-    let mut titles: Vec<_> = wide.map(|(title, _)| title.as_str()).collect();
-    titles.sort_unstable();
+    let titles: Vec<_> = design.keys().map(String::as_str).collect();
     assert_eq!(known, titles);
 }
