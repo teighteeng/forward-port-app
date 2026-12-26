@@ -7,6 +7,7 @@ use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -972,6 +973,83 @@ fn a_crash_at_any_moment_leaves_nothing_that_is_not_shown() {
             });
         }
     });
+}
+
+fn mode(path: &Path, mode: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+fn has_tunnels(world: &World) -> bool {
+    !journal(world)["tunnels"].as_array().unwrap().is_empty()
+}
+
+/// Somebody has changed the rights of the folder. The daemon and its connection die after a stop.
+#[test]
+fn a_stop_counts_in_a_folder_that_cannot_be_written() {
+    let world = world(PUBLIC);
+    let mut client = client(&world);
+    let tunnel = open(&mut client, program("hello"), OpenTo::Anyone);
+    let folder = world.home.paths().state_dir;
+    mode(&folder, 0o500);
+    stop(&mut client, &tunnel);
+    assert_eq!(ask(tunnel.server_port), None);
+    let master = world.home.masters()[0];
+    world.home.kill_daemon_and_parent();
+    signal(master, "-KILL");
+    wait_until("the connection is gone", || !is_running(master));
+    mode(&folder, 0o700);
+    // It would be on its way in the first state.
+    assert_eq!(world.state().tunnels, []);
+}
+
+/// Not even the file in it.
+#[test]
+fn a_stop_that_is_not_remembered_says_so() {
+    let world = world(PUBLIC);
+    let mut client = client(&world);
+    let tunnel = open(&mut client, program("hello"), OpenTo::Anyone);
+    let folder = world.home.paths().state_dir;
+    mode(&world.home.paths().session_file(), 0o400);
+    mode(&folder, 0o500);
+    let port = tunnel.local_port.to_string();
+    let stop = world.home.fwd(&["stop", &port]).output().unwrap();
+    let text = String::from_utf8(stop.stderr).unwrap();
+    assert_eq!(stop.status.code(), Some(1), "{text}");
+    let says = "fwd: Closed. But Forward Port cannot write to its state folder, so after a crash,";
+    assert!(text.starts_with(says) && text.contains("Check"), "{text}");
+    assert_eq!(ask(tunnel.server_port), None);
+    client.wait_for_state(|state| state.tunnels.is_empty());
+    assert!(has_tunnels(&world));
+    // As soon as that works.
+    mode(&folder, 0o700);
+    wait_until("it is written", || !has_tunnels(&world));
+}
+
+/// The list from before must not stay.
+#[test]
+fn a_stop_counts_on_a_full_disk() {
+    let world = world(PUBLIC);
+    let mut client = client(&world);
+    let tunnel = open(&mut client, program("hello"), OpenTo::Anyone);
+    let daemon = world.home.daemons()[0].cast_signed();
+    let limit = |size: libc::rlim_t| {
+        let limit = libc::rlimit {
+            rlim_cur: size,
+            rlim_max: libc::RLIM_INFINITY,
+        };
+        let kind = libc::RLIMIT_FSIZE;
+        // SAFETY: reads one valid limit and writes nothing.
+        let result = unsafe { libc::prlimit(daemon, kind, &limit, std::ptr::null_mut()) };
+        assert_eq!(result, 0);
+    };
+    let file = world.home.paths().session_file();
+    assert!(file.exists());
+    limit(0);
+    stop(&mut client, &tunnel);
+    assert!(!file.exists());
+    limit(libc::RLIM_INFINITY);
+    wait_until("it is written again", || file.exists());
+    assert!(!has_tunnels(&world));
 }
 
 #[test]
