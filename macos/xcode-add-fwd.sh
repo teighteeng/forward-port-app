@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs inside an Xcode build (ForwardPort.xcodeproj), before Xcode signs the app: puts fwd, the
-# sample data and the version numbers in it, as fwd-install-app does.
+# icon, the sample data and the version numbers in it, as fwd-install-app does.
 set -uo pipefail
 die() { printf 'error: xcode-add-fwd: %s\n' "$*" >&2; exit 1; } # Xcode shows "error:" lines
 
@@ -21,6 +21,7 @@ build="$(printf '%s\n' "$answer" | sed -n 's/^[^ ]* \([0-9.]*\) (build \([0-9]*\
 mkdir -p "$contents/Helpers" "$contents/Resources/SampleData" &&
   cp "$ROOT/cli/target/$(uname -s)-$(uname -m)/release/$name" "$contents/Helpers/$name" &&
   rm -f "$contents"/Resources/SampleData/*.json &&
+  cp "$ROOT/macos/AppIcon.icns" "$contents/Resources/" &&
   cp "$ROOT"/fixtures/*.json "$contents/Resources/SampleData/" &&
   /usr/bin/plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.plist" &&
   /usr/bin/plutil -replace CFBundleVersion -string "$build" "$contents/Info.plist" &&
