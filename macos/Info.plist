@@ -10,6 +10,8 @@
 	<string>Forward Port</string>
 	<key>CFBundleExecutable</key>
 	<string>ForwardPort</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.t18g.forwardport</string>
 	<key>CFBundleInfoDictionaryVersion</key>
